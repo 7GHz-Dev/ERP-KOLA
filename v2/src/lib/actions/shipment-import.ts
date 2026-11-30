@@ -7,6 +7,8 @@ import { bls, containers, jobSequences, jobs, masterRecords } from '@/db/schema'
 import { requireActiveSession } from '@/lib/auth';
 import { decodeCsv, readPasted, readSheet, toDrafts, type ShipmentDraft } from '@/lib/shipment-import';
 import { readXlsx } from '@/lib/shipment-xlsx';
+import { usedCarJobType } from '@/lib/job-types';
+import { lookupMaster, type MasterRow } from '@/lib/master-lookup';
 import { logActivity, newId, recordStatus, runAction } from './common';
 
 /**
@@ -67,46 +69,6 @@ export type PreviewResult = {
 /* ---------------- จับชื่อกับ Master Data ---------------- */
 
 const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9ก-๙]/g, '');
-
-/**
- * ชื่อย่อในไฟล์ที่ไม่ตรงกับชื่อใน Master
- *
- * ไฟล์เขียน "MSFZ" กับ "KOLA" ไม่ใช่ชื่อบริษัทเต็ม ซึ่งเป็นคู่ตรงข้ามของ shortName()
- * ใน job-template.ts ที่ย่อชื่อตอน export ออกไป
- */
-const ALIAS: Record<string, RegExp> = {
-  MSFZ: /MAESOT\s*FREEZONE/i,
-  KOLA: /KOLA\s*SHIPPING/i,
-  'MSFZ - รถยนต์เก่า': /MSFZ\s*-\s*USED\s*CAR/i,
-};
-
-type MasterRow = { id: string; type: string; code: string | null; name: string };
-
-/**
- * หา id จากชื่อในไฟล์ — ไม่เจอคืน null ให้ไปขึ้นเป็นคำเตือน
- *
- * ไล่จากชื่อย่อที่รู้จัก ไปรหัส ไปชื่อเต็ม แล้วค่อยแบบขึ้นต้นตรงกัน
- * ชั้นสุดท้ายจำเป็นเพราะชื่อในไฟล์มักถูกตัดท้ายจากคอลัมน์ที่แคบ เช่น "SALIM AND"
- */
-function lookup(pool: MasterRow[], type: string, value: string): string | null {
-  const v = value.trim();
-  if (!v) return null;
-  const list = pool.filter((m) => m.type === type);
-
-  const alias = ALIAS[v];
-  if (alias) {
-    const hit = list.find((m) => alias.test(m.name));
-    if (hit) return hit.id;
-  }
-
-  const t = norm(v);
-  return (
-    list.find((m) => norm(m.code ?? '') === t)?.id
-    ?? list.find((m) => norm(m.name) === t)?.id
-    ?? list.find((m) => norm(m.name).startsWith(t) && t.length >= 4)?.id
-    ?? null
-  );
-}
 
 /* ---------------- อ่านไฟล์ + ตรวจ ---------------- */
 
@@ -208,10 +170,18 @@ async function checkDrafts(drafts: ShipmentDraft[]) {
     for (const [field, type] of Object.entries(MASTER_OF)) {
       const raw = d.names[field as keyof ShipmentDraft['names']];
       if (!raw) { ids[field] = null; continue; }
-      const found = lookup(pool, type, raw);
+      const found = lookupMaster(pool, type, raw);
       ids[field] = found;
       if (found) resolved[field] = pool.find((m) => m.id === found)!.name;
       else warnings.push(`ไม่พบ "${raw}" ใน Master Data (${type}) — เว้นว่างไว้`);
+    }
+
+    // รถยนต์เก่า: notify KOLA = MU · ไม่ใช่ KOLA = MUO — กติกาเดียวกับหน้ารับงาน (applyUsedCarRule)
+    const typeRow = pool.find((m) => m.id === ids.jobType);
+    if (typeRow) {
+      const want = usedCarJobType(typeRow.code, pool.find((m) => m.id === ids.notify)?.name);
+      const swap = want !== typeRow.code ? pool.find((m) => m.type === 'jobTypes' && (m.code ?? '').toUpperCase() === want) : undefined;
+      if (swap) { ids.jobType = swap.id; resolved.jobType = swap.name; }
     }
 
     if (!d.blNo) warnings.push('ไม่มีเลข BL');

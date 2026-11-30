@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState, useTransition } from 'react';
+import { isKolaNotify } from '@/lib/job-types';
 import type { Option } from '@/lib/queries/master';
 import { extractPdfPieces, parseArrivalText } from '@/lib/parse-arrival';
 import { combineRead, matchTemplate, type ParseTemplate } from '@/lib/parse-template';
@@ -54,7 +55,6 @@ const idByCode = (list: Option[], code: string) =>
 const USED_CAR_CODES = ['MU', 'MUO'];
 const isUsedCarProduct = (product: string) =>
   /รถยนต์|USED\s*CAR|USED\s*VEHICLE/i.test(product);
-const isKolaNotify = (name: string) => /KOLA\s*SHIPPING/i.test(name);
 
 /**
  * ช่องที่ "สำคัญพอจะยอมรอ (และยอมจ่าย)" ให้ชั้น OCR/AI ช่วยอ่าน

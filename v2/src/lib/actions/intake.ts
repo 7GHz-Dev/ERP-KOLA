@@ -1,6 +1,7 @@
 'use server';
 
 import { readDays } from '@/lib/free-time';
+import { usedCarJobType } from '@/lib/job-types';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -90,7 +91,7 @@ async function applyUsedCarRule(
 
   const [notify] = await db.select({ name: masterRecords.name })
     .from(masterRecords).where(eq(masterRecords.id, notifyPartyId)).limit(1);
-  const want = /KOLA\s*SHIPPING/i.test(notify?.name ?? '') ? 'MU' : 'MUO';
+  const want = usedCarJobType(code, notify?.name);
   if (want === code) return jobTypeId;
 
   return (await masterIdByCode('jobTypes', want)) ?? jobTypeId;

@@ -36,3 +36,20 @@ export function sortJobTypes<T extends { code: string | null; name: string }>(li
   };
   return [...list].sort((a, b) => rank(a.code) - rank(b.code) || (a.code ?? '').localeCompare(b.code ?? '') || a.name.localeCompare(b.name));
 }
+
+/** Notify Party เป็น KOLA เอง (KOLA SHIPPING CO.,LTD.) */
+export function isKolaNotify(name: string | null | undefined): boolean {
+  return /KOLA\s*SHIPPING/i.test(name ?? '');
+}
+
+/**
+ * รถยนต์เก่า: notify เป็น KOLA = MU · ไม่ใช่ KOLA = MUO (Partner ภายนอกปล่อยเอง)
+ *
+ * แตะเฉพาะ MU / MUO — ประเภทอื่นที่ผู้ใช้เลือกไว้ (เช่น TRANSIT) แปลว่าตั้งใจ · ไม่มี notify ก็ไม่เปลี่ยน
+ * ใช้ทั้งฟอร์มรับงาน ฝั่งเซิร์ฟเวอร์ของการรับงาน และการนำเข้าจาก Excel ให้กติกาเป็นชุดเดียวกัน
+ */
+export function usedCarJobType(code: string | null | undefined, notifyName: string | null | undefined): string {
+  const c = (code ?? '').trim().toUpperCase();
+  if ((c !== 'MU' && c !== PARTNER_RELEASE_JOB_TYPE) || !(notifyName ?? '').trim()) return code ?? '';
+  return isKolaNotify(notifyName) ? 'MU' : PARTNER_RELEASE_JOB_TYPE;
+}
