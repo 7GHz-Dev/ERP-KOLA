@@ -5,7 +5,7 @@ import { shipmeCall } from '@/lib/shipme-client';
 import { aiConfigured, readTransportImage } from '@/lib/transport-request/ai-read';
 import { jobsByBlKeys, jobsByDeclarationNos } from '@/lib/transport-request/jobs';
 import {
-  blCandidates, classifyDocFile, findJob, keyOf, mergeWithJob, type TrPreviewRow, type TrRow,
+  blCandidates, classifyDocFile, findJob, keyOf, mergeWithJob, parseSheetCsv, toIsoDate, type TrPreviewRow, type TrRow,
 } from '@/lib/transport-request/parse';
 
 /**
@@ -55,6 +55,56 @@ export async function readTransportImages(fd: FormData): Promise<{ ok: true; row
   }
   if (!rows.length) return fail('อ่านรูปแล้วไม่พบแถวที่มีเลข BL');
   return { ok: true, rows, baht };
+}
+
+// ---------------- จากชีต Transport Request (แทนสคริปต์แจ้งลากตู้ใน Google Sheet) ----------------
+
+/**
+ * ชีต Transport Request ตัวเดียวกับที่สคริปต์แจ้งลากตู้ (Apps Script) อ่าน — แชร์แบบทุกคนที่มีลิงก์ดูได้
+ * อ่านผ่าน CSV export ไม่ต้องใช้สิทธิ์ Google · เปลี่ยนไฟล์/แท็บได้ด้วย env โดยไม่ต้องแก้โค้ด
+ */
+const SHEET_ID = (process.env.TRANSPORT_REQUEST_SHEET_ID || '1LyC8o1eYEawjr7IvHkd7Eqd3cAIs90CsZrtB_b7pzpY').trim();
+const SHEET_GID = (process.env.TRANSPORT_REQUEST_SHEET_GID || '727115354').trim();
+const NOTIFY = 'KOLA';
+const QUICK_DAYS = [['วันนี้', 0], ['พรุ่งนี้', 1], ['อีก 2 วัน', 2]] as const;
+
+/** วันที่ของไทย (yyyy-mm-dd) + บวกวัน */
+function bangkokDate(addDays = 0) {
+  return new Date(Date.now() + 7 * 3600_000 + addDays * 86400_000).toISOString().slice(0, 10);
+}
+
+export type SheetDay = { label: string; date: string; bl: number; boxes: number };
+
+/**
+ * แถวของ NOTIFY = KOLA ที่วันที่ TRANSPORT = date (ค่าเริ่มต้นวันนี้) + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน
+ * อ่านอย่างเดียว — ส่งต่อด้วย "ตรวจกับ SHIPME" / "ส่งให้ SHIPME" ตามเดิม
+ */
+export async function loadSheetTransport(date?: string): Promise<
+  { ok: true; date: string; rows: TrRow[]; days: SheetDay[]; totalKola: number } | Fail
+> {
+  if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
+  const want = date ? toIsoDate(date) : bangkokDate();
+  if (!want) return fail('วันที่ไม่ถูกต้อง');
+  let csv = '';
+  try {
+    const res = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(SHEET_ID)}/export?format=csv&gid=${encodeURIComponent(SHEET_GID)}`,
+      { cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(20_000) });
+    if (!res.ok || !/text\/csv/i.test(res.headers.get('content-type') ?? '')) {
+      return fail('อ่านชีต Transport Request ไม่ได้ — ตรวจว่าชีตยังแชร์แบบ "ทุกคนที่มีลิงก์ดูได้"');
+    }
+    csv = await res.text();
+  } catch {
+    return fail('เชื่อมต่อ Google Sheet ไม่ได้ ลองใหม่อีกครั้ง');
+  }
+  const all = parseSheetCsv(csv, NOTIFY);
+  if (!all.length) return fail('ไม่พบแถวของ NOTIFY = KOLA ในชีต (หรือไม่พบหัวคอลัมน์ NOTIFY / BILL OF LADING)');
+  const days = QUICK_DAYS.map(([label, add]) => {
+    const d = bangkokDate(add);
+    const list = all.filter((r) => r.transportDate === d);
+    return { label, date: d, bl: list.length, boxes: list.reduce((n, r) => n + (r.containers.length || r.quantity), 0) };
+  });
+  const rows = all.filter((r) => r.transportDate === want).slice(0, MAX_ROWS).map((r, i) => ({ ...r, line: i + 1 }));
+  return { ok: true, date: want, rows, days, totalKola: all.length };
 }
 
 type ShipmePreview = {

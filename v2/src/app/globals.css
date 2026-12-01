@@ -3099,6 +3099,9 @@ img.cgi-doc-file { overflow: auto; }
 /* ---- MAY: ส่ง Transport Request / ใบขน·E-Office → SHIPME (ชั่วคราว) ---- */
 .tr-import, .td-upload { display: flex; flex-direction: column; gap: 12px; padding-bottom: 48px; }
 .tr-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+/* ปุ่มวันที่ TRANSPORT (วันนี้ / พรุ่งนี้ / อีก 2 วัน) — บรรทัดล่างบอกจำนวนงาน */
+.tr-days .button { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1.2; min-height: 44px; }
+.tr-days .button .tr-sub { font-weight: 400; opacity: .85; }
 .tr-modes { display: flex; gap: 6px; }
 .tr-input { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .tr-input .drop-zone { align-self: stretch; }

@@ -13,6 +13,16 @@ KOLA /may/transport-docs ──── kolaDocUploadUrl ───▶ signed uploa
 SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/doc-status ──▶ KOLA (สถานะ DO)
 ```
 
+## ที่มาของแถว (หน้า /may/transport-request)
+
+| โหมด | อ่านจาก |
+|---|---|
+| **จากชีต Transport Request** (ค่าเริ่มต้น) | ชีตเดียวกับสคริปต์แจ้งลากตู้ (Apps Script) ผ่าน CSV export — ชีตต้องแชร์แบบ "ทุกคนที่มีลิงก์ดูได้" · เฉพาะ **NOTIFY = KOLA** · ปุ่ม วันนี้ / พรุ่งนี้ / อีก 2 วัน (บอกจำนวน BL · ตู้) หรือเลือกวันที่ = กรองตามคอลัมน์ **TRANSPORT** · เปลี่ยนไฟล์/แท็บด้วย env `TRANSPORT_REQUEST_SHEET_ID` / `TRANSPORT_REQUEST_SHEET_GID` (ไม่ตั้ง = ไฟล์ปัจจุบัน gid 727115354) |
+| รูปตาราง | AI อ่านรูป (≤ 5 รูป) |
+| วางข้อความจากชีต | Copy จาก Google Sheet / Excel |
+
+ทุกโหมดใช้ขั้นตอนเดียวกันต่อ: จับคู่งาน KOLA → ตรวจกับ SHIPME → ส่งให้ SHIPME
+
 ## KOLA → SHIPME
 
 - เรียกด้วย `POST {SHIPME_API_URL}` และส่ง body JSON `{ action, token: SHIPME_SYNC_TOKEN, ... }`

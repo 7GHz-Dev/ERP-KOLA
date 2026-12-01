@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  blCandidates, classifyDocFile, docStatusBody, findJob, keyOf, mergeWithJob, parsePastedSheet, sanitizeAiRows, toIsoDate,
+  blCandidates, classifyDocFile, docStatusBody, findJob, keyOf, mergeWithJob, parseCsv, parsePastedSheet, parseSheetCsv, sanitizeAiRows, toIsoDate,
   type JobLite, type TrRow,
 } from '../src/lib/transport-request/parse';
 
@@ -105,5 +105,24 @@ const status = docStatusBody(['AMP0574862', 'ZZ1'], byKey);
 assert.equal(status.ok, true);
 assert.deepEqual(status.items.ZZ1, { found: false });
 assert.deepEqual(status.items.AMP0574862, { found: true, jobNo: 'KL-002', doExchangedAt: '2026-11-21T00:00:00Z' });
+
+// ---- ชีต Transport Request (CSV) — เฉพาะ NOTIFY = KOLA ----
+assert.deepEqual(parseCsv('a,"b,c","d\ne",""""\n1,2,3,4'), [['a', 'b,c', 'd\ne', '"'], ['1', '2', '3', '4']]);
+const sheetCsv = [
+  ',CUSTOMER,ETA,ประเภท,TRANSPORT,SHIPPER,CON,BILL OF LADING,CONTAINER NO.,SHIPLINE,VESSEL,PORT,CONSIGNEE,NOTIFY',
+  ',X,22/11/2026,MSFZ,01/12/2026,AE TRADING,2,AMP0571774,"CMAU5662684\nCMAU6409264",CNC,CNC SATURN V.JTV0GOS89,C3,Y,KOLA',
+  ',X,22/11/2026,MSFZ,01/12/2026,OTHER CO,1,AMP0000001,TCNU1111111,CNC,CNC SATURN,C3,Y,BLUE MARINE',
+  ',X,22/11/2026,MSFZ,02/12/2026,KTK,1,KG1042026-75148-1(AMP0571951A),TIIU6170966,KNOT GLOBAL,CNC SATURN,C3,Y, kola ',
+  ',X,,,-,,,,,,,,,KOLA',
+].join('\n');
+const kola = parseSheetCsv(sheetCsv);
+assert.equal(kola.length, 2);                                   // BLUE MARINE ไม่เอา · แถวว่างไม่เอา
+assert.equal(kola[0].transportDate, '2026-12-01');
+assert.equal(kola[0].eta, '2026-11-22');
+assert.equal(kola[0].customer, 'AE TRADING');                   // SHIPPER ไม่ใช่ CUSTOMER
+assert.deepEqual(kola[0].containers, ['CMAU5662684', 'CMAU6409264']);
+assert.equal(kola[0].vessel, 'CNC');
+assert.equal(kola[1].transportDate, '2026-12-02');              // " kola " ไม่สนช่องว่าง/ตัวพิมพ์
+assert.equal(parseSheetCsv(sheetCsv.replace('NOTIFY', 'REMARK')).length, 0);   // ไม่มีคอลัมน์ NOTIFY = ไม่คืนอะไร
 
 console.log('transport-request: PASS');

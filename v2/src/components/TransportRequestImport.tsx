@@ -1,13 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { previewTransport, pushTransport, readTransportImages } from '@/lib/actions/transport-request';
+import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, type SheetDay } from '@/lib/actions/transport-request';
 import { keyOf, parsePastedSheet, type TrPreviewRow, type TrRow } from '@/lib/transport-request/parse';
 
 /**
  * MAY — ส่ง Transport Request เข้าตารางขนส่ง / แพลนงานของ ERP SHIPME (เมนูชั่วคราว)
  *
- * ขั้นตอน: รูปหรือข้อความ → แถว (แก้ได้) → "ตรวจกับ SHIPME" (จับคู่งาน KOLA + สถานะใหม่/อัปเดตใน SHIPME) → "ส่งให้ SHIPME"
+ * ขั้นตอน: ชีต Transport Request (NOTIFY = KOLA · เลือกวันที่ TRANSPORT) / รูป / ข้อความ → แถว (แก้ได้) → "ตรวจกับ SHIPME" (จับคู่งาน KOLA + สถานะใหม่/อัปเดตใน SHIPME) → "ส่งให้ SHIPME"
  * แก้แถวหลังตรวจแล้ว ต้องกดตรวจใหม่ก่อนจึงส่งได้ — สิ่งที่ส่งต้องเป็นสิ่งที่เพิ่งเห็นในตัวอย่าง
  * วันที่ของงาน = TRANSPORT (วันลากตู้) ไม่ใช่ ETA
  */
@@ -30,7 +30,10 @@ const renumber = (rows: TrRow[]) => rows.map((r, i) => ({ ...r, line: i + 1 }));
 
 export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: boolean; aiReady: boolean }) {
   const [source, setSource] = useState(SOURCES[0]);
-  const [mode, setMode] = useState<'image' | 'paste'>(aiReady ? 'image' : 'paste');
+  const [mode, setMode] = useState<'sheet' | 'image' | 'paste'>('sheet');
+  /** วันที่ TRANSPORT ที่ดึงจากชีตล่าสุด + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน */
+  const [sheetDate, setSheetDate] = useState('');
+  const [days, setDays] = useState<SheetDay[]>([]);
   const [images, setImages] = useState<Img[]>([]);
   const [paste, setPaste] = useState('');
   const [rows, setRows] = useState<TrRow[]>([]);
@@ -66,6 +69,22 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
     setChecked(null);
     setMessage(next.length ? null : { tone: 'warn', text: 'ไม่พบแถวที่มีเลข BL' });
   }
+
+  /** ดึงงาน NOTIFY = KOLA ของวันที่ TRANSPORT ที่เลือกจากชีต Transport Request (แทนสคริปต์แจ้งลากตู้) */
+  async function loadSheet(date?: string) {
+    setBusy('read'); setMessage(null);
+    const res = await loadSheetTransport(date).catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้' }));
+    setBusy('');
+    if (!res.ok) { setMessage({ tone: 'warn', text: res.detail }); return; }
+    setDays(res.days);
+    setSheetDate(res.date);
+    load(res.rows);
+    setMessage(res.rows.length
+      ? { tone: 'ok', text: `ชีต Transport Request · NOTIFY KOLA · TRANSPORT ${dmy(res.date)}: ${res.rows.length} BL — ตรวจค่าในตาราง แล้วกด "ตรวจกับ SHIPME"` }
+      : { tone: 'warn', text: `ไม่มีงาน NOTIFY KOLA ที่วันที่ TRANSPORT ${dmy(res.date)} ในชีต` });
+  }
+  // เปิดหน้ามา = ดึงงานของวันนี้ให้เลย
+  useEffect(() => { if (mode === 'sheet' && !sheetDate && !busy) void loadSheet(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function readImages() {
     if (!images.length) return;
@@ -150,6 +169,8 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
           </select>
         </label>
         <div className="tr-modes" role="tablist">
+          <button type="button" role="tab" aria-selected={mode === 'sheet'} className={`button tiny${mode === 'sheet' ? ' primary' : ''}`}
+            onClick={() => setMode('sheet')}>จากชีต Transport Request</button>
           <button type="button" role="tab" aria-selected={mode === 'image'} className={`button tiny${mode === 'image' ? ' primary' : ''}`}
             onClick={() => setMode('image')} disabled={!aiReady}>รูปตาราง</button>
           <button type="button" role="tab" aria-selected={mode === 'paste'} className={`button tiny${mode === 'paste' ? ' primary' : ''}`}
@@ -157,7 +178,27 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
         </div>
       </div>
 
-      {mode === 'image' ? (
+      {mode === 'sheet' ? (
+        <div className="tr-input">
+          <span className="tr-hint">ดึงจากชีต Transport Request เฉพาะ <b>NOTIFY = KOLA</b> ตามวันที่ TRANSPORT (วันลากตู้) — แทนสคริปต์แจ้งลากตู้ใน Google Sheet</span>
+          <div className="tr-toolbar tr-days" role="group" aria-label="วันที่ TRANSPORT">
+            {(days.length ? days : [{ label: 'วันนี้', date: '', bl: 0, boxes: 0 }, { label: 'พรุ่งนี้', date: '', bl: 0, boxes: 0 }, { label: 'อีก 2 วัน', date: '', bl: 0, boxes: 0 }])
+              .map((d, i) => (
+                <button key={d.label} type="button" disabled={!!busy || (!d.date && i > 0)} aria-pressed={!!d.date && d.date === sheetDate}
+                  className={`button${d.date && d.date === sheetDate ? ' primary' : ''}`} onClick={() => void loadSheet(d.date || undefined)}>
+                  {d.label}{d.date ? ` ${dmy(d.date).slice(0, 5)}` : ''}{d.date ? <small className="tr-sub">{d.bl} BL · {d.boxes} ตู้</small> : null}
+                </button>
+              ))}
+            <label className="mini">
+              <span>หรือเลือกวันที่</span>
+              <input type="date" value={sheetDate} disabled={!!busy} onChange={(e) => e.target.value && void loadSheet(e.target.value)} />
+            </label>
+            <button type="button" className="button tiny" disabled={!!busy} onClick={() => void loadSheet(sheetDate || undefined)}>
+              {busy === 'read' ? 'กำลังดึง…' : '↻ ดึงใหม่'}
+            </button>
+          </div>
+        </div>
+      ) : mode === 'image' ? (
         <div className="tr-input">
           <label className="drop-zone" onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => { e.preventDefault(); addImages([...e.dataTransfer.files]); }}>

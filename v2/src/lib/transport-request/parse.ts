@@ -77,19 +77,59 @@ const HEADERS: [keyof Omit<TrRow, 'line'> | 'bl', RegExp][] = [
 /** ข้อความที่ Copy จาก Google Sheet / Excel (คั่นด้วยแท็บ) — หาคอลัมน์จากแถวหัวตาราง ไม่สนลำดับ */
 export function parsePastedSheet(text: string): TrRow[] {
   const table = String(text ?? '').replace(/\r/g, '').split('\n')
-    .map((l) => l.split('\t').map((c) => c.replace(/^"|"$/g, '').trim()))
-    .filter((cells) => cells.some(Boolean));
-  const headIdx = table.findIndex((cells) => cells.some((c) => /BILL\s*OF\s*LADING|^B\s*\/?\s*L$/i.test(c)));
+    .map((l) => l.split('\t').map((c) => c.replace(/^"|"$/g, '').trim()));
+  return rowsFromTable(table);
+}
+
+/**
+ * CSV ที่ export จาก Google Sheet → ตาราง
+ * ช่องที่มีลูกน้ำ / ขึ้นบรรทัดใหม่ (เลขตู้หลายใบในช่องเดียว) อยู่ใน "…" · "" = เครื่องหมาย " หนึ่งตัว
+ */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = '', quoted = false;
+  const src = String(text ?? '');
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (quoted) {
+      if (c === '"') { if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+      else cell += c;
+    } else if (c === '"' && cell === '') quoted = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+/**
+ * ชีต Transport Request ทั้งแผ่น (CSV) → แถวของ NOTIFY ที่ต้องการ (ปกติ KOLA)
+ * แถวที่ไม่มีคอลัมน์ NOTIFY ในหัวตาราง = ไม่คืนอะไร (กันส่งงานของ NOTIFY อื่นปนไปโดยไม่ตั้งใจ)
+ */
+export function parseSheetCsv(csv: string, notify = 'KOLA'): TrRow[] {
+  return rowsFromTable(parseCsv(csv), notify);
+}
+
+/** แถวหัวตาราง = แถวแรกที่มี BILL OF LADING · notify = กรองตามคอลัมน์ NOTIFY (ไม่สนตัวพิมพ์/ช่องว่าง) */
+function rowsFromTable(raw: string[][], notify?: string): TrRow[] {
+  const table = raw.filter((cells) => cells.some((c) => String(c ?? '').trim()));
+  const headIdx = table.findIndex((cells) => cells.some((c) => /BILL\s*OF\s*LADING|^B\s*\/?\s*L$/i.test(String(c ?? '').trim())));
   if (headIdx < 0) return [];
   const map = new Map<string, number>();
   table[headIdx].forEach((cell, i) => {
-    const hit = HEADERS.find(([k, re]) => !map.has(k) && re.test(cell.replace(/\s+/g, ' ')));
+    const head = String(cell ?? '').replace(/\s+/g, ' ').trim();
+    const hit = HEADERS.find(([k, re]) => !map.has(k) && re.test(head));
     if (hit) map.set(hit[0], i);
+    else if (!map.has('notify') && /^NOTIFY/i.test(head)) map.set('notify', i);
   });
+  if (notify !== undefined && !map.has('notify')) return [];
+  const want = notify !== undefined ? keyOf(notify) : '';
   const out: TrRow[] = [];
   for (const cells of table.slice(headIdx + 1)) {
-    const get = (k: string) => (map.has(k) ? cells[map.get(k)!] ?? '' : '');
+    const get = (k: string) => (map.has(k) ? String(cells[map.get(k)!] ?? '').trim() : '');
     if (!get('bl') && !get('containers')) continue;
+    if (notify !== undefined && keyOf(get('notify')) !== want) continue;
     out.push({
       line: out.length + 1, eta: toIsoDate(get('eta')), kind: str(get('kind'), 40), transportDate: toIsoDate(get('transportDate')),
       customer: str(get('customer')), quantity: intOf(get('quantity')), bl: str(get('bl'), 120),
