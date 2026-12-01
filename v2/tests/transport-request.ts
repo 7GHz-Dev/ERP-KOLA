@@ -78,6 +78,10 @@ assert.deepEqual(lonely.containers, ['SEKU632332', 'TLLU7829812']);
 
 assert.ok(mergeWithJob(row({ quantity: 3 }), job).warnings.includes('CON 3 แต่มีเลขตู้ 2 ตู้'));
 assert.equal(mergeWithJob(row({ transportDate: '' }), job).error, 'ไม่มีวันที่ TRANSPORT');
+// ETA: ค่าจากชีตส่งต่อ SHIPME · ไม่มีในชีต = ใช้ ETA ของงาน KOLA
+assert.equal(merged.eta, '2026-11-25');
+assert.equal(mergeWithJob(row({ eta: '' }), { ...job, eta: '2026-11-24T00:00:00.000Z' }).eta, '2026-11-24');
+assert.equal(mergeWithJob(row({ eta: '' }), null).eta, '');
 assert.equal(mergeWithJob(row(), { ...job, doExchangedAt: '2026-11-20T03:00:00Z' }).doExchanged, true);
 
 // ---- แยกไฟล์ใบขน / E-Office ----

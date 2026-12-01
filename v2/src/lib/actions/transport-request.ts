@@ -142,7 +142,7 @@ async function runTransport(input: unknown, source: string, commit: boolean) {
   const res = await shipmeCall<ShipmePreview>('kolaTransportPush', {
     source: SOURCES.includes(source) ? source : SOURCES[0], commit, sentBy: user.displayName,
     rows: sendable.map((r) => ({
-      line: r.line, transportDate: r.transportDate, customer: r.customer, quantity: r.quantity, bl: r.bl,
+      line: r.line, transportDate: r.transportDate, eta: r.eta, customer: r.customer, quantity: r.quantity, bl: r.bl,
       containers: r.containers.join(','), vessel: r.vessel, vesselName: r.vesselName, port: r.port,
     })),
   });

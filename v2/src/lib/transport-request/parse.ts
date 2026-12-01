@@ -172,7 +172,7 @@ export function findJob(bl: string, jobs: Map<string, JobLite>): JobLite | null 
 /** รวมแถวที่อ่านได้กับงาน KOLA — งานที่จับได้เป็นหลักของ BL / เลขตู้ · ทุกความต่างขึ้นเป็นคำเตือน */
 export function mergeWithJob(row: TrRow, job: JobLite | null): TrPreviewRow {
   const warnings: string[] = [];
-  let { bl, containers } = row;
+  let { bl, containers, eta } = row;
   if (!job) warnings.push('ไม่พบใน KOLA');
   else {
     bl = job.blNo || bl;
@@ -184,13 +184,15 @@ export function mergeWithJob(row: TrRow, job: JobLite | null): TrPreviewRow {
     }
     const jobEta = job.eta ? job.eta.slice(0, 10) : '';
     if (row.eta && jobEta && row.eta !== jobEta) warnings.push(`ETA ในรูป ${row.eta} ไม่ตรง KOLA ${jobEta}`);
+    // ไม่มี ETA ในชีต/รูป → ใช้ ETA ของงาน KOLA (ส่งต่อให้แพลนงาน SHIPME)
+    if (!row.eta && /^\d{4}-\d{2}-\d{2}$/.test(jobEta)) eta = jobEta;
   }
   if (row.quantity > 0 && containers.length && row.quantity !== containers.length) {
     warnings.push(`CON ${row.quantity} แต่มีเลขตู้ ${containers.length} ตู้`);
   }
   const error = !bl ? 'ไม่มีเลข BL' : !row.transportDate ? 'ไม่มีวันที่ TRANSPORT' : '';
   return {
-    ...row, bl, containers, jobId: job?.id ?? null, jobNo: job?.jobNo ?? null,
+    ...row, bl, containers, eta, jobId: job?.id ?? null, jobNo: job?.jobNo ?? null,
     doExchanged: job ? Boolean(job.doExchangedAt) : null, warnings, error,
   };
 }
