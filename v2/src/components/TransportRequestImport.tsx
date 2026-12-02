@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, type SheetDay } from '@/lib/actions/transport-request';
+import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, transportHistory, type SheetDay } from '@/lib/actions/transport-request';
 import { keyOf, parsePastedSheet, sourceOf, TR_SOURCES, type TrPreviewRow, type TrRow } from '@/lib/transport-request/parse';
+import { dm, fieldText, type Change, type Gone, type RowState } from '@/lib/transport-request/sent';
+import type { HistoryBatch } from '@/lib/transport-request/sent-store';
 
 /**
  * MAY — ส่ง Transport Request เข้าตารางขนส่ง / แพลนงานของ ERP SHIPME (เมนูชั่วคราว)
@@ -10,6 +12,9 @@ import { keyOf, parsePastedSheet, sourceOf, TR_SOURCES, type TrPreviewRow, type 
  * ขั้นตอน: ชีต Transport Request (NOTIFY = KOLA · เลือกวันที่ TRANSPORT) / รูป / ข้อความ → แถว (แก้ได้) → "ตรวจกับ SHIPME" (จับคู่งาน KOLA + สถานะใหม่/อัปเดตใน SHIPME) → "ส่งให้ SHIPME"
  * แก้แถวหลังตรวจแล้ว ต้องกดตรวจใหม่ก่อนจึงส่งได้ — สิ่งที่ส่งต้องเป็นสิ่งที่เพิ่งเห็นในตัวอย่าง
  * วันที่ของงาน = TRANSPORT (วันลากตู้) ไม่ใช่ ETA
+ *
+ * สถานะส่งแล้ว: ทุกแถวเทียบกับสิ่งที่ส่งไป SHIPME ล่าสุด (ยังไม่ส่ง / ส่งแล้ว / มีแก้ / ย้ายวัน)
+ * ส่งซ้ำ = ส่งการแก้ไข (เพิ่ม · แก้ · ย้ายวัน · ลบ) มีผลที่ SHIPME ทันที + แจ้งกลุ่ม LINE "แจ้งเตือนแพลนลากตู้"
  */
 type ShipmeLine = { line: number; status: 'new' | 'update' | 'error'; error: string; warning: string; shipping: string };
 type Checked = {
@@ -20,6 +25,7 @@ type Checked = {
   committed: boolean;
 };
 type Img = { key: string; file: File; url: string };
+type PushOk = Extract<Awaited<ReturnType<typeof pushTransport>>, { ok: true }>;
 
 /** ไฟล์งาน SHIPME ของแถว — ชีตบอกมาแล้ว / ผู้ใช้เลือก · ไม่มี = เดาจากคอลัมน์ ประเภท */
 const srcOf = (r: TrRow) => r.source || sourceOf(r.kind);
@@ -31,6 +37,28 @@ const STATUS: Record<ShipmeLine['status'], [string, string]> = {
   new: ['ใหม่', 'approved'], update: ['อัปเดต', 'pending'], error: ['ผิดพลาด', 'rejected'],
 };
 const dmy = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
+/** เวลาส่ง d/m HH:mm (เวลาไทย) */
+const sentWhen = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('th-TH-u-ca-gregory', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
+};
+const ACTION_ICON: Record<Change['action'], string> = { add: '➕ เพิ่ม', edit: '✏️ แก้', move: '📅 ย้ายวัน', remove: '🗑 ลบ' };
+/** รายละเอียดสั้นของการแก้ (ช่องที่เปลี่ยน · วันย้าย) */
+const changeDetail = (fields: Record<string, [string, string]>, skipDate = false) =>
+  Object.entries(fields).filter(([k]) => !skipDate || k !== 'transportDate').map(([k, v]) => fieldText(k, v)).join(' · ');
+
+function StatusCell({ st }: { st: RowState | undefined }) {
+  if (!st) return <span className="tr-muted">—</span>;
+  if (st.kind === 'new') return <span className="badge neutral">ยังไม่ส่ง</span>;
+  const who = <small className="tr-sub">ส่งเมื่อ {sentWhen(st.sent.sentAt)} · {st.sent.sentBy}</small>;
+  if (st.kind === 'same') return <><span className="badge approved">ส่ง SHIPME แล้ว</span>{who}</>;
+  if (st.kind === 'move') {
+    return <><span className="badge pending">ย้ายวัน {dm(st.sent.transportDate)} → {dm(st.fields.transportDate[1])}</span>
+      {changeDetail(st.fields, true) ? <small className="tr-sub">{changeDetail(st.fields, true)}</small> : null}{who}</>;
+  }
+  return <><span className="badge pending" title={changeDetail(st.fields)}>ส่งแล้ว · มีแก้</span>
+    <small className="tr-sub">{changeDetail(st.fields)}</small>{who}</>;
+}
 const renumber = (rows: TrRow[]) => rows.map((r, i) => ({ ...r, line: i + 1 }));
 
 export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: boolean; aiReady: boolean }) {
@@ -49,6 +77,16 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
   /** วันที่ TRANSPORT ที่จะตั้งให้หลายแถวทีเดียว */
   const [bulkDate, setBulkDate] = useState('');
   const confirmDialog = useRef<HTMLDialogElement>(null);
+  const forceDialog = useRef<HTMLDialogElement>(null);
+  /** สถานะเทียบกับที่ส่งไปล่าสุด — คีย์ = BL (keyOf) แก้แถวแล้วสถานะไม่หลุด */
+  const [states, setStates] = useState<Record<string, RowState>>({});
+  /** BL ที่ส่งไปแล้วของวันนี้แต่ไม่อยู่ในชีตแล้ว (เฉพาะโหมดดึงจากชีต) */
+  const [gone, setGone] = useState<Gone[]>([]);
+  /** BL ที่จะลบออกจาก SHIPME ตอนส่งรอบนี้ */
+  const [removeKeys, setRemoveKeys] = useState<Set<string>>(new Set());
+  /** BL ที่ SHIPME กรอกค่าใช้จ่ายแล้ว — ต้องยืนยันอีกครั้งก่อนลบ */
+  const [needsForce, setNeedsForce] = useState<string[]>([]);
+  const [history, setHistory] = useState<HistoryBatch[] | null>(null);
 
   // วางรูปด้วย Ctrl+V ได้ทั้งหน้า (ภาพหน้าจอจากชีตมักอยู่ในคลิปบอร์ด)
   useEffect(() => {
@@ -71,6 +109,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
     setRows(renumber(next).map((r) => ({ ...r, source: srcOf(r) })));
     setReadNotes({});
     setChecked(null);
+    setStates({}); setGone([]); setRemoveKeys(new Set());
     setMessage(next.length ? null : { tone: 'warn', text: 'ไม่พบแถวที่มีเลข BL' });
   }
 
@@ -83,11 +122,22 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
     setDays(res.days);
     setSheetDate(res.date);
     load(res.rows);
+    setStates(statesByKey(res.rows, res.states));
+    setGone(res.gone);
     const notes = res.notes.length ? ` · ⚠ ${res.notes.join(' · ')}` : '';
     setMessage(res.rows.length
       ? { tone: res.notes.length ? 'warn' : 'ok', text: `ชีต Transport Request · TRANSPORT ${dmy(res.date)}: ${res.rows.length} BL (${bySource(res.rows)}) — ตรวจค่าในตาราง แล้วกด "ตรวจกับ SHIPME"${notes}` }
       : { tone: 'warn', text: `ไม่มีงานที่วันที่ TRANSPORT ${dmy(res.date)} ในชีต MAESOT FREEZONE / TRANSIT${notes}` });
   }
+  /** สถานะจากเซิร์ฟเวอร์ (คีย์ = เลขแถว) → คีย์ = BL ของแถวนั้น */
+  function statesByKey(list: TrRow[], byLine: Record<number, RowState>) {
+    return Object.fromEntries(list.filter((r) => byLine[r.line]).map((r) => [keyOf(r.bl), byLine[r.line]]));
+  }
+  async function refreshHistory(date = sheetDate) {
+    const res = await transportHistory(date || undefined).catch(() => null);
+    setHistory(res?.ok ? res.batches : []);
+  }
+  useEffect(() => { void refreshHistory(); }, [sheetDate]); // eslint-disable-line react-hooks/exhaustive-deps
   // เปิดหน้ามา = ดึงงานของวันนี้ให้เลย
   useEffect(() => { if (mode === 'sheet' && !sheetDate && !busy) void loadSheet(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -128,40 +178,87 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
     setChecked(null);
   }
 
-  async function run(commit: boolean) {
-    confirmDialog.current?.close();
+  async function run(commit: boolean, force: string[] = []) {
+    confirmDialog.current?.close(); forceDialog.current?.close();
     setBusy(commit ? 'push' : 'check'); setMessage(null);
-    const res = await (commit ? pushTransport : previewTransport)(rows)
-      .catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้' }));
+    const res = await (commit
+      ? pushTransport(force.length ? [] : rows, { remove: force.length ? force : [...removeKeys], force })
+      : previewTransport(rows)).catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้' }));
     setBusy('');
     if (!res.ok) { setMessage({ tone: 'warn', text: res.detail }); return; }
-    const merged = new Map(res.rows.map((r) => [r.line, r]));
-    // แถวที่จับคู่งาน KOLA ได้ แทนค่าด้วย BL / ตู้จาก KOLA ให้เห็นตรงกับที่ส่งจริง
-    setRows(res.rows.map(({ jobId: _j, jobNo: _n, doExchanged: _d, warnings: _w, error: _e, ...r }) => r));
-    setReadNotes((cur) => {
-      const next = { ...cur };
-      for (const r of res.rows) {
-        const keep = r.warnings.filter((w) => w.startsWith('เลขตู้ในรูปไม่ตรง'));
-        if (keep.length) next[r.line] = [...new Set([...(next[r.line] ?? []), ...keep])];
-      }
+    if (!force.length) {
+      const merged = new Map(res.rows.map((r) => [r.line, r]));
+      // แถวที่จับคู่งาน KOLA ได้ แทนค่าด้วย BL / ตู้จาก KOLA ให้เห็นตรงกับที่ส่งจริง
+      setRows(res.rows.map(({ jobId: _j, jobNo: _n, doExchanged: _d, warnings: _w, error: _e, ...r }) => r));
+      setReadNotes((cur) => {
+        const next = { ...cur };
+        for (const r of res.rows) {
+          const keep = r.warnings.filter((w) => w.startsWith('เลขตู้ในรูปไม่ตรง'));
+          if (keep.length) next[r.line] = [...new Set([...(next[r.line] ?? []), ...keep])];
+        }
+        return next;
+      });
+      setStates(statesByKey(res.rows, res.states));
+      const shipme = res.shipme ? new Map(res.shipme.preview.map((p) => [p.line, p])) : null;
+      setChecked({ merged, shipme, summary: res.shipme?.summary ?? null, shipmeError: res.shipmeError ?? '', committed: Boolean(commit && res.shipme?.committed) });
+    }
+    if (!commit) {
+      if (res.shipmeError) setMessage({ tone: 'warn', text: res.shipmeError });
+      return;
+    }
+    // ส่ง / ส่งการแก้ไขแล้ว
+    const done = res as PushOk;
+    const removed = new Set(done.removed);
+    setRemoveKeys((cur) => new Set([...cur].filter((k) => !removed.has(k) && !done.needsForce.some((b) => keyOf(b) === k))));
+    setGone((cur) => cur.filter((g) => !removed.has(g.sent.blKey)));
+    if (removed.size) setStates((cur) => Object.fromEntries(Object.entries(cur).filter(([k]) => !removed.has(k))));
+    const count = (a: Change['action']) => done.applied.filter((c) => c.action === a).length;
+    const summary = (['add', 'edit', 'move', 'remove'] as const).filter((a) => count(a)).map((a) => `${ACTION_ICON[a]} ${count(a)}`).join(' · ');
+    const lineText = !done.applied.length ? '' : done.line === 'ok' ? ' · แจ้งกลุ่ม LINE แล้ว'
+      : done.line === 'failed' ? ' · ⚠ แจ้ง LINE ไม่สำเร็จ' : ' · ยังไม่ได้ตั้ง OA แจ้งตารางขนส่ง (ไม่ได้แจ้ง LINE)';
+    const warn = done.shipmeError ? ` · ⚠ ${done.shipmeError}` : '';
+    setMessage({
+      tone: warn || done.line === 'failed' ? 'warn' : 'ok',
+      text: done.applied.length ? `ส่งให้ SHIPME แล้ว · ${summary}${lineText}${warn}` : `ไม่มีอะไรเปลี่ยนจากที่ส่งไปแล้ว${warn}`,
+    });
+    if (done.needsForce.length) { setNeedsForce(done.needsForce); forceDialog.current?.showModal(); }
+    void refreshHistory();
+  }
+
+  function toggleRemove(blKey: string) {
+    setRemoveKeys((cur) => {
+      const next = new Set(cur);
+      if (next.has(blKey)) next.delete(blKey); else next.add(blKey);
       return next;
     });
-    const shipme = res.shipme ? new Map(res.shipme.preview.map((p) => [p.line, p])) : null;
-    setChecked({ merged, shipme, summary: res.shipme?.summary ?? null, shipmeError: res.shipmeError ?? '', committed: Boolean(res.shipme?.committed) });
-    // ส่งได้บางไฟล์งาน (อีกไฟล์ SHIPME ตอบผิดพลาด) — บอกทั้งสองอย่าง
-    const failed = res.shipmeError ? ` · ⚠ ${res.shipmeError}` : '';
-    if (res.shipme?.committed) {
-      const s = res.shipme.summary;
-      setMessage({ tone: failed ? 'warn' : 'ok', text: `ส่งให้ SHIPME แล้ว · ใหม่ ${s.new} · อัปเดต ${s.update}${s.error ? ` · ผิดพลาด ${s.error} (ไม่ได้ส่ง)` : ''}${failed}` });
-    } else if (res.shipmeError) setMessage({ tone: 'warn', text: res.shipmeError });
+  }
+  /** ชีตเลื่อน BL ไปวันอื่น → เอาแถวของวันใหม่มาใส่ตาราง (กลายเป็น "ย้ายวัน") */
+  function takeMoved(g: Gone) {
+    if (!g.movedTo) return;
+    setRows((cur) => renumber([...cur, { ...g.movedTo!, source: g.movedTo!.source || g.sent.source }]));
+    setStates((cur) => ({ ...cur, [g.sent.blKey]: { kind: 'move', sent: g.sent, fields: { transportDate: [g.sent.transportDate, g.movedTo!.transportDate] } } }));
+    setGone((cur) => cur.filter((x) => x.sent.blKey !== g.sent.blKey));
+    setChecked(null);
   }
 
   const totals = useMemo(() => ({
     bl: rows.length, boxes: rows.reduce((n, r) => n + (r.containers.length || r.quantity), 0),
   }), [rows]);
-  const sendableRows = checked?.shipme ? rows.filter((r) => { const p = checked.shipme?.get(r.line); return p && p.status !== 'error'; }) : [];
-  const sendable = sendableRows.length;
-  const canPush = shipmeReady && !!checked?.shipme && !checked.committed && sendable > 0 && !busy;
+  // สิ่งที่จะเกิดเมื่อกดส่ง — แถวผิดพลาด / เหมือนเดิม / ที่ขอลบไม่ถูกส่ง
+  const plan = useMemo(() => {
+    const live = rows.filter((r) => !removeKeys.has(keyOf(r.bl)) && !checked?.merged.get(r.line)?.error
+      && checked?.shipme?.get(r.line)?.status !== 'error');
+    const of = (kind: RowState['kind'] | 'none') => live.filter((r) => (states[keyOf(r.bl)]?.kind ?? 'none') === kind);
+    const removeBls = [...removeKeys].map((k) => states[k] && 'sent' in states[k] ? (states[k] as { sent: { bl: string } }).sent.bl
+      : gone.find((g) => g.sent.blKey === k)?.sent.bl ?? k);
+    return { add: [...of('new'), ...of('none')], edit: of('edit'), move: of('move'), remove: removeBls };
+  }, [rows, states, removeKeys, gone, checked]);
+  const pushCount = plan.add.length + plan.edit.length + plan.move.length + plan.remove.length;
+  const isEdit = plan.edit.length + plan.move.length + plan.remove.length > 0;
+  const rowsToSend = plan.add.length + plan.edit.length + plan.move.length;
+  // แถวที่จะส่งต้องผ่าน "ตรวจกับ SHIPME" ก่อน · ลบอย่างเดียวไม่ต้องตรวจ
+  const canPush = shipmeReady && !busy && pushCount > 0 && (rowsToSend === 0 || (!!checked?.shipme && !checked.committed));
+  const sendableRows = [...plan.add, ...plan.edit, ...plan.move];
 
   return (
     <div className="tr-import">
@@ -254,6 +351,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
               <thead>
                 <tr>
                   <th className="tr-h-no">#</th>
+                  <th>สถานะ SHIPME</th>
                   <th className="tr-h-blue">ไฟล์งาน</th>
                   <th className="tr-h-blue">TRANSPORT</th>
                   <th className="tr-h-blue">ชิปเปอร์</th>
@@ -275,9 +373,16 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
                   const s = checked?.shipme?.get(r.line);
                   const notes = [...new Set([...(readNotes[r.line] ?? []), ...(m?.warnings ?? []), ...(s?.warning ? [s.warning] : [])])];
                   const error = m?.error || s?.error || '';
+                  const blKey = keyOf(r.bl);
+                  const st = states[blKey];
+                  const removing = removeKeys.has(blKey);
                   return (
-                    <tr key={r.line} className={error ? 'tr-row-error' : ''}>
+                    <tr key={r.line} className={error ? 'tr-row-error' : removing ? 'tr-row-removing' : ''}>
                       <td className="tr-no">{r.line}</td>
+                      <td className="tr-status"><StatusCell st={st} />
+                        {st && st.kind !== 'new' ? (
+                          <label className="tr-remove"><input type="checkbox" checked={removing} disabled={!!busy} onChange={() => toggleRemove(blKey)} /> ลบออกจาก SHIPME</label>
+                        ) : null}</td>
                       <td><select className="tr-short" value={srcOf(r)} disabled={!!busy} aria-label="ไฟล์งาน SHIPME"
                         onChange={(e) => edit(r.line, { source: e.target.value })}>
                         {TR_SOURCES.map((x) => <option key={x} value={x}>{SRC_SHORT[x]}</option>)}
@@ -304,10 +409,27 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
                     </tr>
                   );
                 })}
+                {gone.map((g) => (
+                  <tr key={`gone-${g.sent.blKey}`} className={`tr-row-gone${removeKeys.has(g.sent.blKey) ? ' tr-row-removing' : ''}`}>
+                    <td className="tr-no">—</td>
+                    <td className="tr-status"><span className="badge neutral">ส่งแล้ว · ไม่อยู่ในชีตวันนี้</span>
+                      <small className="tr-sub">ส่งเมื่อ {sentWhen(g.sent.sentAt)} · {g.sent.sentBy}</small></td>
+                    <td colSpan={13}>
+                      <span className="tr-mono">{g.sent.bl}</span> · {SRC_SHORT[g.sent.source] ?? g.sent.source} · {g.sent.containers.length || g.sent.quantity} ตู้ · {g.sent.customer}
+                      {g.movedTo ? (
+                        <> — <b>ในชีตย้ายไป {dm(g.movedTo.transportDate)}</b>{' '}
+                          <button type="button" className="button tiny primary" disabled={!!busy} onClick={() => takeMoved(g)}>ย้ายวันใน SHIPME</button></>
+                      ) : (
+                        <> — <label className="tr-remove"><input type="checkbox" checked={removeKeys.has(g.sent.blKey)} disabled={!!busy}
+                          onChange={() => toggleRemove(g.sent.blKey)} /> ลบออกจาก SHIPME</label></>
+                      )}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
               <tfoot>
                 <tr>
-                  <td colSpan={7}>รวม {totals.bl} BL{rows.length ? ` (${bySource(rows)})` : ''}</td>
+                  <td colSpan={8}>รวม {totals.bl} BL{rows.length ? ` (${bySource(rows)})` : ''}</td>
                   <td className="tr-num">{totals.boxes}</td>
                   <td colSpan={6} />
                 </tr>
@@ -320,27 +442,88 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
               {busy === 'check' ? 'กำลังตรวจ…' : 'ตรวจกับ SHIPME'}
             </button>
             <button type="button" className="button primary" disabled={!canPush} onClick={() => confirmDialog.current?.showModal()}>
-              {busy === 'push' ? 'กำลังส่ง…' : `ส่งให้ SHIPME${sendable ? ` (${sendable} BL)` : ''}`}
+              {busy === 'push' ? 'กำลังส่ง…' : isEdit ? `ส่งการแก้ไขให้ SHIPME (${pushCount})` : `ส่งให้ SHIPME${pushCount ? ` (${pushCount} BL)` : ''}`}
             </button>
             {checked?.summary && !checked.committed ? (
               <span className="tr-summary">SHIPME: ใหม่ {checked.summary.new} · อัปเดต {checked.summary.update}
                 {checked.summary.error ? ` · ผิดพลาด ${checked.summary.error}` : ''}
                 {checked.summary.noShipping ? ` · ยังไม่มีชิปปิ้งประจำท่า ${checked.summary.noShipping}` : ''}</span>
-            ) : !checked ? <span className="tr-summary">แก้ตารางแล้วต้องกดตรวจใหม่ก่อนส่ง</span> : null}
+            ) : !checked && rowsToSend ? <span className="tr-summary">แก้ตารางแล้วต้องกดตรวจใหม่ก่อนส่ง</span>
+              : !pushCount && Object.keys(states).length ? <span className="tr-summary">ทุกแถวส่ง SHIPME แล้ว ไม่มีอะไรเปลี่ยน</span> : null}
           </div>
         </>
       ) : null}
+
+      {/* ไม่มีแถวในตาราง แต่มี BL ที่ส่งไปแล้วหายจากชีต — ยังลบได้ */}
+      {!rows.length && gone.length ? (
+        <div className="tr-actions">
+          <span className="tr-summary">ส่งไป SHIPME แล้ว {gone.length} BL แต่ไม่อยู่ในชีตวันนี้ — ดึงวันที่อื่นหรือรีเฟรชเพื่อจัดการ</span>
+        </div>
+      ) : null}
+
+      <section className="tr-history">
+        <h2 className="section-title">ประวัติการส่ง / แก้ไข{sheetDate ? ` · TRANSPORT ${dmy(sheetDate)}` : ''}</h2>
+        {history === null ? <p className="tr-muted">กำลังโหลด…</p> : !history.length ? <p className="tr-muted">ยังไม่มีประวัติ</p> : (
+          <div className="tr-history-list">
+            {history.map((b) => {
+              const n = (a: Change['action']) => b.changes.filter((c) => c.action === a).length;
+              return (
+                <details key={b.batchId}>
+                  <summary>
+                    <b>{sentWhen(b.at)}</b> · {b.by} · {(['add', 'edit', 'move', 'remove'] as const).filter((a) => n(a)).map((a) => `${ACTION_ICON[a]} ${n(a)}`).join(' · ')}
+                    {' · '}LINE {b.lineOk === true ? '✓' : b.lineOk === false ? '✗' : '—'}
+                  </summary>
+                  <ul>
+                    {b.changes.map((c) => (
+                      <li key={`${c.action}-${c.blKey}`}>
+                        {ACTION_ICON[c.action]} <span className="tr-mono">{c.bl}</span> · {SRC_SHORT[c.source] ?? c.source}
+                        {c.action === 'move' ? ` · ${dm(c.fromDate)} → ${dm(c.transportDate)}` : ` · ${dm(c.transportDate)}`}
+                        {changeDetail(c.fields, c.action === 'move') ? ` · ${changeDetail(c.fields, c.action === 'move')}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <dialog ref={confirmDialog} className="confirm-dialog">
         <div className="popover-head">
           <b>ยืนยัน</b>
           <button type="button" className="popover-close" aria-label="ปิด" onClick={() => confirmDialog.current?.close()}>×</button>
         </div>
-        <p className="confirm-text">ส่ง {sendable} BL ไปตารางขนส่งและแพลนงานของ SHIPME ใช่ไหม</p>
-        <p className="confirm-detail">ไฟล์งาน {bySource(sendableRows)} · BL + วันที่ TRANSPORT ที่มีอยู่แล้วใน SHIPME จะถูกอัปเดต แถวที่ผิดพลาดไม่ถูกส่ง</p>
+        <p className="confirm-text">{isEdit ? 'ส่งการแก้ไขไปตารางขนส่งและแพลนงานของ SHIPME ใช่ไหม' : `ส่ง ${pushCount} BL ไปตารางขนส่งและแพลนงานของ SHIPME ใช่ไหม`}</p>
+        <ul className="tr-confirm-list">
+          {plan.add.length ? <li>{ACTION_ICON.add} {plan.add.length}: {plan.add.slice(0, 10).map((r) => r.bl).join(', ')}{plan.add.length > 10 ? ' …' : ''}</li> : null}
+          {plan.edit.length ? <li>{ACTION_ICON.edit} {plan.edit.length}: {plan.edit.slice(0, 10).map((r) => {
+            const st = states[keyOf(r.bl)];
+            return `${r.bl}${st && st.kind === 'edit' ? ` (${changeDetail(st.fields)})` : ''}`;
+          }).join(' · ')}</li> : null}
+          {plan.move.length ? <li>{ACTION_ICON.move} {plan.move.length}: {plan.move.slice(0, 10).map((r) => {
+            const st = states[keyOf(r.bl)];
+            return `${r.bl} ${st && st.kind === 'move' ? `${dm(st.sent.transportDate)} → ` : ''}${dm(r.transportDate)}`;
+          }).join(' · ')}</li> : null}
+          {plan.remove.length ? <li>{ACTION_ICON.remove} {plan.remove.length}: {plan.remove.slice(0, 10).join(', ')}</li> : null}
+        </ul>
+        <p className="confirm-detail">ไฟล์งาน {bySource(sendableRows) || '-'} · มีผลที่ SHIPME ทันที แล้วแจ้งกลุ่ม LINE &quot;แจ้งเตือนแพลนลากตู้&quot; · ย้ายวันใช้ระบบเลื่อนวันของ SHIPME (ค่าใช้จ่ายไม่หาย) · แถวที่ผิดพลาดไม่ถูกส่ง</p>
         <div className="dialog-actions">
           <button type="button" className="button" onClick={() => confirmDialog.current?.close()}>ยกเลิก</button>
-          <button type="button" className="button primary" onClick={() => void run(true)}>ส่งให้ SHIPME</button>
+          <button type="button" className="button primary" onClick={() => void run(true)}>{isEdit ? 'ส่งการแก้ไข' : 'ส่งให้ SHIPME'}</button>
+        </div>
+      </dialog>
+
+      <dialog ref={forceDialog} className="confirm-dialog">
+        <div className="popover-head">
+          <b>ยืนยันการลบ</b>
+          <button type="button" className="popover-close" aria-label="ปิด" onClick={() => forceDialog.current?.close()}>×</button>
+        </div>
+        <p className="confirm-text">BL {needsForce.join(', ')} ใน SHIPME กรอกค่าใช้จ่าย / หมายเหตุ / วันส่งเอกสารไว้แล้ว ลบต่อไหม</p>
+        <p className="confirm-detail">ลบแล้วค่าที่ทีม SHIPME กรอกไว้ในแถวนั้นจะหายไปด้วย</p>
+        <div className="dialog-actions">
+          <button type="button" className="button" onClick={() => forceDialog.current?.close()}>ไม่ลบ</button>
+          <button type="button" className="button danger" onClick={() => void run(true, needsForce)}>ลบออกจาก SHIPME</button>
         </div>
       </dialog>
     </div>
