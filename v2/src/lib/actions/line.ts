@@ -9,7 +9,7 @@ import { requireActiveSession } from '@/lib/auth';
 import { formatDateTime } from '@/lib/format';
 import {
   ENV_LINE_ACCOUNT, LINE_ACCOUNT_TYPE, activeLineAccountId, lineAccounts, lineBotInfo, lineGroupInfo,
-  setActiveLineAccount, type LineAccount,
+  setActiveLineAccount, setTransportLineAccountId, type LineAccount,
 } from '@/lib/line-accounts';
 import { pushToLine } from '@/lib/line-notify';
 import { seal } from '@/lib/secret-box';
@@ -103,6 +103,20 @@ export async function selectLineAccount(formData: FormData) {
     await setActiveLineAccount(account.id);
     await logActivity(user.id, 'LINE_ACCOUNT_SELECT', 'LINE', account.id, { name: bot.name });
     done(`แจ้งเตือนแลก DO จะส่งด้วย ${bot.name} ตั้งแต่รายการถัดไป`);
+  });
+}
+
+/** เลือก OA ที่ใช้แจ้งตารางขนส่ง (กลุ่มแจ้งเตือนแพลนลากตู้) — ต้องส่งเข้ากลุ่มของการ์ดนั้นได้จริง · ไม่กระทบ OA แจ้งแลก DO */
+export async function setTransportLineAccount(formData: FormData) {
+  await runAction(async () => {
+    const user = await requireActiveSession(['ADMIN']);
+    const account = await accountOf(text(formData.get('id'), 60));
+    if (!account.groupId) throw new Error(`${account.name} ยังไม่มี Group ID — ใส่ Group ID ของกลุ่มแจ้งเตือนแพลนลากตู้ก่อน`);
+    const group = await lineGroupInfo(account.token, account.groupId);
+    if (!group.ok) throw new Error(`${account.name}: ${group.error}`);
+    await setTransportLineAccountId(account.id);
+    await logActivity(user.id, 'LINE_TRANSPORT_SELECT', 'LINE', account.id, { name: account.name, groupName: group.name });
+    done(`แจ้งตารางขนส่ง (SHIPME) จะส่งด้วย ${account.name} เข้ากลุ่ม ${group.name || account.groupId}`);
   });
 }
 
