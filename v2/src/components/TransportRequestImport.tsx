@@ -331,7 +331,8 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
 
       {message ? <p className={`drawer-note${message.tone === 'warn' ? ' warn' : ''}`} role="status">{message.text}</p> : null}
 
-      {rows.length ? (
+      {/* ไม่มีแถวในชีตวันนี้แต่มี BL ที่ส่งไปแล้ว (ถูกเอาออกจากชีตหมด) ยังต้องเห็นตารางเพื่อลบออกจาก SHIPME ได้ */}
+      {rows.length || gone.length ? (
         <>
           {/* ตั้งวันที่ TRANSPORT ได้ทีเดียว (ทีมขอ) — ยังแก้รายแถวในตารางได้ */}
           <div className="tr-toolbar tr-bulk-date">
@@ -452,13 +453,6 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
               : !pushCount && Object.keys(states).length ? <span className="tr-summary">ทุกแถวส่ง SHIPME แล้ว ไม่มีอะไรเปลี่ยน</span> : null}
           </div>
         </>
-      ) : null}
-
-      {/* ไม่มีแถวในตาราง แต่มี BL ที่ส่งไปแล้วหายจากชีต — ยังลบได้ */}
-      {!rows.length && gone.length ? (
-        <div className="tr-actions">
-          <span className="tr-summary">ส่งไป SHIPME แล้ว {gone.length} BL แต่ไม่อยู่ในชีตวันนี้ — ดึงวันที่อื่นหรือรีเฟรชเพื่อจัดการ</span>
-        </div>
       ) : null}
 
       <section className="tr-history">
