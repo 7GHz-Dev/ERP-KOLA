@@ -35,7 +35,7 @@ const NAV: NavGroup[] = [
      * ภาพรวมงานกับทะเบียนงานเป็นมุมของฝั่ง KOLA จึงไม่ต้องมีในเมนูของสองคนนี้
      * เมนูสั้นลงเหลือเฉพาะงานของตัวเอง ซึ่งช่วยมากตอนใช้บนมือถือ
      */
-    label: 'Import Dept.', color: '#a4a097', roles: [], hideFor: ['ANN', 'MAY', 'ACCOUNT', 'SALE', 'SALE_SUPERVISOR'],
+    label: 'Import Dept.', color: '#a4a097', roles: [], hideFor: ['ANN', 'MAY', 'SHIPME_STAFF', 'ACCOUNT', 'SALE', 'SALE_SUPERVISOR'],
     items: [
       { href: '/overview', label: 'Dashboard' },
       { href: '/jobs', label: 'Bookings table' },

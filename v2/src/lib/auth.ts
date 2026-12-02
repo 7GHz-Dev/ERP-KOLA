@@ -44,10 +44,12 @@ const EMPLOYEE_ROLES = ['PAINT', 'FAH', 'NAMKANG'];
 /**
  * role รวม → role ที่ยืนแทนได้
  * SHIPME_STAFF — พนักงาน SHIPME ที่ทำได้ทั้งงานของ ANN (แลก DO) และ MAY (ยอดชำระ / Slip)
+ * EMPLOYEE_SHIPME — พนักงานขาเข้า (EMPLOYEE) ที่ช่วยงาน SHIPME ด้วย = EMPLOYEE + ANN + MAY
  */
 const COMPOSITE_ROLES: Record<string, string[]> = {
   EMPLOYEE: EMPLOYEE_ROLES,
   SHIPME_STAFF: ['ANN', 'MAY'],
+  EMPLOYEE_SHIPME: [...EMPLOYEE_ROLES, 'ANN', 'MAY'],
 };
 
 /** ผู้ใช้ role นี้ผ่านด่านที่ต้องการ roles ชุดนี้หรือไม่ */

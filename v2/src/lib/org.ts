@@ -28,7 +28,7 @@ export const DEPARTMENTS = [
     key: 'IMPORT',
     label: 'ขาเข้า',
     company: 'KOLA' as CompanyKey,
-    roles: ['EMPLOYEE', 'NAMKANG', 'FAH', 'PAINT'],
+    roles: ['EMPLOYEE', 'EMPLOYEE_SHIPME', 'NAMKANG', 'FAH', 'PAINT'],
   },
   {
     key: 'CARRIER_COORD',
@@ -67,6 +67,10 @@ export const ROLE_INFO: Record<string, { label: string; detail: string }> = {
   EMPLOYEE: {
     label: 'พนักงานขาเข้า (ทุกฝ่าย)',
     detail: 'ใช้เมนูของ PAINT, FAH และ NAMKANG ได้ทั้งหมด แต่เข้า Master Data ไม่ได้',
+  },
+  EMPLOYEE_SHIPME: {
+    label: 'พนักงานขาเข้า + SHIPME (ANN + MAY)',
+    detail: 'ใช้เมนูของ PAINT, FAH, NAMKANG และ ANN, MAY ได้ทั้งหมด แต่เข้า Master Data ไม่ได้',
   },
   PAINT: {
     label: 'PAINT',
