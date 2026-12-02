@@ -5,7 +5,7 @@ import { shipmeCall } from '@/lib/shipme-client';
 import { aiConfigured, readTransportImage } from '@/lib/transport-request/ai-read';
 import { jobsByBlKeys, jobsByDeclarationNos } from '@/lib/transport-request/jobs';
 import {
-  blCandidates, classifyDocFile, findJob, keyOf, mergeWithJob, parseSheetCsv, toIsoDate, type TrPreviewRow, type TrRow,
+  blCandidates, classifyDocFile, findJob, keyOf, mergeWithJob, parseSheetCsv, sourceOf, toIsoDate, TR_SOURCES, type TrPreviewRow, type TrRow,
 } from '@/lib/transport-request/parse';
 
 /**
@@ -15,7 +15,7 @@ import {
  */
 type Fail = { ok: false; detail: string };
 const fail = (detail: string): Fail => ({ ok: false, detail });
-const SOURCES = ['MAESOT FREEZONE', 'TRANSIT'];
+const SOURCES: readonly string[] = TR_SOURCES;
 const MAX_IMAGES = 5;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
@@ -60,12 +60,16 @@ export async function readTransportImages(fd: FormData): Promise<{ ok: true; row
 // ---------------- จากชีต Transport Request (แทนสคริปต์แจ้งลากตู้ใน Google Sheet) ----------------
 
 /**
- * ชีต Transport Request ตัวเดียวกับที่สคริปต์แจ้งลากตู้ (Apps Script) อ่าน — แชร์แบบทุกคนที่มีลิงก์ดูได้
+ * ชีต Transport Request — ไฟล์เดียวกัน 2 แท็บ ดึงพร้อมกันทีเดียว (แชร์แบบทุกคนที่มีลิงก์ดูได้)
+ *   MAESOT FREEZONE = แท็บเดียวกับที่สคริปต์แจ้งลากตู้ (Apps Script) อ่าน · เฉพาะ NOTIFY = KOLA
+ *   TRANSIT = แท็บ "TS 2026" · ไม่มีคอลัมน์ NOTIFY ทั้งแท็บเป็นงาน TRANSIT จึงไม่กรอง (แถวที่ไม่ใช่งาน KOLA ขึ้น "ไม่พบใน KOLA")
  * อ่านผ่าน CSV export ไม่ต้องใช้สิทธิ์ Google · เปลี่ยนไฟล์/แท็บได้ด้วย env โดยไม่ต้องแก้โค้ด
  */
 const SHEET_ID = (process.env.TRANSPORT_REQUEST_SHEET_ID || '1LyC8o1eYEawjr7IvHkd7Eqd3cAIs90CsZrtB_b7pzpY').trim();
-const SHEET_GID = (process.env.TRANSPORT_REQUEST_SHEET_GID || '727115354').trim();
-const NOTIFY = 'KOLA';
+const SHEETS = [
+  { source: 'MAESOT FREEZONE', gid: (process.env.TRANSPORT_REQUEST_SHEET_GID || '727115354').trim(), notify: 'KOLA' as string | null },
+  { source: 'TRANSIT', gid: (process.env.TRANSPORT_REQUEST_TRANSIT_GID || '983177311').trim(), notify: null },
+];
 const QUICK_DAYS = [['วันนี้', 0], ['พรุ่งนี้', 1], ['อีก 2 วัน', 2]] as const;
 
 /** วันที่ของไทย (yyyy-mm-dd) + บวกวัน */
@@ -75,36 +79,41 @@ function bangkokDate(addDays = 0) {
 
 export type SheetDay = { label: string; date: string; bl: number; boxes: number };
 
+async function readSheetTab(sheet: (typeof SHEETS)[number]): Promise<{ rows: TrRow[]; error: string }> {
+  try {
+    const res = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(SHEET_ID)}/export?format=csv&gid=${encodeURIComponent(sheet.gid)}`,
+      { cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(20_000) });
+    if (!res.ok || !/text\/csv/i.test(res.headers.get('content-type') ?? '')) {
+      return { rows: [], error: `อ่านชีต ${sheet.source} ไม่ได้ — ตรวจว่าชีตยังแชร์แบบ "ทุกคนที่มีลิงก์ดูได้"` };
+    }
+    const rows = parseSheetCsv(await res.text(), sheet.notify, sheet.source);
+    return { rows, error: rows.length ? '' : `ไม่พบแถว${sheet.notify ? `ของ NOTIFY = ${sheet.notify}` : ''}ในชีต ${sheet.source} (หรือไม่พบหัวคอลัมน์)` };
+  } catch {
+    return { rows: [], error: `เชื่อมต่อชีต ${sheet.source} ไม่ได้ ลองใหม่อีกครั้ง` };
+  }
+}
+
 /**
- * แถวของ NOTIFY = KOLA ที่วันที่ TRANSPORT = date (ค่าเริ่มต้นวันนี้) + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน
- * อ่านอย่างเดียว — ส่งต่อด้วย "ตรวจกับ SHIPME" / "ส่งให้ SHIPME" ตามเดิม
+ * แถวของทั้งสองชีตที่วันที่ TRANSPORT = date (ค่าเริ่มต้นวันนี้) + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน
+ * ชีตหนึ่งอ่านไม่ได้ยังคืนของอีกชีต พร้อมบอกใน notes · อ่านอย่างเดียว — ส่งต่อด้วย "ตรวจกับ SHIPME" / "ส่งให้ SHIPME" ตามเดิม
  */
 export async function loadSheetTransport(date?: string): Promise<
-  { ok: true; date: string; rows: TrRow[]; days: SheetDay[]; totalKola: number } | Fail
+  { ok: true; date: string; rows: TrRow[]; days: SheetDay[]; totalKola: number; notes: string[] } | Fail
 > {
   if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const want = date ? toIsoDate(date) : bangkokDate();
   if (!want) return fail('วันที่ไม่ถูกต้อง');
-  let csv = '';
-  try {
-    const res = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(SHEET_ID)}/export?format=csv&gid=${encodeURIComponent(SHEET_GID)}`,
-      { cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(20_000) });
-    if (!res.ok || !/text\/csv/i.test(res.headers.get('content-type') ?? '')) {
-      return fail('อ่านชีต Transport Request ไม่ได้ — ตรวจว่าชีตยังแชร์แบบ "ทุกคนที่มีลิงก์ดูได้"');
-    }
-    csv = await res.text();
-  } catch {
-    return fail('เชื่อมต่อ Google Sheet ไม่ได้ ลองใหม่อีกครั้ง');
-  }
-  const all = parseSheetCsv(csv, NOTIFY);
-  if (!all.length) return fail('ไม่พบแถวของ NOTIFY = KOLA ในชีต (หรือไม่พบหัวคอลัมน์ NOTIFY / BILL OF LADING)');
+  const tabs = await Promise.all(SHEETS.map(readSheetTab));
+  const all = tabs.flatMap((t) => t.rows);
+  const notes = tabs.map((t) => t.error).filter(Boolean);
+  if (!all.length) return fail(notes.join(' · ') || 'ไม่พบแถวในชีต Transport Request');
   const days = QUICK_DAYS.map(([label, add]) => {
     const d = bangkokDate(add);
     const list = all.filter((r) => r.transportDate === d);
     return { label, date: d, bl: list.length, boxes: list.reduce((n, r) => n + (r.containers.length || r.quantity), 0) };
   });
   const rows = all.filter((r) => r.transportDate === want).slice(0, MAX_ROWS).map((r, i) => ({ ...r, line: i + 1 }));
-  return { ok: true, date: want, rows, days, totalKola: all.length };
+  return { ok: true, date: want, rows, days, totalKola: all.length, notes };
 }
 
 type ShipmePreview = {
@@ -123,14 +132,16 @@ function cleanRows(input: unknown): TrRow[] {
     containers: (Array.isArray(r?.containers) ? r.containers : []).map(keyOf).filter(Boolean).slice(0, 60),
     vessel: String(r?.vessel ?? '').slice(0, 80), vesselName: String(r?.vesselName ?? '').slice(0, 120),
     port: String(r?.port ?? '').slice(0, 60),
+    source: SOURCES.includes(String(r?.source)) ? String(r?.source) : sourceOf(String(r?.kind ?? '')),
   }));
 }
 
 /**
  * จับคู่กับงาน KOLA แล้วถาม SHIPME (commit=false ตรวจ · true บันทึก)
  * จับคู่ใหม่ทุกครั้งที่ฝั่งเซิร์ฟเวอร์ — BL / เลขตู้ที่ส่งไป SHIPME มาจากงาน KOLA ไม่ใช่จากหน้าเว็บ
+ * แถวของ MAESOT FREEZONE / TRANSIT ส่งทีเดียวจากหน้าเดียว — แยกเรียก SHIPME ตามไฟล์งานแล้วรวมผล
  */
-async function runTransport(input: unknown, source: string, commit: boolean) {
+async function runTransport(input: unknown, commit: boolean) {
   const user = await may();
   if (!user) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const rows = cleanRows(input);
@@ -139,24 +150,35 @@ async function runTransport(input: unknown, source: string, commit: boolean) {
   const merged: TrPreviewRow[] = rows.map((r) => mergeWithJob(r, findJob(r.bl, jobs)));
   const sendable = merged.filter((r) => !r.error);
   if (!sendable.length) return { ok: true as const, rows: merged, shipme: null, shipmeError: 'ทุกแถวมีข้อผิดพลาด แก้ก่อนส่ง' };
-  const res = await shipmeCall<ShipmePreview>('kolaTransportPush', {
-    source: SOURCES.includes(source) ? source : SOURCES[0], commit, sentBy: user.displayName,
-    rows: sendable.map((r) => ({
-      line: r.line, transportDate: r.transportDate, eta: r.eta, customer: r.customer, quantity: r.quantity, bl: r.bl,
-      containers: r.containers.join(','), vessel: r.vessel, vesselName: r.vesselName, port: r.port,
-    })),
-  });
-  return res.ok
-    ? { ok: true as const, rows: merged, shipme: { preview: res.preview, summary: res.summary, committed: res.committed } }
-    : { ok: true as const, rows: merged, shipme: null, shipmeError: res.error };
+  const groups = SOURCES.map((source) => ({ source, rows: sendable.filter((r) => r.source === source) })).filter((g) => g.rows.length);
+  const results = await Promise.all(groups.map(async (g) => ({
+    source: g.source,
+    res: await shipmeCall<ShipmePreview>('kolaTransportPush', {
+      source: g.source, commit, sentBy: user.displayName,
+      rows: g.rows.map((r) => ({
+        line: r.line, transportDate: r.transportDate, eta: r.eta, customer: r.customer, quantity: r.quantity, bl: r.bl,
+        containers: r.containers.join(','), vessel: r.vessel, vesselName: r.vesselName, port: r.port,
+      })),
+    }),
+  })));
+  const ok = results.flatMap((x) => (x.res.ok ? [x.res] : []));
+  const errors = results.flatMap((x) => (x.res.ok ? [] : [`${x.source}: ${x.res.error}`]));
+  if (!ok.length) return { ok: true as const, rows: merged, shipme: null, shipmeError: errors.join(' · ') };
+  const summary = { total: 0, new: 0, update: 0, error: 0, noShipping: 0 };
+  for (const r of ok) for (const k of Object.keys(summary) as (keyof typeof summary)[]) summary[k] += Number(r.summary?.[k]) || 0;
+  return {
+    ok: true as const, rows: merged,
+    shipme: { preview: ok.flatMap((r) => r.preview), summary, committed: ok.every((r) => r.committed) },
+    shipmeError: errors.join(' · '),
+  };
 }
 
-export async function previewTransport(rows: TrRow[], source: string) {
-  return runTransport(rows, source, false);
+export async function previewTransport(rows: TrRow[]) {
+  return runTransport(rows, false);
 }
 
-export async function pushTransport(rows: TrRow[], source: string) {
-  return runTransport(rows, source, true);
+export async function pushTransport(rows: TrRow[]) {
+  return runTransport(rows, true);
 }
 
 // ---------------- ไฟล์ใบขน / E-Office ----------------

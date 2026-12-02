@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, type SheetDay } from '@/lib/actions/transport-request';
-import { keyOf, parsePastedSheet, type TrPreviewRow, type TrRow } from '@/lib/transport-request/parse';
+import { keyOf, parsePastedSheet, sourceOf, TR_SOURCES, type TrPreviewRow, type TrRow } from '@/lib/transport-request/parse';
 
 /**
  * MAY — ส่ง Transport Request เข้าตารางขนส่ง / แพลนงานของ ERP SHIPME (เมนูชั่วคราว)
@@ -21,7 +21,12 @@ type Checked = {
 };
 type Img = { key: string; file: File; url: string };
 
-const SOURCES = ['MAESOT FREEZONE', 'TRANSIT'];
+/** ไฟล์งาน SHIPME ของแถว — ชีตบอกมาแล้ว / ผู้ใช้เลือก · ไม่มี = เดาจากคอลัมน์ ประเภท */
+const srcOf = (r: TrRow) => r.source || sourceOf(r.kind);
+const SRC_SHORT: Record<string, string> = { 'MAESOT FREEZONE': 'MSFZ', TRANSIT: 'TRANSIT' };
+/** "MSFZ 5 · TRANSIT 2" */
+const bySource = (list: TrRow[]) => TR_SOURCES.map((s) => [SRC_SHORT[s], list.filter((r) => srcOf(r) === s).length] as const)
+  .filter(([, n]) => n).map(([s, n]) => `${s} ${n}`).join(' · ');
 const STATUS: Record<ShipmeLine['status'], [string, string]> = {
   new: ['ใหม่', 'approved'], update: ['อัปเดต', 'pending'], error: ['ผิดพลาด', 'rejected'],
 };
@@ -29,7 +34,6 @@ const dmy = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${is
 const renumber = (rows: TrRow[]) => rows.map((r, i) => ({ ...r, line: i + 1 }));
 
 export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: boolean; aiReady: boolean }) {
-  const [source, setSource] = useState(SOURCES[0]);
   const [mode, setMode] = useState<'sheet' | 'image' | 'paste'>('sheet');
   /** วันที่ TRANSPORT ที่ดึงจากชีตล่าสุด + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน */
   const [sheetDate, setSheetDate] = useState('');
@@ -64,13 +68,13 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
   }
 
   function load(next: TrRow[]) {
-    setRows(renumber(next));
+    setRows(renumber(next).map((r) => ({ ...r, source: srcOf(r) })));
     setReadNotes({});
     setChecked(null);
     setMessage(next.length ? null : { tone: 'warn', text: 'ไม่พบแถวที่มีเลข BL' });
   }
 
-  /** ดึงงาน NOTIFY = KOLA ของวันที่ TRANSPORT ที่เลือกจากชีต Transport Request (แทนสคริปต์แจ้งลากตู้) */
+  /** ดึงงานของวันที่ TRANSPORT ที่เลือกจากชีต Transport Request ทั้ง MAESOT FREEZONE (NOTIFY = KOLA) และ TRANSIT ทีเดียว */
   async function loadSheet(date?: string) {
     setBusy('read'); setMessage(null);
     const res = await loadSheetTransport(date).catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้' }));
@@ -79,9 +83,10 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
     setDays(res.days);
     setSheetDate(res.date);
     load(res.rows);
+    const notes = res.notes.length ? ` · ⚠ ${res.notes.join(' · ')}` : '';
     setMessage(res.rows.length
-      ? { tone: 'ok', text: `ชีต Transport Request · NOTIFY KOLA · TRANSPORT ${dmy(res.date)}: ${res.rows.length} BL — ตรวจค่าในตาราง แล้วกด "ตรวจกับ SHIPME"` }
-      : { tone: 'warn', text: `ไม่มีงาน NOTIFY KOLA ที่วันที่ TRANSPORT ${dmy(res.date)} ในชีต` });
+      ? { tone: res.notes.length ? 'warn' : 'ok', text: `ชีต Transport Request · TRANSPORT ${dmy(res.date)}: ${res.rows.length} BL (${bySource(res.rows)}) — ตรวจค่าในตาราง แล้วกด "ตรวจกับ SHIPME"${notes}` }
+      : { tone: 'warn', text: `ไม่มีงานที่วันที่ TRANSPORT ${dmy(res.date)} ในชีต MAESOT FREEZONE / TRANSIT${notes}` });
   }
   // เปิดหน้ามา = ดึงงานของวันนี้ให้เลย
   useEffect(() => { if (mode === 'sheet' && !sheetDate && !busy) void loadSheet(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -126,7 +131,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
   async function run(commit: boolean) {
     confirmDialog.current?.close();
     setBusy(commit ? 'push' : 'check'); setMessage(null);
-    const res = await (commit ? pushTransport : previewTransport)(rows, source)
+    const res = await (commit ? pushTransport : previewTransport)(rows)
       .catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้' }));
     setBusy('');
     if (!res.ok) { setMessage({ tone: 'warn', text: res.detail }); return; }
@@ -143,16 +148,19 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
     });
     const shipme = res.shipme ? new Map(res.shipme.preview.map((p) => [p.line, p])) : null;
     setChecked({ merged, shipme, summary: res.shipme?.summary ?? null, shipmeError: res.shipmeError ?? '', committed: Boolean(res.shipme?.committed) });
+    // ส่งได้บางไฟล์งาน (อีกไฟล์ SHIPME ตอบผิดพลาด) — บอกทั้งสองอย่าง
+    const failed = res.shipmeError ? ` · ⚠ ${res.shipmeError}` : '';
     if (res.shipme?.committed) {
       const s = res.shipme.summary;
-      setMessage({ tone: 'ok', text: `ส่งให้ SHIPME แล้ว · ใหม่ ${s.new} · อัปเดต ${s.update}${s.error ? ` · ผิดพลาด ${s.error} (ไม่ได้ส่ง)` : ''}` });
+      setMessage({ tone: failed ? 'warn' : 'ok', text: `ส่งให้ SHIPME แล้ว · ใหม่ ${s.new} · อัปเดต ${s.update}${s.error ? ` · ผิดพลาด ${s.error} (ไม่ได้ส่ง)` : ''}${failed}` });
     } else if (res.shipmeError) setMessage({ tone: 'warn', text: res.shipmeError });
   }
 
   const totals = useMemo(() => ({
     bl: rows.length, boxes: rows.reduce((n, r) => n + (r.containers.length || r.quantity), 0),
   }), [rows]);
-  const sendable = checked?.shipme ? [...checked.shipme.values()].filter((p) => p.status !== 'error').length : 0;
+  const sendableRows = checked?.shipme ? rows.filter((r) => { const p = checked.shipme?.get(r.line); return p && p.status !== 'error'; }) : [];
+  const sendable = sendableRows.length;
   const canPush = shipmeReady && !!checked?.shipme && !checked.committed && sendable > 0 && !busy;
 
   return (
@@ -162,12 +170,6 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
       )}
 
       <div className="tr-toolbar">
-        <label className="mini">
-          <span>ไฟล์งาน (SHIPME)</span>
-          <select value={source} onChange={(e) => { setSource(e.target.value); setChecked(null); }} disabled={!!busy}>
-            {SOURCES.map((s) => <option key={s}>{s}</option>)}
-          </select>
-        </label>
         <div className="tr-modes" role="tablist">
           <button type="button" role="tab" aria-selected={mode === 'sheet'} className={`button tiny${mode === 'sheet' ? ' primary' : ''}`}
             onClick={() => setMode('sheet')}>จากชีต Transport Request</button>
@@ -180,7 +182,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
 
       {mode === 'sheet' ? (
         <div className="tr-input">
-          <span className="tr-hint">ดึงจากชีต Transport Request เฉพาะ <b>NOTIFY = KOLA</b> ตามวันที่ TRANSPORT (วันลากตู้) — แทนสคริปต์แจ้งลากตู้ใน Google Sheet</span>
+          <span className="tr-hint">ดึงจากชีต Transport Request ทีเดียวทั้ง <b>MAESOT FREEZONE</b> (เฉพาะ NOTIFY = KOLA) และ <b>TRANSIT</b> (แท็บ TS 2026) ตามวันที่ TRANSPORT (วันลากตู้) — แทนสคริปต์แจ้งลากตู้ใน Google Sheet</span>
           <div className="tr-toolbar tr-days" role="group" aria-label="วันที่ TRANSPORT">
             {(days.length ? days : [{ label: 'วันนี้', date: '', bl: 0, boxes: 0 }, { label: 'พรุ่งนี้', date: '', bl: 0, boxes: 0 }, { label: 'อีก 2 วัน', date: '', bl: 0, boxes: 0 }])
               .map((d, i) => (
@@ -252,6 +254,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
               <thead>
                 <tr>
                   <th className="tr-h-no">#</th>
+                  <th className="tr-h-blue">ไฟล์งาน</th>
                   <th className="tr-h-blue">TRANSPORT</th>
                   <th className="tr-h-blue">ชิปเปอร์</th>
                   <th className="tr-h-blue">VESSEL</th>
@@ -275,6 +278,10 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
                   return (
                     <tr key={r.line} className={error ? 'tr-row-error' : ''}>
                       <td className="tr-no">{r.line}</td>
+                      <td><select className="tr-short" value={srcOf(r)} disabled={!!busy} aria-label="ไฟล์งาน SHIPME"
+                        onChange={(e) => edit(r.line, { source: e.target.value })}>
+                        {TR_SOURCES.map((x) => <option key={x} value={x}>{SRC_SHORT[x]}</option>)}
+                      </select></td>
                       <td><input type="date" value={r.transportDate} disabled={!!busy} aria-label="TRANSPORT"
                         onChange={(e) => edit(r.line, { transportDate: e.target.value })} />
                         {r.eta ? <small className="tr-sub">ETA {dmy(r.eta)}</small> : null}</td>
@@ -300,7 +307,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
               </tbody>
               <tfoot>
                 <tr>
-                  <td colSpan={6}>รวม {totals.bl} BL</td>
+                  <td colSpan={7}>รวม {totals.bl} BL{rows.length ? ` (${bySource(rows)})` : ''}</td>
                   <td className="tr-num">{totals.boxes}</td>
                   <td colSpan={6} />
                 </tr>
@@ -330,7 +337,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
           <button type="button" className="popover-close" aria-label="ปิด" onClick={() => confirmDialog.current?.close()}>×</button>
         </div>
         <p className="confirm-text">ส่ง {sendable} BL ไปตารางขนส่งและแพลนงานของ SHIPME ใช่ไหม</p>
-        <p className="confirm-detail">ไฟล์งาน {source} · BL + วันที่ TRANSPORT ที่มีอยู่แล้วใน SHIPME จะถูกอัปเดต แถวที่ผิดพลาดไม่ถูกส่ง</p>
+        <p className="confirm-detail">ไฟล์งาน {bySource(sendableRows)} · BL + วันที่ TRANSPORT ที่มีอยู่แล้วใน SHIPME จะถูกอัปเดต แถวที่ผิดพลาดไม่ถูกส่ง</p>
         <div className="dialog-actions">
           <button type="button" className="button" onClick={() => confirmDialog.current?.close()}>ยกเลิก</button>
           <button type="button" className="button primary" onClick={() => void run(true)}>ส่งให้ SHIPME</button>

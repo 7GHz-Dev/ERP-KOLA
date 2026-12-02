@@ -14,6 +14,8 @@ export type TrRow = {
   /** ชื่อเรือจริง (VESSEL ใน Transport Request) */
   vesselName: string;
   port: string;
+  /** ไฟล์งานใน SHIPME (MAESOT FREEZONE / TRANSIT) — ว่าง = เดาจากคอลัมน์ ประเภท (sourceOf) */
+  source?: string;
 };
 export type JobLite = {
   id: string; jobNo: string; blNo: string; containers: string[]; shipline: string; vessel: string;
@@ -23,6 +25,14 @@ export type TrPreviewRow = TrRow & {
   jobId: string | null; jobNo: string | null; doExchanged: boolean | null; warnings: string[]; error: string;
 };
 export type DocGuess = { kind: 'DECL' | 'EOFFICE' | null; declarationNo: string; blHint: string; by: 'filename' | 'text' | '' };
+
+/** ไฟล์งานของตารางขนส่ง SHIPME */
+export const TR_SOURCES = ['MAESOT FREEZONE', 'TRANSIT'] as const;
+
+/** คอลัมน์ ประเภท (MSFZ… / TRANSIT…) → ไฟล์งาน SHIPME · ไม่รู้ = MAESOT FREEZONE (งานส่วนใหญ่) */
+export function sourceOf(kind: string | null | undefined): string {
+  return /^\s*(TRANSIT|TS\b|T[UO]\b)/i.test(kind ?? '') ? 'TRANSIT' : 'MAESOT FREEZONE';
+}
 
 const str = (v: unknown, max = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -66,12 +76,13 @@ const HEADERS: [keyof Omit<TrRow, 'line'> | 'bl', RegExp][] = [
   ['eta', /^ETA/i],
   ['kind', /^(ประเภท|TYPE)/i],
   ['customer', /SHIPPER|ชิปเปอร์/i],
-  ['quantity', /^(CON|CONT|QTY)\.?$|จำนวนตู้/i],
+  ['quantity', /^(CON|CONT|QTY)\.?$|^TOTAL$|จำนวนตู้/i],
   ['bl', /BILL\s*OF\s*LADING|^B\s*\/?\s*L$|เลข\s*BL/i],
   ['containers', /CONTAINER/i],
   ['vessel', /SHIP\s*LINE|สายเรือ/i],
   ['vesselName', /^VESSEL/i],
-  ['port', /^PORT|^ท่า/i],
+  // ชีต TRANSIT มี "ท่าส่งออก" อยู่ก่อน PORT — ท่า ต้องตรงทั้งคำ
+  ['port', /^PORT\b|^ท่า$/i],
 ];
 
 /** ข้อความที่ Copy จาก Google Sheet / Excel (คั่นด้วยแท็บ) — หาคอลัมน์จากแถวหัวตาราง ไม่สนลำดับ */
@@ -106,9 +117,11 @@ export function parseCsv(text: string): string[][] {
 /**
  * ชีต Transport Request ทั้งแผ่น (CSV) → แถวของ NOTIFY ที่ต้องการ (ปกติ KOLA)
  * แถวที่ไม่มีคอลัมน์ NOTIFY ในหัวตาราง = ไม่คืนอะไร (กันส่งงานของ NOTIFY อื่นปนไปโดยไม่ตั้งใจ)
+ * notify = null ไม่กรอง (ชีต TRANSIT ไม่มีคอลัมน์ NOTIFY) · source = ไฟล์งาน SHIPME ของทุกแถวในแผ่นนี้
  */
-export function parseSheetCsv(csv: string, notify = 'KOLA'): TrRow[] {
-  return rowsFromTable(parseCsv(csv), notify);
+export function parseSheetCsv(csv: string, notify: string | null = 'KOLA', source?: string): TrRow[] {
+  const rows = rowsFromTable(parseCsv(csv), notify ?? undefined);
+  return source ? rows.map((r) => ({ ...r, source })) : rows;
 }
 
 /** แถวหัวตาราง = แถวแรกที่มี BILL OF LADING · notify = กรองตามคอลัมน์ NOTIFY (ไม่สนตัวพิมพ์/ช่องว่าง) */
@@ -126,11 +139,18 @@ function rowsFromTable(raw: string[][], notify?: string): TrRow[] {
   if (notify !== undefined && !map.has('notify')) return [];
   const want = notify !== undefined ? keyOf(notify) : '';
   const out: TrRow[] = [];
+  /** แถวล่าสุดที่เก็บไว้ — แถวที่ถูกกรองทิ้ง = null (ตู้ต่อท้ายของมันก็ทิ้งด้วย) */
+  let last: TrRow | null = null;
   for (const cells of table.slice(headIdx + 1)) {
     const get = (k: string) => (map.has(k) ? String(cells[map.get(k)!] ?? '').trim() : '');
     if (!get('bl') && !get('containers')) continue;
-    if (notify !== undefined && keyOf(get('notify')) !== want) continue;
-    out.push({
+    // แถวที่มีแต่เลขตู้ (ไม่มี BL / วันที่ / SHIPPER) = ตู้ที่ 2+ ของงานแถวบน (ชีต TRANSIT ใส่ตู้ละแถว)
+    if (!get('bl') && !get('transportDate') && !get('eta') && !get('customer')) {
+      if (last) last.containers = [...new Set([...last.containers, ...splitContainers(get('containers'))])];
+      continue;
+    }
+    if (notify !== undefined && keyOf(get('notify')) !== want) { last = null; continue; }
+    out.push(last = {
       line: out.length + 1, eta: toIsoDate(get('eta')), kind: str(get('kind'), 40), transportDate: toIsoDate(get('transportDate')),
       customer: str(get('customer')), quantity: intOf(get('quantity')), bl: str(get('bl'), 120),
       containers: splitContainers(get('containers')), vessel: str(get('vessel'), 80), vesselName: str(get('vesselName'), 120),

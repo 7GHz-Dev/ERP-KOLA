@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  blCandidates, classifyDocFile, docStatusBody, findJob, keyOf, mergeWithJob, parseCsv, parsePastedSheet, parseSheetCsv, sanitizeAiRows, toIsoDate,
+  blCandidates, classifyDocFile, docStatusBody, findJob, keyOf, mergeWithJob, parseCsv, parsePastedSheet, parseSheetCsv, sanitizeAiRows, sourceOf, toIsoDate,
   type JobLite, type TrRow,
 } from '../src/lib/transport-request/parse';
 
@@ -128,5 +128,41 @@ assert.deepEqual(kola[0].containers, ['CMAU5662684', 'CMAU6409264']);
 assert.equal(kola[0].vessel, 'CNC');
 assert.equal(kola[1].transportDate, '2026-12-02');              // " kola " ไม่สนช่องว่าง/ตัวพิมพ์
 assert.equal(parseSheetCsv(sheetCsv.replace('NOTIFY', 'REMARK')).length, 0);   // ไม่มีคอลัมน์ NOTIFY = ไม่คืนอะไร
+assert.equal(parseSheetCsv(sheetCsv, 'KOLA', 'MAESOT FREEZONE')[0].source, 'MAESOT FREEZONE');               // ชีต MSFZ → ไฟล์งาน MAESOT FREEZONE
+
+// ---- ชีต TRANSIT (แท็บ TS 2026) — ไม่มี NOTIFY · ตู้ที่ 2+ อยู่แถวถัดไปที่ไม่มี BL · TOTAL = จำนวนตู้ · มี "ท่าส่งออก" ก่อน PORT ----
+const tsCsv = [
+  ' ,CUSTOMER,ส่วนงาน,ETA,TRANSPORT,OPEN,ท่าส่งออก,INV.,SUR,SHIPPER,BILL OF LADING,CONTAINER NO.,DESCRIPTION,TOTAL,UNIT,SIZE,WEIGHT,SHIPLINE,VESSEL ,PORT,REF-ขาเข้า',
+  '1,MEHRAN,KOLA SP,29/11/2026,02/12/2026,,ท่า 18 แม่สอด,Y,S,"\nAICHI AUTOMOBILES",AMP0537271,SEKU6445620,USED VEHICLES,3,52,40,"57,250",CNC,CNC SATURN V.0QIO3,SIAM COMMERCIAL,1390',
+  ',,,,,,,,,,,BEAU4099352,,,,,,,,,',
+  ',,,,,,,,,,,CMAU3604159,,,,,,,,,',
+  '2,KO TUN,,29/11/2026,02/12/2026,,ท่า 18 แม่สอด,Y,SWB,LAMP GLOBAL,AMP0575550D,CMAU8461770,USED VEHICLES,1,3,,"5,550",CNC,ASL HONG KONG,KERRY,1479',
+  ',,,,,,,,,,,,รวมทั้งหมด,113,,,,,,,',
+].join('\n');
+const ts = parseSheetCsv(tsCsv, null, 'TRANSIT');
+assert.equal(ts.length, 2);                                     // แถวตู้ต่อท้าย / แถวรวมไม่เป็นงานใหม่
+assert.deepEqual(ts[0].containers, ['SEKU6445620', 'BEAU4099352', 'CMAU3604159']);
+assert.equal(ts[0].quantity, 3);
+assert.equal(ts[0].customer, 'AICHI AUTOMOBILES');
+assert.equal(ts[0].port, 'SIAM COMMERCIAL');                    // PORT ไม่ใช่ ท่าส่งออก
+assert.equal(ts[0].transportDate, '2026-12-02');
+assert.equal(ts[0].eta, '2026-11-29');
+assert.equal(ts[0].source, 'TRANSIT');
+assert.deepEqual(ts[1].containers, ['CMAU8461770']);
+assert.equal(ts[1].line, 2);
+// ตู้ต่อท้ายของแถวที่ถูกกรองทิ้ง (NOTIFY อื่น) ต้องไม่ไปปนกับงาน KOLA ก่อนหน้า
+const mixed = parseSheetCsv([
+  'BILL OF LADING,CONTAINER NO.,TRANSPORT,NOTIFY',
+  'BL1,AAAU1111111,01/12/2026,KOLA',
+  'BL2,BBBU2222222,01/12/2026,KMW',
+  ',CCCU3333333,,',
+].join('\n'));
+assert.deepEqual(mixed.map((r) => r.containers), [['AAAU1111111']]);
+
+// ---- ไฟล์งาน SHIPME จากคอลัมน์ ประเภท (รูป / วางข้อความ) ----
+assert.equal(sourceOf('TRANSIT'), 'TRANSIT');
+assert.equal(sourceOf('TRANSIT - USED CAR'), 'TRANSIT');
+assert.equal(sourceOf('MSFZ - รถยนต์เก่า'), 'MAESOT FREEZONE');
+assert.equal(sourceOf(''), 'MAESOT FREEZONE');
 
 console.log('transport-request: PASS');
