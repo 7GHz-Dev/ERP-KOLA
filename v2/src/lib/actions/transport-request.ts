@@ -27,9 +27,10 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const MAX_ROWS = 300;
 
-async function may() {
+/** เมนูชั่วคราวของ Head Officer (NAMKANG) — ADMIN ผ่านทุกด่านอยู่แล้ว */
+async function allowed() {
   try {
-    return await requireUser(['MAY']);
+    return await requireUser(['NAMKANG']);
   } catch {
     return null;
   }
@@ -39,7 +40,7 @@ async function may() {
 
 /** อ่านรูปตาราง Transport Request (สูงสุด 5 รูป) — แถวเรียงต่อกันข้ามรูป */
 export async function readTransportImages(fd: FormData): Promise<{ ok: true; rows: TrRow[]; baht: number } | Fail> {
-  if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
+  if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   if (!aiConfigured()) return fail('ยังไม่ได้ตั้งค่า AI (ANTHROPIC_API_KEY) — ใช้แบบวางข้อความแทนได้');
   const images = fd.getAll('images').filter((f): f is File => f instanceof File && f.size > 0);
   if (!images.length) return fail('ยังไม่ได้เลือกรูป');
@@ -106,7 +107,7 @@ async function readSheetTab(sheet: (typeof SHEETS)[number]): Promise<{ rows: TrR
 export async function loadSheetTransport(date?: string): Promise<
   { ok: true; date: string; rows: TrRow[]; days: SheetDay[]; totalKola: number; notes: string[]; states: Record<number, RowState>; gone: Gone[] } | Fail
 > {
-  if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
+  if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const want = date ? toIsoDate(date) : bangkokDate();
   if (!want) return fail('วันที่ไม่ถูกต้อง');
   const tabs = await Promise.all(SHEETS.map(readSheetTab));
@@ -187,7 +188,7 @@ async function pushBySource(rows: TrPreviewRow[], commit: boolean, sentBy: strin
  * แถวของ MAESOT FREEZONE / TRANSIT ตรวจทีเดียว — แยกเรียก SHIPME ตามไฟล์งานแล้วรวมผล
  */
 export async function previewTransport(input: TrRow[]) {
-  const user = await may();
+  const user = await allowed();
   if (!user) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const rows = cleanRows(input);
   if (!rows.length) return fail('ไม่มีแถวให้ตรวจ');
@@ -207,7 +208,7 @@ export async function previewTransport(input: TrRow[]) {
  *   4) บันทึกสำเนา + ประวัติเฉพาะที่ SHIPME ยืนยัน · 5) LINE (ส่งไม่ได้ไม่ทำให้การส่งล้ม)
  */
 export async function pushTransport(input: TrRow[], opts: { remove?: string[]; force?: string[] } = {}) {
-  const user = await may();
+  const user = await allowed();
   if (!user) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const rows = cleanRows(input);
   const removeKeys = (Array.isArray(opts?.remove) ? opts.remove : []).map((k) => keyOf(k)).filter(Boolean).slice(0, MAX_ROWS);
@@ -281,7 +282,7 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[]; f
 
 /** ประวัติการส่ง / แก้ไข — ล่าสุดก่อน 50 ชุด · date = เฉพาะชุดที่แตะวันนั้น */
 export async function transportHistory(date?: string): Promise<{ ok: true; batches: HistoryBatch[] } | Fail> {
-  if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
+  if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const d = date ? toIsoDate(date) : '';
   try {
     return { ok: true, batches: await historyBatches(d || null) };
@@ -299,7 +300,7 @@ export type DocMatch = {
 
 /** แยกประเภท + หา BL ของแต่ละไฟล์ (ชื่อไฟล์ / ข้อความหน้าแรก ๆ ที่เบราว์เซอร์อ่านมา) */
 export async function matchDocFiles(files: { name: string; text: string }[]): Promise<{ ok: true; items: DocMatch[] } | Fail> {
-  if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
+  if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const list = (Array.isArray(files) ? files : []).slice(0, 100)
     .map((f) => ({ name: String(f?.name ?? '').slice(0, 200), text: String(f?.text ?? '').slice(0, 20000) }));
   const guesses = list.map((f) => ({ f, g: classifyDocFile(f.name, f.text) }));
@@ -321,7 +322,7 @@ export async function matchDocFiles(files: { name: string; text: string }[]): Pr
 
 /** BL ที่ MAY พิมพ์เองในหน้าอัป → งาน KOLA (ไม่เจอ = ยังอัปได้ แต่ไม่มีเลขงานกำกับ) */
 export async function lookupBl(bl: string): Promise<{ ok: true; jobId: string; jobNo: string; bl: string; doExchanged: boolean | null } | Fail> {
-  if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
+  if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const job = findJob(String(bl ?? ''), await jobsByBlKeys(blCandidates(String(bl ?? ''))));
   return { ok: true, jobId: job?.id ?? '', jobNo: job?.jobNo ?? '', bl: job?.blNo || String(bl ?? '').trim(), doExchanged: job ? Boolean(job.doExchangedAt) : null };
 }
@@ -333,13 +334,13 @@ const docInput = (i: DocInput) => ({
 });
 
 export async function docUploadUrl(input: DocInput) {
-  if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
+  if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const res = await shipmeCall<{ storageKey: string; signedUrl: string }>('kolaDocUploadUrl', docInput(input));
   return res.ok ? res : fail(res.error);
 }
 
 export async function registerDoc(input: DocInput & { storageKey: string; kolaJobId: string; declarationNo: string }) {
-  const user = await may();
+  const user = await allowed();
   if (!user) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const res = await shipmeCall<{ id: string }>('kolaDocRegister', {
     ...docInput(input), storageKey: String(input?.storageKey ?? '').slice(0, 300),
@@ -352,13 +353,13 @@ export async function registerDoc(input: DocInput & { storageKey: string; kolaJo
 export type SentDoc = { id: string; bl: string; kind: string; fileName: string; size: number; current: boolean; uploadedBy: string; uploadedAt: string; url: string };
 
 export async function listDocs(): Promise<{ ok: true; rows: SentDoc[] } | Fail> {
-  if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
+  if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const res = await shipmeCall<{ rows: SentDoc[] }>('kolaDocList', { limit: 50 });
   return res.ok ? res : fail(res.error);
 }
 
 export async function deleteDoc(id: string) {
-  if (!(await may())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
+  if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const res = await shipmeCall('kolaDocDelete', { id: String(id ?? '').slice(0, 60) });
   return res.ok ? { ok: true as const } : fail(res.error);
 }

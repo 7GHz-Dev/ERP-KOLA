@@ -84,7 +84,7 @@ assert.deepEqual(confirmedChanges(planned, { ...outcome, movedOk: new Set() }).m
 
 // ---- ข้อความ LINE ----
 const text = changeLineText(planned.changes, { at: new Date('2026-12-02T07:05:00Z'), by: 'MAY' });
-for (const want of ['🚚 MAY ส่งตารางขนส่ง → SHIPME · 2/12/2026 14:05 · MAY', '➕ เพิ่ม 1', '✏️ แก้ 1', '📅 ย้ายวัน 1', '🗑 ลบ 1', '2/12 → 3/12', 'ท่า C3 → KERRY']) {
+for (const want of ['🚚 ส่งตารางขนส่ง → SHIPME · 2/12/2026 14:05 · MAY', '➕ เพิ่ม 1', '✏️ แก้ 1', '📅 ย้ายวัน 1', '🗑 ลบ 1', '2/12 → 3/12', 'ท่า C3 → KERRY']) {
   assert.ok(text.includes(want), `ข้อความ LINE ต้องมี "${want}"\n${text}`);
 }
 const many = planChanges(Array.from({ length: 45 }, (_, i) => preview({ line: i + 1, bl: `AMP${String(i).padStart(7, '0')}` })), new Map(), []);

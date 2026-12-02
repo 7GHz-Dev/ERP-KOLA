@@ -1,4 +1,4 @@
-# Transport Request + ใบขน / E-Office → ERP SHIPME (เมนูชั่วคราวของ MAY)
+# Transport Request + ใบขน / E-Office → ERP SHIPME (เมนูชั่วคราวของ Head Officer — เดิมอยู่ MAY)
 
 **สถานะ:** ใช้ระหว่างที่ KOLA ยังส่งแพลนลากตู้และเอกสารตรวจปล่อยให้ SHIPME เองไม่ได้
 **ออกแบบ:** `docs/superpowers/specs/2026-11-26-transport-request-to-shipme-design.md` (root ของ repo)
@@ -6,14 +6,14 @@
 ## ภาพรวม
 
 ```
-KOLA /may/transport-request ── kolaTransportPush ──▶ SHIPME transport_records (BL + วันที่ TRANSPORT)
-KOLA /may/transport-docs ──── kolaDocUploadUrl ───▶ signed upload URL
+KOLA /nam/transport-request ── kolaTransportPush ──▶ SHIPME transport_records (BL + วันที่ TRANSPORT)
+KOLA /nam/transport-docs ──── kolaDocUploadUrl ───▶ signed upload URL
          เบราว์เซอร์ PUT ไฟล์ ──────────────────────▶ SHIPME Supabase Storage (kola-docs/<BL>/…)
                              ── kolaDocRegister ──▶ SHIPME transport_docs
 SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/doc-status ──▶ KOLA (สถานะ DO)
 ```
 
-## ที่มาของแถว (หน้า /may/transport-request)
+## ที่มาของแถว (หน้า /nam/transport-request)
 
 | โหมด | อ่านจาก |
 |---|---|
@@ -110,7 +110,7 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
 ## ถอดออกเมื่อ KOLA ส่งเองได้
 
 ฝั่ง KOLA ลบสิ่งเหล่านี้:
-- หน้า `src/app/(app)/may/transport-request` และ `src/app/(app)/may/transport-docs`
+- หน้า `src/app/(app)/nam/transport-request` และ `src/app/(app)/nam/transport-docs` (+ หน้า redirect เดิมใต้ `src/app/(app)/may/`)
 - คอมโพเนนต์ `TransportRequestImport` / `TransportDocsUpload`
 - `src/lib/actions/transport-request.ts` และ `src/lib/transport-request/ai-read.ts`
 - เมนู 2 รายการใน `layout.tsx`

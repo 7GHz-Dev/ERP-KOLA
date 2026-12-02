@@ -172,7 +172,7 @@ const SECTIONS: [Change['action'], string][] = [['add', '➕ เพิ่ม'], 
 /** 1 ข้อความต่อการส่ง 1 ครั้ง · ไม่มีอะไรเปลี่ยน = '' (ไม่ส่ง) · รายการเกิน 40 บรรทัดตัดท้าย */
 export function changeLineText(changes: Change[], meta: { at: Date; by: string }): string {
   if (!changes.length) return '';
-  const lines = [`🚚 MAY ส่งตารางขนส่ง → SHIPME · ${bangkokStamp(meta.at)} · ${meta.by}`];
+  const lines = [`🚚 ส่งตารางขนส่ง → SHIPME · ${bangkokStamp(meta.at)} · ${meta.by}`];
   let shown = 0;
   for (const [action, label] of SECTIONS) {
     const list = changes.filter((c) => c.action === action);
