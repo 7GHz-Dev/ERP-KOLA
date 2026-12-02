@@ -60,6 +60,19 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
 - BL แบบ `X(Y)` จับคู่ได้ทั้ง X, Y และค่าเต็ม
 - BL ที่ตรงกับหลายงานจะตอบ `found: false`
 
+### ยอดชำระค่าแลก DO (ตารางขนส่ง SHIPME)
+
+`GET /api/shipme/do-payment?bl=A&bl=B` คีย์และขีดจำกัดเดียวกับ doc-status · ส่ง BL ตามที่เขียน (`X(Y)` ได้)
+
+```json
+{ "ok": true, "items": { "AMP0572751A": { "found": true, "jobNo": "KOLA-2026-0565", "claimedAt": "2026-11-24T02:21:25.182Z",
+    "doAmount": 18400, "charges": [{ "topic": "ค่าแลก DO ล่าช้า", "note": "", "amount": 500, "claimedAt": "2026-11-25T03:00:00.000Z" }] } } }
+```
+
+- `doAmount` = ค่า DO ที่ MAY กรอก ส่งเมื่องานตั้งเบิกแล้วเท่านั้น (ยังไม่ตั้งเบิก = `null`)
+- `charges` = หัวข้อค่าใช้จ่ายที่ตั้งเบิกแล้ว (ล่าช้า · Demurrage · Detention · ค่าอื่นๆ) **ไม่รวมค่ามัดจำตู้**
+- SHIPME จัดเข้าคอลัมน์เอง: แลก DO = ค่า DO + ค่าแลก DO ล่าช้า · DEM = Demurrage · Detention = Detention
+
 ## ค่าที่ต้องตั้ง
 
 | ที่ไหน | ตัวแปร | ค่า |
