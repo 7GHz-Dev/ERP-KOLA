@@ -41,11 +41,20 @@ export class AppError extends Error {
  */
 const EMPLOYEE_ROLES = ['PAINT', 'FAH', 'NAMKANG'];
 
+/**
+ * role รวม → role ที่ยืนแทนได้
+ * SHIPME_STAFF — พนักงาน SHIPME ที่ทำได้ทั้งงานของ ANN (แลก DO) และ MAY (ยอดชำระ / Slip)
+ */
+const COMPOSITE_ROLES: Record<string, string[]> = {
+  EMPLOYEE: EMPLOYEE_ROLES,
+  SHIPME_STAFF: ['ANN', 'MAY'],
+};
+
 /** ผู้ใช้ role นี้ผ่านด่านที่ต้องการ roles ชุดนี้หรือไม่ */
 export function roleAllows(role: string, roles: string[]) {
   if (role === 'ADMIN') return true;
   if (roles.includes(role)) return true;
-  return role === 'EMPLOYEE' && roles.some((r) => EMPLOYEE_ROLES.includes(r));
+  return roles.some((r) => COMPOSITE_ROLES[role]?.includes(r) ?? false);
 }
 
 export type SessionUser = {

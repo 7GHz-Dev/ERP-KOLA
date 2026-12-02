@@ -12,6 +12,7 @@ const HOME: Record<string, string> = {
   ACCOUNT: '/account/invoice-print',
   MAY: '/may/do-pay',
   ANN: '/do-exchange',
+  SHIPME_STAFF: '/do-exchange',
   SALE: '/sale/pricing',
   SALE_SUPERVISOR: '/sale/charges',
 };

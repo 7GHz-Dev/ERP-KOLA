@@ -34,7 +34,7 @@ export const DEPARTMENTS = [
     key: 'CARRIER_COORD',
     label: 'ประสานงานสายเรือ',
     company: 'SHIPME' as CompanyKey,
-    roles: ['ANN', 'MAY'],
+    roles: ['ANN', 'MAY', 'SHIPME_STAFF'],
   },
   {
     key: 'ACCOUNT',
@@ -87,6 +87,10 @@ export const ROLE_INFO: Record<string, { label: string; detail: string }> = {
   MAY: {
     label: 'MAY',
     detail: 'รอแลก DO — กรอกยอดชำระจาก Invoice DO และคัดลอกข้อความเบิก',
+  },
+  SHIPME_STAFF: {
+    label: 'พนักงาน SHIPME (ANN + MAY)',
+    detail: 'ใช้เมนูของ ANN และ MAY ได้ทั้งหมด — จัดการแลก DO, ยอดชำระค่า DO และ Slip',
   },
   ACCOUNT: {
     label: 'ACCOUNT OFFICER',

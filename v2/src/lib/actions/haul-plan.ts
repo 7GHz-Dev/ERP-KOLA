@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { db } from '@/db';
 import { containers, haulPlans, jobs } from '@/db/schema';
 import { requireActiveSession } from '@/lib/auth';
@@ -68,7 +68,6 @@ async function sendHaulPlanImpl(formData: FormData) {
   await logActivity(user.id, 'HAUL_PLAN_TTN', 'JOB', [...byJob.keys()].join(','), ttn);
 
   revalidatePath('/nam/haul');
-  revalidatePath('/may/haul');
   const problems: string[] = [];
   if (byJob.size < ids.length) {
     problems.push(`ไม่สำเร็จ ${ids.length - byJob.size} งาน (ยังไม่ได้ส่ง Partner · ไม่มีตู้ · หรือเป็นงาน MUO)`);
@@ -91,33 +90,10 @@ async function resendTtnImpl(formData: FormData) {
   if (!ttn.ok) throw new Error(`ส่ง ERP TTN ไม่สำเร็จ: ${ttn.error}`);
 }
 
-/** MAY รับแพลนลากตู้ — เลือกหลายงานแล้วกดทีเดียว ตู้ที่รับไปแล้วข้าม ไม่เขียนเวลาทับ */
-async function ackHaulPlanImpl(formData: FormData) {
-  const user = await requireActiveSession(['MAY']);
-  const ids = idsOf(formData);
-  if (!ids.length) throw new Error('ยังไม่ได้เลือกงาน');
-
-  const now = new Date();
-  const done = await db.update(haulPlans)
-    .set({ ackAt: now, ackBy: user.id, updatedAt: now })
-    .where(and(inArray(haulPlans.jobId, ids), isNotNull(haulPlans.sentAt), isNull(haulPlans.ackAt)))
-    .returning({ jobId: haulPlans.jobId, containerId: haulPlans.containerId });
-  const jobsDone = [...new Set(done.map((d) => d.jobId))];
-  await logActivity(user.id, 'HAUL_PLAN_ACK', 'JOB', jobsDone.join(','), { jobs: jobsDone.length, containers: done.length });
-
-  revalidatePath('/may/haul');
-  revalidatePath('/nam/haul');
-  if (!done.length) throw new Error('งานที่เลือกรับแพลนไปแล้ว หรือยังไม่ได้ส่งแพลน');
-}
-
 export async function sendHaulPlan(formData: FormData) {
   return runAction(() => sendHaulPlanImpl(formData));
 }
 
 export async function resendTtn(formData: FormData) {
   return runAction(() => resendTtnImpl(formData));
-}
-
-export async function ackHaulPlan(formData: FormData) {
-  return runAction(() => ackHaulPlanImpl(formData));
 }

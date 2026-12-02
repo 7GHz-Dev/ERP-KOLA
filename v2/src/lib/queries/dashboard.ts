@@ -152,12 +152,6 @@ async function navCountsMain() {
                        where c.job_id = ${jobs.id}
                          and not exists (select 1 from haul_plans hp
                                           where hp.container_id = c.id and hp.sent_at is not null)))::int`,
-      // ต้องตรงกับ QUEUE.haul('new') — งานที่มีแพลนส่งมาแล้ว MAY ยังรับไม่ครบ
-      haulPlanNew: sql<number>`count(*) filter (
-        where ${jobs.eofficeSentAt} is not null
-          and ${notPartnerRelease(jobs.jobTypeId)}
-          and exists (select 1 from haul_plans hp
-                       where hp.job_id = ${jobs.id} and hp.sent_at is not null and hp.ack_at is null))::int`,
       // ต้องตรงกับ QUEUE.fahDo('wait') — งานที่ผ่าน AN แล้วแต่ยังไม่ได้กดส่ง Partner
       fahDoWait: sql<number>`count(*) filter (
         where (${an.status} = 'APPROVED'

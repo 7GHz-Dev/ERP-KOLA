@@ -114,7 +114,6 @@ const NAV: NavGroup[] = [
       // นับงานที่ MAY ยังไม่ได้ตั้งเบิก ไม่ใช่คิวของ ANN — สองคิวนี้ไม่เท่ากันเมื่อ ANN ส่งแลกไปก่อน
       { href: '/may/do-pay', label: 'รอแลก DO — ยอดชำระ', count: 'mayClaimWait' },
       { href: '/may/do-slips', label: 'อัป Slip ค่าแลก DO หลายรูป' },
-      { href: '/may/haul', label: 'แพลนลากตู้', count: 'haulPlanNew' },
     ],
   },
   {

@@ -45,14 +45,8 @@ export function haulColumns(
         ? <span className="badge pending">สั่งลากแล้ว {s.planned}/{s.containers} ตู้</span>
         : <span className="badge neutral">ยังไม่สั่งลาก</span>;
     }
-    const may = s.acked >= s.planned && s.planned > 0
-      ? <span className="badge approved">MAY รับแล้ว · {formatDateTime(s.ackAt)}</span>
-      : (
-        <span className="badge pending">
-          รอ MAY รับแพลน{s.acked ? ` (${s.acked}/${s.planned} ตู้)` : ''} · ส่งเมื่อ {formatDateTime(s.sentAt)}
-        </span>
-      );
-    return <span className="haul-badges">{may}{ttnBadge(s)}</span>;
+    // เมนูแพลนลากตู้ของ MAY ถูกเอาออกแล้ว (ไม่ได้ใช้) — เหลือแค่เวลาที่สั่งลาก + สถานะ TTN
+    return <span className="haul-badges"><span className="badge neutral">สั่งลากเมื่อ {formatDateTime(s.sentAt)}</span>{ttnBadge(s)}</span>;
   };
   // วันอ้างอิงของ free time: ยังไม่สั่งลาก = วันนี้ · สั่งแล้ว = วันลากที่ตั้งไว้
   const refDay = (r: JobRow) => (view === 'wait' ? today : summaries.get(r.id)?.firstDate ?? today);
