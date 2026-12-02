@@ -372,7 +372,7 @@ const ACTION_LABELS: Record<string, string> = {
   UPDATE_SURRENDER: 'อัปเดต Surrender', SUBMIT_DRAFT_REVIEW: 'ส่ง Draft ให้ FAH ตรวจ', REJECT_DRAFT: 'FAH ตีกลับ Draft',
   SUBMIT_DRAFT_TASK: 'สั่งสร้าง Draft ใน NETBAY', CREATE_EOFFICE_REQUEST: 'ทำคำร้อง E-Office', MERGE_EOFFICE: 'รวมชุด E-Office',
   RENDER_DO_LETTER: 'ออกจดหมายแลก DO', MERGE_DO: 'รวมชุดแลก DO', SAVE_DO_PAY_AMOUNT: 'บันทึกยอดค่า DO',
-  MARK_DO_EXCHANGED: 'ส่งแลก DO แล้ว', MARK_DO_CLAIMED: 'ตั้งเบิกค่า DO แล้ว', DELETE_JOB: 'ลบงาน',
+  MARK_DO_EXCHANGED: 'ส่งแลก DO แล้ว', MARK_DO_COMPLETE: 'DO Complete (สายเรืออนุมัติ)', UNDO_DO_COMPLETE: 'ย้อนกลับจาก DO Complete', MARK_DO_CLAIMED: 'ตั้งเบิกค่า DO แล้ว', DELETE_JOB: 'ลบงาน',
   COMPLETE_TASK: 'Automation ทำเสร็จ', FAIL_TASK: 'Automation ล้มเหลว',
 };
 

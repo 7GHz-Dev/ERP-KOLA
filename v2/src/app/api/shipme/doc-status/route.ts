@@ -8,8 +8,9 @@ export const dynamic = 'force-dynamic';
  * สถานะ DO ของ BL ให้แพลนงาน ERP SHIPME — สเปก: docs/SHIPME-TRANSPORT-REQUEST.md
  *
  * GET /api/shipme/doc-status?bl=A&bl=B   Authorization: Bearer <SHIPME_API_KEY>   (สูงสุด 300 BL)
- * → { ok, items: { <bl ตามที่ถาม (A-Z0-9)>: { found, jobNo?, doExchangedAt? } } }
- * doExchangedAt = เวลาที่ ANN ส่งชุดแลก DO ให้สายเรือแล้ว (jobs.do_exchanged_at) · null = ยัง
+ * → { ok, items: { <bl ตามที่ถาม (A-Z0-9)>: { found, jobNo?, doExchangedAt?, doCompleteAt? } } }
+ * doCompleteAt = สายเรืออนุมัติ DO แล้ว (แถบ DO Complete · jobs.do_completed_at) = ✓ DO · null = ยัง
+ * doExchangedAt = เวลาที่ ANN ส่งชุดแลก DO ให้สายเรือ (jobs.do_exchanged_at) — ยังไม่ใช่ว่า DO พร้อม
  */
 const MAX_BLS = 300;
 const err = (status: number, error: string) => Response.json({ ok: false, error }, { status });

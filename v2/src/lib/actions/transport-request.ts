@@ -295,7 +295,7 @@ export async function transportHistory(date?: string): Promise<{ ok: true; batch
 
 export type DocMatch = {
   name: string; kind: 'DECL' | 'EOFFICE' | null; bl: string; jobId: string; jobNo: string;
-  declarationNo: string; doExchanged: boolean | null; by: 'filename' | 'text' | '';
+  declarationNo: string; doComplete: boolean | null; by: 'filename' | 'text' | '';
 };
 
 /** แยกประเภท + หา BL ของแต่ละไฟล์ (ชื่อไฟล์ / ข้อความหน้าแรก ๆ ที่เบราว์เซอร์อ่านมา) */
@@ -314,17 +314,17 @@ export async function matchDocFiles(files: { name: string; text: string }[]): Pr
       const job = (g.declarationNo ? byDecl.get(g.declarationNo) : undefined) ?? (g.blHint ? findJob(g.blHint, byBl) : null);
       return {
         name: f.name, kind: g.kind, bl: job?.blNo || g.blHint, jobId: job?.id ?? '', jobNo: job?.jobNo ?? '',
-        declarationNo: g.declarationNo, doExchanged: job ? Boolean(job.doExchangedAt) : null, by: g.by,
+        declarationNo: g.declarationNo, doComplete: job ? Boolean(job.doCompletedAt) : null, by: g.by,
       };
     }),
   };
 }
 
 /** BL ที่ MAY พิมพ์เองในหน้าอัป → งาน KOLA (ไม่เจอ = ยังอัปได้ แต่ไม่มีเลขงานกำกับ) */
-export async function lookupBl(bl: string): Promise<{ ok: true; jobId: string; jobNo: string; bl: string; doExchanged: boolean | null } | Fail> {
+export async function lookupBl(bl: string): Promise<{ ok: true; jobId: string; jobNo: string; bl: string; doComplete: boolean | null } | Fail> {
   if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const job = findJob(String(bl ?? ''), await jobsByBlKeys(blCandidates(String(bl ?? ''))));
-  return { ok: true, jobId: job?.id ?? '', jobNo: job?.jobNo ?? '', bl: job?.blNo || String(bl ?? '').trim(), doExchanged: job ? Boolean(job.doExchangedAt) : null };
+  return { ok: true, jobId: job?.id ?? '', jobNo: job?.jobNo ?? '', bl: job?.blNo || String(bl ?? '').trim(), doComplete: job ? Boolean(job.doCompletedAt) : null };
 }
 
 type DocInput = { bl: string; kind: string; fileName: string; size: number };

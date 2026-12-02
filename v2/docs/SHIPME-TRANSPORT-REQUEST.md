@@ -69,12 +69,13 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
 `GET /api/shipme/doc-status?bl=A&bl=B` พร้อม header `Authorization: Bearer <SHIPME_API_KEY>` (ถามได้ไม่เกิน 300 BL ต่อครั้ง)
 
 ```json
-{ "ok": true, "items": { "AMP0572751A": { "found": true, "jobNo": "KOLA-2026-0565", "doExchangedAt": "2026-11-24T02:21:25.182Z" },
+{ "ok": true, "items": { "AMP0572751A": { "found": true, "jobNo": "KOLA-2026-0565", "doExchangedAt": "2026-11-24T02:21:25.182Z", "doCompleteAt": "2026-11-25T03:10:00.000Z" },
                          "NOPE1234": { "found": false } } }
 ```
 
 **การตอบ**
-- `doExchangedAt` คือเวลาที่ ANN ส่งชุดแลก DO แล้ว ถ้ายังไม่ได้ส่งจะเป็น `null`
+- `doCompleteAt` คือเวลาที่ ANN ย้ายงานไปแถบ **DO Complete** (สายเรืออนุมัติ DO แล้ว) ถ้ายังไม่อนุมัติจะเป็น `null` — **ป้าย ✓ DO ที่ SHIPME และคอลัมน์ DO ในหน้า Transport Request ใช้ค่านี้**
+- `doExchangedAt` คือเวลาที่ ANN ส่งชุดแลก DO ให้สายเรือแล้ว (ยังไม่ใช่ว่า DO พร้อม) ถ้ายังไม่ได้ส่งจะเป็น `null`
 - คีย์ในคำตอบเป็น BL ตามที่ถามมา ตัดเหลือ A-Z0-9
 
 **การจับคู่ BL**

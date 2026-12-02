@@ -20,9 +20,11 @@ export type TrRow = {
 export type JobLite = {
   id: string; jobNo: string; blNo: string; containers: string[]; shipline: string; vessel: string;
   eta: string | null; doExchangedAt: string | null;
+  /** สายเรืออนุมัติ DO แล้ว (แถบ DO Complete) = ✓ DO */
+  doCompletedAt: string | null;
 };
 export type TrPreviewRow = TrRow & {
-  jobId: string | null; jobNo: string | null; doExchanged: boolean | null; warnings: string[]; error: string;
+  jobId: string | null; jobNo: string | null; doComplete: boolean | null; warnings: string[]; error: string;
 };
 export type DocGuess = { kind: 'DECL' | 'EOFFICE' | null; declarationNo: string; blHint: string; by: 'filename' | 'text' | '' };
 
@@ -213,16 +215,16 @@ export function mergeWithJob(row: TrRow, job: JobLite | null): TrPreviewRow {
   const error = !bl ? 'ไม่มีเลข BL' : !row.transportDate ? 'ไม่มีวันที่ TRANSPORT' : '';
   return {
     ...row, bl, containers, eta, jobId: job?.id ?? null, jobNo: job?.jobNo ?? null,
-    doExchanged: job ? Boolean(job.doExchangedAt) : null, warnings, error,
+    doComplete: job ? Boolean(job.doCompletedAt) : null, warnings, error,
   };
 }
 
 /** คำตอบของ GET /api/shipme/doc-status — คีย์ตามที่ SHIPME ถามมา */
 export function docStatusBody(keys: string[], jobs: Map<string, JobLite>) {
-  const items: Record<string, { found: boolean; jobNo?: string; doExchangedAt?: string | null }> = {};
+  const items: Record<string, { found: boolean; jobNo?: string; doExchangedAt?: string | null; doCompleteAt?: string | null }> = {};
   for (const k of keys) {
     const job = findJob(k, jobs);
-    items[k] = job ? { found: true, jobNo: job.jobNo, doExchangedAt: job.doExchangedAt } : { found: false };
+    items[k] = job ? { found: true, jobNo: job.jobNo, doExchangedAt: job.doExchangedAt, doCompleteAt: job.doCompletedAt } : { found: false };
   }
   return { ok: true as const, items };
 }

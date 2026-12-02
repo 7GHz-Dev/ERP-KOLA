@@ -189,7 +189,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
     if (!force.length) {
       const merged = new Map(res.rows.map((r) => [r.line, r]));
       // แถวที่จับคู่งาน KOLA ได้ แทนค่าด้วย BL / ตู้จาก KOLA ให้เห็นตรงกับที่ส่งจริง
-      setRows(res.rows.map(({ jobId: _j, jobNo: _n, doExchanged: _d, warnings: _w, error: _e, ...r }) => r));
+      setRows(res.rows.map(({ jobId: _j, jobNo: _n, doComplete: _d, warnings: _w, error: _e, ...r }) => r));
       setReadNotes((cur) => {
         const next = { ...cur };
         for (const r of res.rows) {
@@ -401,8 +401,9 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
                         onChange={(e) => edit(r.line, { quantity: Math.max(0, Math.round(Number(e.target.value) || 0)) })} /></td>
                       <td><input className="tr-short" value={r.port} disabled={!!busy} aria-label="ท่า" onChange={(e) => edit(r.line, { port: e.target.value })} /></td>
                       <td>{!m ? <span className="tr-muted">—</span> : m.jobNo ? <span className="badge approved">{m.jobNo}</span> : <span className="badge pending">ไม่พบ</span>}</td>
-                      <td>{!m || m.doExchanged === null ? <span className="tr-muted">—</span>
-                        : m.doExchanged ? <span className="badge approved">แลกแล้ว</span> : <span className="badge rejected">ยัง</span>}</td>
+                      <td>{!m || m.doComplete === null ? <span className="tr-muted">—</span>
+                        : m.doComplete ? <span className="badge approved" title="สายเรืออนุมัติ DO แล้ว (แถบ DO Complete)">✓ DO</span>
+                        : <span className="badge rejected" title="ยังไม่อยู่แถบ DO Complete">ยัง</span>}</td>
                       <td>{s ? <><span className={`badge ${STATUS[s.status][1]}`}>{checked?.committed && s.status !== 'error' ? 'ส่งแล้ว · ' : ''}{STATUS[s.status][0]}</span>
                         {s.shipping ? <small className="tr-sub">ชิปปิ้ง {s.shipping}</small> : null}</> : <span className="tr-muted">—</span>}</td>
                       <td className="tr-notes">{error ? <b className="tr-error">{error}</b> : null}{notes.map((n) => <span key={n}>{n}</span>)}</td>

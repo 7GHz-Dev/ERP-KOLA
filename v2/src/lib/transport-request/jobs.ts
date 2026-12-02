@@ -11,7 +11,7 @@ import { blCandidates, keyOf, type JobLite } from './parse';
  */
 type Row = {
   id: string; job_no: string; bls: string[] | null; containers: string[] | null; shipline: string | null;
-  vessel: string | null; eta: string | null; do_exchanged_at: string | null; declaration_nos: string[] | null;
+  vessel: string | null; eta: string | null; do_exchanged_at: string | null; do_completed_at: string | null; declaration_nos: string[] | null;
 };
 
 const full = (col: string) => sql.raw(`upper(regexp_replace(coalesce(${col}, ''), '[^A-Za-z0-9]', '', 'g'))`);
@@ -25,7 +25,7 @@ async function find(where: SQL): Promise<(JobLite & { bls: string[]; declaration
            array_remove(array[j.bl_no] || coalesce((select array_agg(b.bl_no) from bls b where b.job_id = j.id), '{}'), null) as bls,
            (select array_agg(c.container_no order by c.container_no) from containers c where c.job_id = j.id) as containers,
            (select array_agg(e.declaration_no) from customs_entries e where e.job_id = j.id and e.declaration_no is not null) as declaration_nos,
-           j.shipline, j.vessel, j.eta::text as eta, j.do_exchanged_at::text as do_exchanged_at
+           j.shipline, j.vessel, j.eta::text as eta, j.do_exchanged_at::text as do_exchanged_at, j.do_completed_at::text as do_completed_at
       from jobs j
      where j.is_archived = false and (${where})
      limit 500`);
@@ -35,6 +35,7 @@ async function find(where: SQL): Promise<(JobLite & { bls: string[]; declaration
     declarationNos: (r.declaration_nos ?? []).map(keyOf),
     shipline: r.shipline ?? '', vessel: r.vessel ?? '', eta: r.eta,
     doExchangedAt: r.do_exchanged_at ? new Date(r.do_exchanged_at).toISOString() : null,
+    doCompletedAt: r.do_completed_at ? new Date(r.do_completed_at).toISOString() : null,
   }));
 }
 

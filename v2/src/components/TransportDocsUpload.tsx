@@ -63,7 +63,7 @@ export function TransportDocsUpload({ shipmeReady }: { shipmeReady: boolean }) {
       const bad = !/\.pdf$/i.test(file.name) ? 'รับเฉพาะไฟล์ PDF' : file.size > MAX_BYTES ? 'ไฟล์ใหญ่เกิน 20MB' : '';
       return {
         key: `${file.name}-${file.size}-${Math.random()}`, file, kind: null, bl: '', jobId: '', jobNo: '', declarationNo: '',
-        doExchanged: null, by: '', status: bad ? 'error' : 'matching', error: bad,
+        doComplete: null, by: '', status: bad ? 'error' : 'matching', error: bad,
       };
     });
     setRows((cur) => [...cur, ...fresh]);
@@ -84,10 +84,10 @@ export function TransportDocsUpload({ shipmeReady }: { shipmeReady: boolean }) {
   }
 
   async function setBl(row: Row, bl: string) {
-    patch(row.key, { bl, by: '', jobId: '', jobNo: '', doExchanged: null });
+    patch(row.key, { bl, by: '', jobId: '', jobNo: '', doComplete: null });
     if (!bl.trim()) return;
     const res = await lookupBl(bl).catch(() => null);
-    if (res?.ok) patch(row.key, { jobId: res.jobId, jobNo: res.jobNo, doExchanged: res.doExchanged });
+    if (res?.ok) patch(row.key, { jobId: res.jobId, jobNo: res.jobNo, doComplete: res.doComplete });
   }
 
   async function uploadOne(row: Row) {
@@ -165,8 +165,9 @@ export function TransportDocsUpload({ shipmeReady }: { shipmeReady: boolean }) {
                         {r.declarationNo ? <small className="tr-sub">ใบขน {r.declarationNo}</small> : null}</td>
                       <td>{r.status === 'matching' ? <span className="tr-muted">กำลังอ่าน…</span> : BY_LABEL[r.by]}</td>
                       <td>{r.jobNo ? <span className="badge approved">{r.jobNo}</span> : r.status === 'matching' ? null : <span className="badge pending">ไม่พบ</span>}</td>
-                      <td>{r.doExchanged === null ? <span className="tr-muted">—</span>
-                        : r.doExchanged ? <span className="badge approved">แลกแล้ว</span> : <span className="badge rejected">ยัง</span>}</td>
+                      <td>{r.doComplete === null ? <span className="tr-muted">—</span>
+                        : r.doComplete ? <span className="badge approved" title="สายเรืออนุมัติ DO แล้ว (แถบ DO Complete)">✓ DO</span>
+                        : <span className="badge rejected" title="ยังไม่อยู่แถบ DO Complete">ยัง</span>}</td>
                       <td>
                         {r.status === 'done' ? <span className="badge approved">ส่งแล้ว</span>
                           : r.status === 'uploading' ? <span className="tr-muted">กำลังอัป…</span>

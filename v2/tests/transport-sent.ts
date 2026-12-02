@@ -15,7 +15,7 @@ const row = (over: Partial<TrRow> = {}): TrRow => ({
   source: 'MAESOT FREEZONE', ...over,
 });
 const preview = (over: Partial<TrRow> = {}, error = ''): TrPreviewRow => ({
-  ...row(over), jobId: 'J1', jobNo: 'KOLA-1', doExchanged: false, warnings: [], error,
+  ...row(over), jobId: 'J1', jobNo: 'KOLA-1', doComplete: false, warnings: [], error,
 });
 const sent = (over: Partial<SentRow> = {}): SentRow => ({
   blKey: 'AMP0571774', bl: 'AMP0571774', source: 'MAESOT FREEZONE', transportDate: '2026-12-02', eta: '2026-11-29',

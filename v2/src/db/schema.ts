@@ -168,6 +168,12 @@ export const jobs = pgTable('jobs', {
   doExchangedAt: timestamp('do_exchanged_at', { withTimezone: true }),
   doExchangedBy: text('do_exchanged_by'),
   /*
+   * สายเรืออนุมัติ DO แล้ว (แถบ DO Complete) — ANN กดจากแถบ ส่งแลก DO แล้ว · ย้อนกลับได้ (ล้างเป็น null)
+   * Transport Request → SHIPME และป้าย ✓ DO ที่ SHIPME ใช้ช่องนี้ ไม่ใช่ doExchangedAt
+   */
+  doCompletedAt: timestamp('do_completed_at', { withTimezone: true }),
+  doCompletedBy: text('do_completed_by'),
+  /*
    * ยอดที่ต้องชำระค่าแลก D/O — MAY กรอกจาก Invoice DO ที่เปิดดูคู่กัน
    *
    * เก็บเป็น numeric เหมือนยอดเงินช่องอื่นของระบบ ไม่ใช่ข้อความ

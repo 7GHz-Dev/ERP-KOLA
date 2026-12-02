@@ -61,19 +61,19 @@ const row = (over: Partial<TrRow> = {}): TrRow => ({
 });
 const job: JobLite = {
   id: 'J1', jobNo: 'KL-001', blNo: 'AMP0572751A', containers: ['SEKU6323323', 'TLLU7829812'],
-  shipline: 'CNC', vessel: 'CNC SULAWESI', eta: '2026-11-25', doExchangedAt: null,
+  shipline: 'CNC', vessel: 'CNC SULAWESI', eta: '2026-11-25', doExchangedAt: null, doCompletedAt: null,
 };
 const merged = mergeWithJob(row(), job);
 assert.deepEqual(merged.containers, ['SEKU6323323', 'TLLU7829812']);
 assert.ok(merged.warnings.includes('เลขตู้ในรูปไม่ตรง KOLA: SEKU632332'));
 assert.equal(merged.jobId, 'J1');
-assert.equal(merged.doExchanged, false);
+assert.equal(merged.doComplete, false);
 assert.equal(merged.error, '');
 
 const lonely = mergeWithJob(row(), null);
 assert.ok(lonely.warnings.includes('ไม่พบใน KOLA'));
 assert.equal(lonely.jobId, null);
-assert.equal(lonely.doExchanged, null);
+assert.equal(lonely.doComplete, null);
 assert.deepEqual(lonely.containers, ['SEKU632332', 'TLLU7829812']);
 
 assert.ok(mergeWithJob(row({ quantity: 3 }), job).warnings.includes('CON 3 แต่มีเลขตู้ 2 ตู้'));
@@ -82,7 +82,9 @@ assert.equal(mergeWithJob(row({ transportDate: '' }), job).error, 'ไม่ม�
 assert.equal(merged.eta, '2026-11-25');
 assert.equal(mergeWithJob(row({ eta: '' }), { ...job, eta: '2026-11-24T00:00:00.000Z' }).eta, '2026-11-24');
 assert.equal(mergeWithJob(row({ eta: '' }), null).eta, '');
-assert.equal(mergeWithJob(row(), { ...job, doExchangedAt: '2026-11-20T03:00:00Z' }).doExchanged, true);
+// ✓ DO = สายเรืออนุมัติแล้ว (แถบ DO Complete) — ส่งแลกแล้วแต่ยังไม่อนุมัติ ยังไม่นับ
+assert.equal(mergeWithJob(row(), { ...job, doExchangedAt: '2026-11-20T03:00:00Z' }).doComplete, false);
+assert.equal(mergeWithJob(row(), { ...job, doExchangedAt: '2026-11-20T03:00:00Z', doCompletedAt: '2026-11-21T03:00:00Z' }).doComplete, true);
 
 // ---- แยกไฟล์ใบขน / E-Office ----
 assert.deepEqual(classifyDocFile('A0310691002615.pdf'), { kind: 'DECL', declarationNo: 'A0310691002615', blHint: '', by: 'filename' });
@@ -102,13 +104,13 @@ assert.deepEqual(
 assert.deepEqual(classifyDocFile('x.pdf'), { kind: null, declarationNo: '', blHint: '', by: '' });
 
 // ---- ค้นงาน / คำตอบ doc-status ----
-const byKey = new Map<string, JobLite>([['AMP0574862', { ...job, id: 'J2', jobNo: 'KL-002', blNo: 'AMP0574862', doExchangedAt: '2026-11-21T00:00:00Z' }]]);
+const byKey = new Map<string, JobLite>([['AMP0574862', { ...job, id: 'J2', jobNo: 'KL-002', blNo: 'AMP0574862', doExchangedAt: '2026-11-21T00:00:00Z', doCompletedAt: '2026-11-22T00:00:00Z' }]]);
 assert.equal(findJob('KG1042026-74915(AMP0574862)', byKey)?.id, 'J2');
 assert.equal(findJob('AMP057486', byKey), null);
 const status = docStatusBody(['AMP0574862', 'ZZ1'], byKey);
 assert.equal(status.ok, true);
 assert.deepEqual(status.items.ZZ1, { found: false });
-assert.deepEqual(status.items.AMP0574862, { found: true, jobNo: 'KL-002', doExchangedAt: '2026-11-21T00:00:00Z' });
+assert.deepEqual(status.items.AMP0574862, { found: true, jobNo: 'KL-002', doExchangedAt: '2026-11-21T00:00:00Z', doCompleteAt: '2026-11-22T00:00:00Z' });
 
 // ---- ชีต Transport Request (CSV) — เฉพาะ NOTIFY = KOLA ----
 assert.deepEqual(parseCsv('a,"b,c","d\ne",""""\n1,2,3,4'), [['a', 'b,c', 'd\ne', '"'], ['1', '2', '3', '4']]);

@@ -50,6 +50,7 @@ const SORTABLE: Record<string, AnyPgColumn | SQL> = {
   blNo: jobs.blNo,
   eta: jobs.eta,
   doExchangedAt: jobs.doExchangedAt,
+  doCompletedAt: jobs.doCompletedAt,
   doClaimedAt: jobs.doClaimedAt,
   // เวลาที่รายการเข้าคิวแลก DO — เป็นนิพจน์ ไม่ใช่คอลัมน์ตรง ๆ จึงเรียงด้วย SQL เดียวกัน
   arrivedAt: sql`least(${jobs.eofficeSentAt}, handoff.sent_at)`,
@@ -208,6 +209,7 @@ export async function listJobs(filter: JobFilter = {}) {
       originPort: jobs.originPort,
       doLetterAt: jobs.doLetterAt,
       doExchangedAt: jobs.doExchangedAt,
+      doCompletedAt: jobs.doCompletedAt,
       doPayAmount: jobs.doPayAmount,
       doDepositAmount: jobs.doDepositAmount,
       doOtherAmount: jobs.doOtherAmount,
@@ -546,15 +548,18 @@ const BASE_QUEUE = {
    * ANN เป็นพนักงาน SHIPME ที่รับงานต่อจาก Partner จึงต้องเห็นทั้งสองทาง
    * เดิมดูแค่ทางของ PAINT งานที่ FAH ส่งไปแล้วจึงตกหล่นไม่เข้าคิวนี้เลย
    *
-   * แยกสองแท็บด้วยเวลาที่กดส่งแลก DO
+   * แยกแท็บด้วยเวลาที่กดส่งแลก DO แล้วเวลาที่สายเรืออนุมัติ (DO Complete)
    * ขั้นทำจดหมาย · อัปโหลด Slip · รวมชุด อยู่ในแท็บเดียวกันทั้งหมด
    * เพราะเป็นงานของคนเดียวกันบนงานเดียวกัน กดส่งแล้วจึงย้ายไปอีกแท็บ
+   * ส่งแลกแล้ว → กดได้รับอนุมัติ → DO Complete (ที่ Transport Request / ✓ DO ของ SHIPME ใช้)
    */
-  doExchange: (sub: 'wait' | 'sent' = 'wait') => () => [
+  doExchange: (sub: 'wait' | 'sent' | 'complete' = 'wait') => () => [
     sentToPartner(),
     // งาน MUO Partner แลก DO เอง ไม่ต้องมีจดหมาย/สลิปจากฝั่งเรา
     notPartnerRelease(jobs.jobTypeId),
-    sub === 'sent' ? isNotNull(jobs.doExchangedAt) : isNull(jobs.doExchangedAt),
+    ...(sub === 'wait' ? [isNull(jobs.doExchangedAt)]
+      : sub === 'sent' ? [isNotNull(jobs.doExchangedAt), isNull(jobs.doCompletedAt)]
+      : [isNotNull(jobs.doCompletedAt)]),
   ],
 
   /*
@@ -751,10 +756,10 @@ export async function fahDoVessels(): Promise<Array<{ value: string; label: stri
  */
 export async function doQueueArrivalDates(
   /**
-   * 'wait' = วันที่ยังมีงานค้าง · 'sent' = วันที่เคยส่งแลกไปแล้ว
+   * 'wait' = วันที่ยังมีงานค้าง · 'sent' = ส่งแลกแล้ว รออนุมัติ · 'complete' = DO Complete
    * 'mayWait' / 'mayClaimed' = สองแท็บของ MAY ซึ่งแบ่งด้วยการตั้งเบิก ไม่ใช่การส่งแลก
    */
-  scope: 'wait' | 'sent' | 'mayWait' | 'mayClaimed' = 'wait',
+  scope: 'wait' | 'sent' | 'complete' | 'mayWait' | 'mayClaimed' = 'wait',
 ): Promise<Array<{ value: string; label: string; count: number }>> {
   /*
    * ตัดวันด้วยเขตเวลาไทยให้ตรงกับที่หน้าจอแสดง
@@ -767,7 +772,8 @@ export async function doQueueArrivalDates(
       left join (select job_id, min(sent_at) as sent_at from do_handoffs
                   where sent_at is not null group by job_id) dh on dh.job_id = j.id
      where j.is_archived = false
-       and ${scope === 'sent' ? sql`j.do_exchanged_at is not null`
+       and ${scope === 'sent' ? sql`j.do_exchanged_at is not null and j.do_completed_at is null`
+         : scope === 'complete' ? sql`j.do_completed_at is not null`
          : scope === 'mayWait' ? sql`j.do_claimed_at is null`
          : scope === 'mayClaimed' ? sql`j.do_claimed_at is not null`
          : sql`j.do_exchanged_at is null`}

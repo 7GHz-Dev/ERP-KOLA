@@ -15,7 +15,7 @@ import { doQueueArrivalDates, searchCondition } from '../src/lib/queries/jobs';
 
 const dialect = new PgDialect();
 
-async function capture(scope: 'wait' | 'sent', rows: unknown[]) {
+async function capture(scope: 'wait' | 'sent' | 'complete', rows: unknown[]) {
   const original = db.execute;
   let text = '';
   (db as unknown as { execute: unknown }).execute = (async (q: Parameters<typeof db.execute>[0]) => {
@@ -56,6 +56,10 @@ async function scopeTest() {
   assert.match(wait, /do_exchanged_at is null/, 'ฝั่งรอทำต้องเอางานที่ยังไม่ส่งแลก');
   assert.match(sentSql, /do_exchanged_at is not null/, 'ฝั่งส่งแล้วต้องเอางานที่ส่งแลกแล้ว');
   assert.notEqual(wait, sentSql, 'สองแท็บต้องไม่ใช้เงื่อนไขเดียวกัน');
+  // แถบ DO Complete แยกจาก ส่งแลก DO แล้ว — งานที่อนุมัติแล้วต้องไม่ค้างอยู่แถบส่งแลก
+  const completeSql = (await capture('complete', [])).sql;
+  assert.match(sentSql, /do_completed_at is null/, 'ส่งแลกแล้วต้องเอาเฉพาะที่ยังไม่ DO Complete');
+  assert.match(completeSql, /do_completed_at is not null/, 'แถบ DO Complete ต้องเอางานที่อนุมัติแล้ว');
 
   console.log('PASS: ตัวเลือกแยกตามแท็บที่เปิดอยู่');
 }

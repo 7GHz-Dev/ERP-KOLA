@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { doPaymentBody } from '../src/lib/transport-request/do-payment-body';
 import type { JobLite } from '../src/lib/transport-request/parse';
 
-const job = (id: string, blNo: string): JobLite => ({ id, jobNo: `KOLA-${id}`, blNo, containers: [], shipline: '', vessel: '', eta: null, doExchangedAt: null });
+const job = (id: string, blNo: string): JobLite => ({ id, jobNo: `KOLA-${id}`, blNo, containers: [], shipline: '', vessel: '', eta: null, doExchangedAt: null, doCompletedAt: null });
 const found = new Map<string, JobLite>([['AMP0571953B', job('J1', 'AMP0571953B')], ['ONEYABC123', job('J2', 'ONEYABC123')]]);
 const t = new Date('2026-12-01T03:00:00Z');
 const pay = new Map([['J1', { doPayAmount: '18400.00', doClaimedAt: t }], ['J2', { doPayAmount: '9000.00', doClaimedAt: null }]]);
