@@ -684,3 +684,50 @@ export const shipmeCostLines = pgTable('shipme_cost_lines', {
   vat: numeric('vat', { precision: 18, scale: 2 }).default('0').notNull(),
   note: text('note'),
 }, (t) => ({ costIdx: index('shipme_cost_lines_cost_idx').on(t.costId, t.lineNo) }));
+
+/**
+ * Transport Request → SHIPME (เมนูชั่วคราวของ MAY) — สิ่งที่ส่งไปตารางขนส่ง SHIPME ล่าสุดของแต่ละ BL
+ * ใช้บอกสถานะ "ส่งแล้ว" และเทียบว่าแก้อะไร (เพิ่ม / แก้ / ย้ายวัน / ลบ) · ลบ BL = ลบแถว (ประวัติอยู่ที่ shipme_transport_changes)
+ * สเปก: docs/superpowers/specs/2026-12-02-transport-request-sent-status-and-edits-design.md (root ของ repo)
+ */
+export const shipmeTransportSent = pgTable('shipme_transport_sent', {
+  /** keyOf(BL) — ตัวตนของงาน: BL เดิมต่างวัน = ย้ายวัน */
+  blKey: text('bl_key').primaryKey(),
+  bl: text('bl').notNull(),
+  source: text('source').notNull(),
+  transportDate: text('transport_date').notNull(),
+  eta: text('eta').default('').notNull(),
+  customer: text('customer').default('').notNull(),
+  /** JSON array ของเลขตู้ */
+  containers: text('containers').default('[]').notNull(),
+  quantity: integer('quantity').default(0).notNull(),
+  vessel: text('vessel').default('').notNull(),
+  vesselName: text('vessel_name').default('').notNull(),
+  port: text('port').default('').notNull(),
+  jobId: text('job_id'),
+  sentAt: timestamp('sent_at', { withTimezone: true }).defaultNow().notNull(),
+  sentBy: text('sent_by').default('').notNull(),
+}, (t) => ({ dateIdx: index('shipme_transport_sent_date_idx').on(t.transportDate) }));
+
+/** ประวัติการส่ง / แก้ไข — 1 แถวต่อ BL ต่อครั้งที่ส่ง (batch_id เดียวกัน = กดส่งครั้งเดียวกัน) */
+export const shipmeTransportChanges = pgTable('shipme_transport_changes', {
+  id: id(),
+  batchId: text('batch_id').notNull(),
+  at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+  by: text('by').notNull(),
+  /** add | edit | move | remove */
+  action: text('action').notNull(),
+  bl: text('bl').notNull(),
+  source: text('source').default('').notNull(),
+  transportDate: text('transport_date').default('').notNull(),
+  /** วันเดิม (เฉพาะ move) */
+  fromDate: text('from_date').default('').notNull(),
+  /** JSON { ช่อง: [เดิม, ใหม่] } */
+  fields: text('fields').default('{}').notNull(),
+  /** ส่ง LINE สำเร็จไหม (null = ไม่ได้ส่ง / ยังไม่ตั้ง OA) */
+  lineOk: boolean('line_ok'),
+}, (t) => ({
+  atIdx: index('shipme_transport_changes_at_idx').on(t.at),
+  dateIdx: index('shipme_transport_changes_date_idx').on(t.transportDate),
+  batchIdx: index('shipme_transport_changes_batch_idx').on(t.batchId),
+}));
