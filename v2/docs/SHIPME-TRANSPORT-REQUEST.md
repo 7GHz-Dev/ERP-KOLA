@@ -37,10 +37,32 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
 | `kolaDocRegister` | `storageKey, bl, kind, fileName, size, kolaJobId, declarationNo, sentBy` | `{ok, id}` |
 | `kolaDocList` | `limit` (≤ 50) | `{ok, rows[]}` (มี `url` เปิดไฟล์ 1 ชม.) |
 | `kolaDocDelete` | `id` | `{ok}` |
+| `kolaTransportMove` | `bl, fromDate, toDate, sentBy` | `{ok, bl, from, to}` · ไม่พบแถววันเดิม = `not_found` (ใช้ `planReschedule` เดิม: ค่าใช้จ่ายไม่หาย · ออกจากแพลนวันเดิม · ป้ายเลื่อนมาจาก) |
+| `kolaTransportRemove` | `rows[] (bl, transportDate), force, sentBy` | `{ok, removed[], missing[], hasCosts[]}` · ลบเฉพาะแถว `imported_from = kola` · กรอกค่าใช้จ่าย/หมายเหตุ/วันส่งเอกสารแล้วต้อง `force` |
 
 **ส่งซ้ำและอัปไฟล์ซ้ำ**
 - ส่งแถวที่มี BL และวันที่ TRANSPORT เดิม จะอัปเดตแถวเดิม
 - อัปไฟล์ของ BL และประเภทเดิม ไฟล์ใหม่จะเป็นไฟล์ปัจจุบัน ไฟล์เก่ายังเก็บไว้
+
+## สถานะส่งแล้ว + แก้ไขหลังส่ง
+
+สเปก: `docs/superpowers/specs/2026-12-02-transport-request-sent-status-and-edits-design.md` (root ของ repo)
+
+- **KOLA เก็บสำเนาที่ส่งไปล่าสุดต่อ BL** ใน `shipme_transport_sent` และประวัติใน `shipme_transport_changes`
+  - migration: `npm run migrate:transport-sent`
+  - ของที่ส่งไปก่อนมีตาราง: `SHIPME_DATABASE_URL=… npm run backfill:transport-sent`
+- **คอลัมน์ "สถานะ SHIPME":** ยังไม่ส่ง / ส่ง SHIPME แล้ว (เวลา · ผู้ส่ง) / ส่งแล้ว·มีแก้ (เดิม → ใหม่) / ย้ายวัน
+  - ตัวตนของงาน = BL ถ้า BL เดิมมีวันที่ต่าง = ย้ายวัน
+- **ส่งการแก้ไข:** ทำตามลำดับ ย้ายวัน → ลบ → เพิ่ม/แก้ (แถวที่เหมือนเดิมไม่ส่ง)
+  - ย้ายวันไม่สำเร็จ = ไม่ส่งแถวนั้นที่วันใหม่
+  - บันทึกเฉพาะที่ SHIPME ยืนยัน
+- **แถว "ไม่อยู่ในชีตวันนี้":** BL ที่ส่งไปแล้วแต่หายจากชีต ขึ้นเฉพาะแท็บที่อ่านได้
+  - ถ้าชีตเลื่อนไปวันอื่น = ปุ่ม "ย้ายวันใน SHIPME"
+  - นอกนั้น = ติ๊กลบ
+- **LINE:** 1 ข้อความต่อการส่ง 1 ครั้ง ผ่าน OA ที่เลือก "ใช้แจ้งตารางขนส่ง" ในหน้า `/master/monitor` เข้ากลุ่มของการ์ด OA นั้น
+  - ตอนนี้: ERP - KOLA [TrnRq] → "แจ้งเตือนแพลนลากตู้"
+  - แยกจาก OA แจ้งแลก DO
+  - ส่งไม่ได้ไม่ทำให้การส่งล้ม (`line_ok`)
 
 ## SHIPME → KOLA
 
@@ -92,6 +114,10 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
 - คอมโพเนนต์ `TransportRequestImport` / `TransportDocsUpload`
 - `src/lib/actions/transport-request.ts` และ `src/lib/transport-request/ai-read.ts`
 - เมนู 2 รายการใน `layout.tsx`
+- `src/lib/transport-request/sent.ts` / `sent-store.ts`
+- ตาราง `shipme_transport_sent` / `shipme_transport_changes`
+- สคริปต์ `migrate-transport-sent.ts` / `backfill-transport-sent.ts`
+- setting `lineSetting / transportAccount`
 
 เก็บไว้ใช้ต่อ:
 - `doc-status` และ `shipme-client.ts`
