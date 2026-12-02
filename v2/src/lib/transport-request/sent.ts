@@ -1,0 +1,189 @@
+import { keyOf, type TrPreviewRow, type TrRow } from './parse';
+
+/**
+ * สถานะ "ส่ง SHIPME แล้ว" + แก้ไขหลังส่ง — ฟังก์ชันล้วน (ไม่แตะฐานข้อมูล / SHIPME / LINE)
+ * สเปก: docs/superpowers/specs/2026-12-02-transport-request-sent-status-and-edits-design.md (root ของ repo)
+ *
+ * KOLA เก็บสำเนาสิ่งที่ส่งไปล่าสุดของแต่ละ BL (shipme_transport_sent) แล้วเทียบกับแถวในหน้า
+ *   ตัวตนของงาน = BL (keyOf) · BL เดิมต่างวัน TRANSPORT = ย้ายวัน ไม่ใช่งานใหม่
+ *   เทียบค่าหลังจับคู่งาน KOLA แล้ว (mergeWithJob) · ตู้เทียบเป็นเซต ไม่สนลำดับ
+ */
+
+export type SentRow = {
+  blKey: string; bl: string; source: string; transportDate: string; eta: string; customer: string;
+  containers: string[]; quantity: number; vessel: string; vesselName: string; port: string; jobId: string | null;
+  sentAt: string; sentBy: string;
+};
+export type FieldDiff = Record<string, [before: string, after: string]>;
+export type RowState =
+  | { kind: 'new' }
+  | { kind: 'same'; sent: SentRow }
+  | { kind: 'edit'; sent: SentRow; fields: FieldDiff }
+  | { kind: 'move'; sent: SentRow; fields: FieldDiff };
+
+/** ช่องที่เทียบ (ลำดับ = ลำดับที่แสดง) + ชื่อที่ใช้ในข้อความ */
+export const FIELD_LABEL: Record<string, string> = {
+  transportDate: 'วันที่ TRANSPORT', source: 'ไฟล์งาน', containers: 'ตู้', quantity: 'จำนวนตู้', eta: 'ETA',
+  port: 'ท่า', customer: 'ชิปเปอร์', vessel: 'สายเรือ', vesselName: 'เรือ',
+};
+
+const boxesText = (list: string[]) => [...new Set(list.map(keyOf).filter(Boolean))].sort().join(', ');
+
+/** ค่าของแถวในรูปข้อความ — ใช้เทียบและแสดง */
+function valuesOf(r: { source?: string; transportDate: string; eta: string; customer: string; containers: string[];
+  quantity: number; vessel: string; vesselName: string; port: string }): Record<string, string> {
+  return {
+    transportDate: r.transportDate, source: r.source ?? '', containers: boxesText(r.containers), quantity: String(r.quantity || 0),
+    eta: r.eta ?? '', port: (r.port ?? '').trim(), customer: (r.customer ?? '').trim(), vessel: (r.vessel ?? '').trim(),
+    vesselName: (r.vesselName ?? '').trim(),
+  };
+}
+
+export function compareRow(row: TrRow, sent: SentRow | undefined): RowState {
+  if (!sent) return { kind: 'new' };
+  const now = valuesOf(row), was = valuesOf(sent);
+  const fields: FieldDiff = {};
+  for (const k of Object.keys(FIELD_LABEL)) if (now[k] !== was[k]) fields[k] = [was[k], now[k]];
+  if (fields.transportDate) return { kind: 'move', sent, fields };
+  return Object.keys(fields).length ? { kind: 'edit', sent, fields } : { kind: 'same', sent };
+}
+
+/** BL ที่อยู่ในรอบนี้มากกว่า 1 วัน TRANSPORT — ไม่ย้ายวันให้เอง (อาจเป็น BL ที่แบ่งลากหลายวัน) */
+export function duplicateBlDates(rows: TrRow[]): Set<string> {
+  const dates = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const k = keyOf(r.bl);
+    if (!k) continue;
+    dates.set(k, (dates.get(k) ?? new Set()).add(r.transportDate));
+  }
+  return new Set([...dates].filter(([, d]) => d.size > 1).map(([k]) => k));
+}
+
+export type Gone = { sent: SentRow; movedTo: TrRow | null };
+
+/**
+ * BL ที่ส่งไปแล้วสำหรับวันนี้ แต่ไม่อยู่ในแถวที่ดึงมา — เฉพาะไฟล์งานของแท็บที่อ่านได้รอบนี้
+ * ชีตเลื่อน BL ไปวันอื่น = movedTo (เสนอย้ายวัน แทนการลบ ค่าใช้จ่ายที่ SHIPME กรอกไว้จะได้ไม่หาย)
+ */
+export function goneRows(date: string, readSources: string[], rows: TrRow[], sentOnDate: SentRow[], sheetAll: TrRow[]): Gone[] {
+  const here = new Set(rows.map((r) => keyOf(r.bl)));
+  return sentOnDate
+    .filter((s) => s.transportDate === date && readSources.includes(s.source) && !here.has(s.blKey))
+    .map((s) => ({
+      sent: s,
+      movedTo: sheetAll.find((r) => keyOf(r.bl) === s.blKey && r.transportDate && r.transportDate !== date) ?? null,
+    }));
+}
+
+export type Change = {
+  action: 'add' | 'edit' | 'move' | 'remove'; blKey: string; bl: string; source: string;
+  transportDate: string; fromDate: string; fields: FieldDiff; boxes: number;
+};
+export type Planned = {
+  moves: { bl: string; fromDate: string; toDate: string }[];
+  removes: { bl: string; transportDate: string; blKey: string }[];
+  push: TrPreviewRow[];
+  changes: Change[];
+};
+
+/**
+ * แถวในหน้า (จับคู่งาน KOLA แล้ว) + สำเนา → สิ่งที่ต้องเรียก SHIPME
+ *   แถวผิดพลาดไม่ส่ง · เหมือนเดิมไม่ส่ง · ย้ายวัน = ย้าย + ส่งแถวที่วันใหม่ด้วย (อัปเดตตู้ / ETA)
+ *   BL ที่ขอลบ (removeKeys) ต้องอยู่ในสำเนา และไม่ถูกส่งรอบนี้
+ */
+export function planChanges(merged: TrPreviewRow[], sent: Map<string, SentRow>, removeKeys: string[]): Planned {
+  const remove = new Set(removeKeys.map(keyOf).filter((k) => sent.has(k)));
+  const rows = merged.filter((r) => !r.error && !remove.has(keyOf(r.bl)));
+  const dup = duplicateBlDates(rows);
+  const out: Planned = { moves: [], removes: [], push: [], changes: [] };
+  for (const r of rows) {
+    const blKey = keyOf(r.bl);
+    const st = compareRow(r, sent.get(blKey));
+    if (st.kind === 'same') continue;
+    const base = { blKey, bl: r.bl, source: r.source ?? '', transportDate: r.transportDate, boxes: r.containers.length || r.quantity };
+    out.push.push(r);
+    if (st.kind === 'move' && !dup.has(blKey)) {
+      out.moves.push({ bl: st.sent.bl, fromDate: st.sent.transportDate, toDate: r.transportDate });
+      out.changes.push({ ...base, action: 'move', fromDate: st.sent.transportDate, fields: st.fields });
+    } else if (st.kind === 'edit') out.changes.push({ ...base, action: 'edit', fromDate: '', fields: st.fields });
+    else out.changes.push({ ...base, action: 'add', fromDate: '', fields: {} });
+  }
+  for (const k of remove) {
+    const s = sent.get(k)!;
+    out.removes.push({ bl: s.bl, transportDate: s.transportDate, blKey: k });
+    out.changes.push({
+      action: 'remove', blKey: k, bl: s.bl, source: s.source, transportDate: s.transportDate, fromDate: '', fields: {},
+      boxes: s.containers.length || s.quantity,
+    });
+  }
+  return out;
+}
+
+export type Outcome = {
+  pushedOk: Set<string>; movedOk: Set<string>; movedMissing: Set<string>; removedOk: Set<string>; removedMissing: Set<string>;
+};
+
+/** เฉพาะรายการที่ SHIPME ยืนยัน — ที่เหลือคงสถานะเดิมในหน้าให้ส่งใหม่ได้ */
+export function confirmedChanges(planned: Planned, o: Outcome): Change[] {
+  return planned.changes.filter((c) => {
+    if (c.action === 'remove') return o.removedOk.has(c.blKey) || o.removedMissing.has(c.blKey);
+    if (c.action === 'move') return (o.movedOk.has(c.blKey) || o.movedMissing.has(c.blKey)) && o.pushedOk.has(c.blKey);
+    return o.pushedOk.has(c.blKey);
+  });
+}
+
+// ---------------- ข้อความ LINE ----------------
+
+const MAX_LINES = 40;
+const SRC_SHORT: Record<string, string> = { 'MAESOT FREEZONE': 'MSFZ', TRANSIT: 'TRANSIT' };
+/** yyyy-mm-dd → d/m */
+export const dm = (iso: string) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}` : '-');
+
+/** เวลาไทย d/m/yyyy HH:mm */
+function bangkokStamp(at: Date) {
+  const t = new Date(at.getTime() + 7 * 3600_000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${t.getUTCDate()}/${t.getUTCMonth() + 1}/${t.getUTCFullYear()} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}`;
+}
+
+/** ช่องที่แก้ในรูปข้อความสั้น — ตู้บอกจำนวน + ตู้ที่เพิ่ม/ออก · วันที่เป็น d/m */
+export function fieldText(k: string, [before, after]: [string, string]): string {
+  if (k === 'containers') {
+    const a = before ? before.split(', ') : [], b = after ? after.split(', ') : [];
+    const plus = b.filter((x) => !a.includes(x)), minus = a.filter((x) => !b.includes(x));
+    const detail = [...plus.map((x) => `+${x}`), ...minus.map((x) => `−${x}`)].join(' ');
+    return `ตู้ ${a.length}→${b.length}${detail ? ` (${detail})` : ''}`;
+  }
+  const show = (v: string) => (k === 'transportDate' || k === 'eta' ? dm(v) : SRC_SHORT[v] ?? (v || '-'));
+  return `${FIELD_LABEL[k] ?? k} ${show(before)} → ${show(after)}`;
+}
+
+function itemText(c: Change): string {
+  const src = SRC_SHORT[c.source] ?? c.source;
+  if (c.action === 'add') return `${c.bl} (${src} · ${dm(c.transportDate)} · ${c.boxes} ตู้)`;
+  if (c.action === 'remove') return `${c.bl} (${dm(c.transportDate)} · ${src})`;
+  const fields = Object.entries(c.fields).filter(([k]) => c.action !== 'move' || k !== 'transportDate');
+  const head = c.action === 'move' ? `${dm(c.fromDate)} → ${dm(c.transportDate)}` : '';
+  return `${c.bl} — ${[head, ...fields.map(([k, v]) => fieldText(k, v))].filter(Boolean).join(' · ')}`;
+}
+
+const SECTIONS: [Change['action'], string][] = [['add', '➕ เพิ่ม'], ['edit', '✏️ แก้'], ['move', '📅 ย้ายวัน'], ['remove', '🗑 ลบ']];
+
+/** 1 ข้อความต่อการส่ง 1 ครั้ง · ไม่มีอะไรเปลี่ยน = '' (ไม่ส่ง) · รายการเกิน 40 บรรทัดตัดท้าย */
+export function changeLineText(changes: Change[], meta: { at: Date; by: string }): string {
+  if (!changes.length) return '';
+  const lines = [`🚚 MAY ส่งตารางขนส่ง → SHIPME · ${bangkokStamp(meta.at)} · ${meta.by}`];
+  let shown = 0;
+  for (const [action, label] of SECTIONS) {
+    const list = changes.filter((c) => c.action === action);
+    if (!list.length) continue;
+    lines.push(`${label} ${list.length}`);
+    for (const c of list) {
+      if (shown >= MAX_LINES) break;
+      lines.push(`• ${itemText(c)}`);
+      shown += 1;
+    }
+  }
+  if (changes.length > shown) lines.push(`…และอีก ${changes.length - shown} รายการ (ดูในเมนู KOLA)`);
+  return lines.join('\n');
+}

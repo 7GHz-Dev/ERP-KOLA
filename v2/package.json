@@ -29,6 +29,7 @@
     "seed:parse-templates": "tsx --tsconfig tsconfig.json scripts/build-parse-templates.ts",
     "try:ocr": "tsx --tsconfig tsconfig.json scripts/try-ocr-ai.ts",
     "test:layers": "tsx --tsconfig tsconfig.json tests/read-layers.ts && tsx --tsconfig tsconfig.json tests/read-ai-sanitize.ts",
+    "test:transport": "tsx --tsconfig tsconfig.json tests/transport-request.ts && tsx --tsconfig tsconfig.json tests/transport-sent.ts",
     "test:import": "tsx --tsconfig tsconfig.json tests/used-car-type.ts && tsx --tsconfig tsconfig.json tests/shipment-import.ts && tsx --tsconfig tsconfig.json tests/shipment-xlsx.ts",
     "test:pending": "tsx --tsconfig tsconfig.json tests/pending-filter.ts",
     "test:bulk": "tsx --tsconfig tsconfig.json tests/bulk-decision.ts",

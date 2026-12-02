@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
+import {
+  changeLineText, compareRow, confirmedChanges, duplicateBlDates, goneRows, planChanges, type Outcome, type SentRow,
+} from '../src/lib/transport-request/sent';
+
+/**
+ * สถานะ "ส่ง SHIPME แล้ว" + แก้ไขหลังส่ง — เทียบแถวในหน้ากับสำเนาที่ KOLA ส่งไปล่าสุด
+ * ตัวตนของงาน = BL · BL เดิมต่างวัน = ย้ายวัน · ตู้สลับลำดับไม่ใช่การแก้
+ */
+
+const row = (over: Partial<TrRow> = {}): TrRow => ({
+  line: 1, eta: '2026-11-29', kind: '', transportDate: '2026-12-02', customer: 'AE TRADING', quantity: 2,
+  bl: 'AMP0571774', containers: ['CMAU5662684', 'CMAU6409264'], vessel: 'CNC', vesselName: 'CNC SATURN', port: 'C3',
+  source: 'MAESOT FREEZONE', ...over,
+});
+const preview = (over: Partial<TrRow> = {}, error = ''): TrPreviewRow => ({
+  ...row(over), jobId: 'J1', jobNo: 'KOLA-1', doExchanged: false, warnings: [], error,
+});
+const sent = (over: Partial<SentRow> = {}): SentRow => ({
+  blKey: 'AMP0571774', bl: 'AMP0571774', source: 'MAESOT FREEZONE', transportDate: '2026-12-02', eta: '2026-11-29',
+  customer: 'AE TRADING', containers: ['CMAU5662684', 'CMAU6409264'], quantity: 2, vessel: 'CNC', vesselName: 'CNC SATURN',
+  port: 'C3', jobId: 'J1', sentAt: '2026-12-02T07:05:00.000Z', sentBy: 'MAY', ...over,
+});
+
+// ---- เทียบแถวเดียว ----
+assert.equal(compareRow(row(), undefined).kind, 'new');
+assert.equal(compareRow(row({ containers: ['CMAU6409264', 'CMAU5662684'] }), sent()).kind, 'same', 'ตู้สลับลำดับ = เหมือนเดิม');
+const edited = compareRow(row({ port: 'KERRY' }), sent());
+assert.equal(edited.kind, 'edit');
+assert.deepEqual(edited.kind === 'edit' && edited.fields.port, ['C3', 'KERRY']);
+const boxes = compareRow(row({ containers: ['CMAU5662684', 'CMAU6409264', 'TCNU1111111'], quantity: 3 }), sent());
+assert.equal(boxes.kind, 'edit');
+assert.deepEqual(boxes.kind === 'edit' && boxes.fields.containers, ['CMAU5662684, CMAU6409264', 'CMAU5662684, CMAU6409264, TCNU1111111']);
+assert.deepEqual(boxes.kind === 'edit' && boxes.fields.quantity, ['2', '3']);
+const moved = compareRow(row({ transportDate: '2026-12-03' }), sent());
+assert.equal(moved.kind, 'move');
+assert.deepEqual(moved.kind === 'move' && moved.fields.transportDate, ['2026-12-02', '2026-12-03']);
+
+// ---- BL เดียวกันหลายวันในรอบเดียว ----
+assert.ok(duplicateBlDates([row(), row({ line: 2, transportDate: '2026-12-03' })]).has('AMP0571774'));
+assert.equal(duplicateBlDates([row(), row({ line: 2 })]).size, 0, 'วันเดียวกันซ้ำไม่นับ');
+
+// ---- ไม่อยู่ในชีตแล้ว ----
+assert.deepEqual(goneRows('2026-12-02', ['MAESOT FREEZONE'], [], [sent({ source: 'TRANSIT' })], []), [], 'แท็บที่อ่านไม่ได้ไม่ขึ้น');
+const movedInSheet = goneRows('2026-12-02', ['MAESOT FREEZONE'], [], [sent()], [row({ transportDate: '2026-12-03' })]);
+assert.equal(movedInSheet.length, 1);
+assert.equal(movedInSheet[0].movedTo?.transportDate, '2026-12-03', 'ชีตเลื่อนไปวันอื่น = เสนอย้ายวัน');
+const removed = goneRows('2026-12-02', ['MAESOT FREEZONE'], [], [sent()], []);
+assert.equal(removed[0].movedTo, null);
+assert.deepEqual(goneRows('2026-12-02', ['MAESOT FREEZONE'], [row()], [sent()], [row()]), [], 'ยังอยู่ในหน้า = ไม่ขึ้น');
+
+// ---- วางแผนเรียก SHIPME ----
+const sentMap = new Map<string, SentRow>([
+  ['AMP0000002', sent({ blKey: 'AMP0000002', bl: 'AMP0000002' })],
+  ['AMP0000003', sent({ blKey: 'AMP0000003', bl: 'AMP0000003' })],
+  ['AMP0000004', sent({ blKey: 'AMP0000004', bl: 'AMP0000004' })],
+  ['AMP0000005', sent({ blKey: 'AMP0000005', bl: 'AMP0000005' })],
+]);
+const merged = [
+  preview({ line: 1, bl: 'AMP0000001' }),                                   // ใหม่
+  preview({ line: 2, bl: 'AMP0000002', port: 'KERRY' }),                    // แก้
+  preview({ line: 3, bl: 'AMP0000003', transportDate: '2026-12-03' }),      // ย้ายวัน
+  preview({ line: 4, bl: 'AMP0000004' }),                                   // เหมือนเดิม
+  preview({ line: 6, bl: 'AMP0000006' }, 'ไม่มีวันที่ TRANSPORT'),          // ผิดพลาด ไม่ส่ง
+];
+const planned = planChanges(merged, sentMap, ['AMP0000005', 'NOPE']);
+assert.equal(planned.moves.length, 1);
+assert.deepEqual(planned.moves[0], { bl: 'AMP0000003', fromDate: '2026-12-02', toDate: '2026-12-03' });
+assert.deepEqual(planned.removes, [{ bl: 'AMP0000005', transportDate: '2026-12-02', blKey: 'AMP0000005' }]);
+assert.deepEqual(planned.push.map((r) => r.bl), ['AMP0000001', 'AMP0000002', 'AMP0000003']);
+assert.deepEqual(planned.changes.map((c) => c.action), ['add', 'edit', 'move', 'remove']);
+const dup = planChanges([preview({ bl: 'AMP0000003' }), preview({ line: 2, bl: 'AMP0000003', transportDate: '2026-12-03' })], sentMap, []);
+assert.equal(dup.moves.length, 0, 'BL หลายวันในรอบเดียว — ไม่ย้ายวันเอง');
+
+// ---- บันทึกเฉพาะที่ SHIPME ยืนยัน ----
+const outcome: Outcome = {
+  pushedOk: new Set(['AMP0000001', 'AMP0000003']), movedOk: new Set(['AMP0000003']), movedMissing: new Set(),
+  removedOk: new Set(), removedMissing: new Set(['AMP0000005']),
+};
+assert.deepEqual(confirmedChanges(planned, outcome).map((c) => `${c.action}:${c.bl}`),
+  ['add:AMP0000001', 'move:AMP0000003', 'remove:AMP0000005'], 'แก้ที่ส่งไม่สำเร็จไม่บันทึก · ลบที่ไม่พบนับว่าลบแล้ว');
+assert.deepEqual(confirmedChanges(planned, { ...outcome, movedOk: new Set() }).map((c) => c.action), ['add', 'remove'], 'ย้ายไม่สำเร็จไม่บันทึก');
+
+// ---- ข้อความ LINE ----
+const text = changeLineText(planned.changes, { at: new Date('2026-12-02T07:05:00Z'), by: 'MAY' });
+for (const want of ['🚚 MAY ส่งตารางขนส่ง → SHIPME · 2/12/2026 14:05 · MAY', '➕ เพิ่ม 1', '✏️ แก้ 1', '📅 ย้ายวัน 1', '🗑 ลบ 1', '2/12 → 3/12', 'ท่า C3 → KERRY']) {
+  assert.ok(text.includes(want), `ข้อความ LINE ต้องมี "${want}"\n${text}`);
+}
+const many = planChanges(Array.from({ length: 45 }, (_, i) => preview({ line: i + 1, bl: `AMP${String(i).padStart(7, '0')}` })), new Map(), []);
+assert.ok(changeLineText(many.changes, { at: new Date(), by: 'MAY' }).includes('…และอีก 5 รายการ'));
+assert.equal(changeLineText([], { at: new Date(), by: 'MAY' }), '', 'ไม่มีอะไรเปลี่ยน = ไม่ส่ง LINE');
+
+console.log('transport-sent: PASS');
