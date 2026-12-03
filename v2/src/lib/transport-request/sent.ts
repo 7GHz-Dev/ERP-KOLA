@@ -185,11 +185,13 @@ const SECTIONS: [Change['action'], string][] = [['add', '🟢 งานใหม
 /**
  * 1 ข้อความต่อการส่ง 1 ครั้ง · ไม่มีอะไรเปลี่ยน = '' (ไม่ส่ง) · รายการเกิน 40 ตัดท้าย
  * หัวข้อบอกวันลากเมื่อทั้งชุดเป็นวันเดียว · link = หน้าตารางคัดลอกลงชีตของชุดนี้ (/tr/<batchId>)
+ * test = ปุ่มทดสอบส่งของ ADMIN — มีหัวบอกว่าไม่ใช่แพลนจริง
  */
-export function changeLineText(changes: Change[], meta: { at: Date; by: string; link?: string }): string {
+export function changeLineText(changes: Change[], meta: { at: Date; by: string; link?: string; test?: boolean }): string {
   if (!changes.length) return '';
   const dates = [...new Set(changes.map((c) => c.transportDate))];
   const lines = ['🚚 แพลนลากตู้ KOLA — อัปเดต', `ส่งโดย ${meta.by} · ${bangkokStamp(meta.at)}`];
+  if (meta.test) lines.unshift('🧪 ทดสอบส่งข้อความ — ไม่ใช่แพลนจริง ไม่ต้องดำเนินการ');
   if (dates.length === 1) lines.push(`วันลากตู้: ${dm(dates[0])}`);
   let shown = 0;
   for (const [action, label] of SECTIONS) {

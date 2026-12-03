@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
  * สเปก: docs/SHIPME-TRANSPORT-REQUEST.md
  */
 export default async function HeadTransportRequestPage() {
-  await requireUserReady(['NAMKANG']);
+  const user = await requireUserReady(['NAMKANG']);
   return (
     <>
       <div className="page-head">
@@ -20,7 +20,7 @@ export default async function HeadTransportRequestPage() {
           วันที่ของงาน = คอลัมน์ TRANSPORT
         </p>
       </div>
-      <TransportRequestImport shipmeReady={shipmeConfigured()} aiReady={aiConfigured()} />
+      <TransportRequestImport shipmeReady={shipmeConfigured()} aiReady={aiConfigured()} isAdmin={user.role === 'ADMIN'} />
     </>
   );
 }

@@ -135,3 +135,28 @@ export async function batchCopy(batchId: string): Promise<BatchCopy | null> {
   }
   return out;
 }
+
+/**
+ * ชุดที่ส่งล่าสุด + ชิปเปอร์ / ท่า / จำนวนตู้จากสำเนาปัจจุบัน — ใช้กับปุ่มทดสอบส่งข้อความ LINE ของ ADMIN
+ * (ประวัติไม่ได้เก็บชิปเปอร์ / ท่า) · ยังไม่เคยส่ง = null
+ */
+export async function latestBatch(): Promise<{ batchId: string; changes: Change[] } | null> {
+  const [last] = await db.select({ batchId: shipmeTransportChanges.batchId }).from(shipmeTransportChanges)
+    .orderBy(desc(shipmeTransportChanges.at)).limit(1);
+  if (!last) return null;
+  const rows = await db.select().from(shipmeTransportChanges).where(eq(shipmeTransportChanges.batchId, last.batchId))
+    .orderBy(shipmeTransportChanges.at, shipmeTransportChanges.id);
+  const current = await sentByKeys(rows.map((r) => r.bl));
+  return {
+    batchId: last.batchId,
+    changes: rows.map((r) => {
+      let fields: FieldDiff = {};
+      try { fields = JSON.parse(r.fields); } catch { fields = {}; }
+      const s = current.get(keyOf(r.bl));
+      return {
+        action: r.action as Change['action'], blKey: keyOf(r.bl), bl: r.bl, source: r.source, transportDate: r.transportDate,
+        fromDate: r.fromDate, fields, boxes: s ? s.containers.length || s.quantity : 0, customer: s?.customer ?? '', port: s?.port ?? '',
+      };
+    }),
+  };
+}

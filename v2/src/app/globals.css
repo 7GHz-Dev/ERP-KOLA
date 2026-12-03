@@ -3165,3 +3165,7 @@ img.cgi-doc-file { overflow: auto; }
 .tr-history-list details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 6px; background: #fff; }
 .tr-history-list summary { cursor: pointer; font-size: 13px; }
 .tr-history-list ul { margin: 6px 0 2px; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+
+/* Transport Request → SHIPME: ปุ่มทดสอบส่งข้อความ LINE (ADMIN) */
+.tr-test-line { margin: 0 0 12px; display: grid; gap: 6px; justify-items: start; }
+.tr-line-preview { white-space: pre-wrap; font: inherit; font-size: 13px; background: var(--canvas); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 6px 0 0; max-width: 520px; }

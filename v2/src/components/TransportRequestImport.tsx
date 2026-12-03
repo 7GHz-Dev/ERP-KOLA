@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, transportHistory, type SheetDay } from '@/lib/actions/transport-request';
+import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, testTransportLine, transportHistory, type SheetDay } from '@/lib/actions/transport-request';
 import { keyOf, parsePastedSheet, sourceOf, TR_SOURCES, type TrPreviewRow, type TrRow } from '@/lib/transport-request/parse';
 import { dm, fieldText, type Change, type Gone, type RowState } from '@/lib/transport-request/sent';
 import type { HistoryBatch } from '@/lib/transport-request/sent-store';
@@ -61,7 +61,28 @@ function StatusCell({ st }: { st: RowState | undefined }) {
 }
 const renumber = (rows: TrRow[]) => rows.map((r, i) => ({ ...r, line: i + 1 }));
 
-export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: boolean; aiReady: boolean }) {
+/** ADMIN — ทดสอบส่งข้อความ LINE แจ้งเตือนแพลนลากตู้ (หัว "ทดสอบ" · รายการของชุดที่ส่งล่าสุด) */
+function TestLineButton() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  async function send() {
+    if (!window.confirm('ส่งข้อความทดสอบเข้ากลุ่ม LINE แจ้งเตือนแพลนลากตู้ (กลุ่มจริง)?\nข้อความมีหัว "ทดสอบ — ไม่ใช่แพลนจริง" · ใช้รายการของการส่งล่าสุด')) return;
+    setBusy(true); setResult(null);
+    const res = await testTransportLine().catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้' }));
+    setBusy(false);
+    setResult(res.ok ? { ok: true, text: res.text } : { ok: false, text: res.detail });
+  }
+  return (
+    <div className="tr-test-line">
+      <button type="button" className="button tiny" onClick={send} disabled={busy}>{busy ? 'กำลังส่ง…' : '🧪 ทดสอบส่งข้อความ LINE (ADMIN)'}</button>
+      {result ? result.ok
+        ? <details open><summary className="drawer-note">ส่งข้อความทดสอบเข้ากลุ่มแล้ว — ข้อความที่ส่ง</summary><pre className="tr-line-preview">{result.text}</pre></details>
+        : <p className="drawer-note warn" role="alert">{result.text}</p> : null}
+    </div>
+  );
+}
+
+export function TransportRequestImport({ shipmeReady, aiReady, isAdmin = false }: { shipmeReady: boolean; aiReady: boolean; isAdmin?: boolean }) {
   const [mode, setMode] = useState<'sheet' | 'image' | 'paste'>('sheet');
   /** วันที่ TRANSPORT ที่ดึงจากชีตล่าสุด + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน */
   const [sheetDate, setSheetDate] = useState('');
@@ -462,6 +483,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
 
       <section className="tr-history">
         <h2 className="section-title">ประวัติการส่ง / แก้ไข{sheetDate ? ` · TRANSPORT ${dmy(sheetDate)}` : ''}</h2>
+        {isAdmin ? <TestLineButton /> : null}
         {history === null ? <p className="tr-muted">กำลังโหลด…</p> : !history.length ? <p className="tr-muted">ยังไม่มีประวัติ</p> : (
           <div className="tr-history-list">
             {history.map((b) => {

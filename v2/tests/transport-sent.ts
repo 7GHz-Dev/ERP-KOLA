@@ -103,5 +103,8 @@ assert.ok(!oneDay.includes('📋'), 'ไม่มีลิงก์ = ไม่�
 const many = planChanges(Array.from({ length: 45 }, (_, i) => preview({ line: i + 1, bl: `AMP${String(i).padStart(7, '0')}` })), new Map(), []);
 assert.ok(changeLineText(many.changes, { at: new Date(), by: 'MAY' }).includes('…และอีก 5 รายการ'));
 assert.equal(changeLineText([], { at: new Date(), by: 'MAY' }), '', 'ไม่มีอะไรเปลี่ยน = ไม่ส่ง LINE');
+const test = changeLineText(planned.changes, { at: new Date(), by: 'ADMIN', link: LINK, test: true });
+assert.ok(test.startsWith('🧪 ทดสอบส่งข้อความ — ไม่ใช่แพลนจริง ไม่ต้องดำเนินการ\n🚚 แพลนลากตู้ KOLA — อัปเดต'), `ข้อความทดสอบมีหัวบอกชัด\n${test}`);
+assert.ok(!text.includes('🧪'), 'ข้อความจริงไม่มีหัวทดสอบ');
 
 console.log('transport-sent: PASS');

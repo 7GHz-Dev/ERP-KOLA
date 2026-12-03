@@ -1,7 +1,7 @@
 'use server';
 
 import { appOrigin } from '@/lib/app-origin';
-import { requireUser } from '@/lib/auth';
+import { requireActiveSession, requireUser } from '@/lib/auth';
 import { transportLineTarget } from '@/lib/line-accounts';
 import { pushToLine } from '@/lib/line-notify';
 import { shipmeCall } from '@/lib/shipme-client';
@@ -10,7 +10,7 @@ import { jobsByBlKeys, jobsByDeclarationNos } from '@/lib/transport-request/jobs
 import {
   changeLineText, compareRow, confirmedChanges, dm, goneRows, planChanges, type Change, type Gone, type Outcome, type RowState, type SentRow,
 } from '@/lib/transport-request/sent';
-import { historyBatches, markLine, recordChanges, sentByKeys, sentOnDate, type HistoryBatch } from '@/lib/transport-request/sent-store';
+import { historyBatches, latestBatch, markLine, recordChanges, sentByKeys, sentOnDate, type HistoryBatch } from '@/lib/transport-request/sent-store';
 import {
   blCandidates, classifyDocFile, findJob, keyOf, mergeWithJob, parseSheetCsv, sourceOf, toIsoDate, TR_SOURCES, type TrPreviewRow, type TrRow,
 } from '@/lib/transport-request/parse';
@@ -280,6 +280,24 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[]; f
     ok: true as const, rows: merged, states, shipme, shipmeError: warnings.join(' · '),
     applied, line, needsForce, removed: [...outcome.removedOk, ...outcome.removedMissing], batchId,
   };
+}
+
+/**
+ * ADMIN — ทดสอบส่งข้อความ LINE แจ้งเตือนแพลนลากตู้ (รูปแบบจริง + หัว "ทดสอบ") เข้ากลุ่มเดียวกับการส่งจริง
+ * ใช้รายการของชุดที่ส่งล่าสุด ลิงก์ตารางจึงเปิดได้จริง · ไม่เรียก SHIPME ไม่บันทึกประวัติ
+ */
+export async function testTransportLine(): Promise<{ ok: true; text: string } | Fail> {
+  try { await requireActiveSession(['ADMIN']); } catch { return fail('เฉพาะ ADMIN'); }
+  const target = await transportLineTarget().catch(() => null);
+  if (!target) return fail('ยังไม่ได้ตั้ง OA แจ้งตารางขนส่ง (หน้า /master/monitor)');
+  const last = await latestBatch().catch(() => null);
+  const changes: Change[] = last?.changes.length ? last.changes : [{
+    action: 'add', blKey: 'TEST0000001', bl: 'TEST0000001', source: 'MAESOT FREEZONE', transportDate: new Date().toISOString().slice(0, 10),
+    fromDate: '', fields: {}, boxes: 2, customer: 'ตัวอย่าง', port: 'C3',
+  }];
+  const text = changeLineText(changes, { at: new Date(), by: 'ADMIN', link: last ? `${appOrigin()}/tr/${last.batchId}` : '', test: true });
+  const res = await pushToLine(text, target).catch(() => ({ ok: false, error: 'เชื่อมต่อ LINE ไม่ได้' }));
+  return res.ok ? { ok: true, text } : fail(`ส่ง LINE ไม่สำเร็จ${'error' in res && res.error ? ` (${res.error})` : ''}`);
 }
 
 /** ประวัติการส่ง / แก้ไข — ล่าสุดก่อน 50 ชุด · date = เฉพาะชุดที่แตะวันนั้น */
