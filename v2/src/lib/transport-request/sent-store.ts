@@ -1,6 +1,6 @@
 import { desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
+import { jobs, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
 import { newId } from '@/lib/actions/common';
 import { keyOf, type TrPreviewRow } from './parse';
 import type { Change, FieldDiff, SentRow } from './sent';
@@ -94,4 +94,44 @@ export async function historyBatches(date: string | null, limit = 50): Promise<H
     out.set(r.batchId, b);
   }
   return ids.map((id) => out.get(id)!).filter(Boolean);
+}
+
+/** ลิงก์ตารางคัดลอกเปิดได้กี่วันหลังส่ง — ลิงก์อยู่ในกลุ่ม LINE เปิดได้โดยไม่ต้องล็อกอิน */
+export const COPY_LINK_DAYS = 30;
+
+export type BatchCopy = {
+  at: string; by: string; expired: boolean;
+  /** งานใหม่ (ต่อท้ายชีต) / แก้ไข + เลื่อนวัน (แก้แถวเดิมในชีต) — ค่าปัจจุบันจากสำเนา */
+  added: SentRow[]; updated: (SentRow & { fromDate: string })[];
+  /** ยกเลิก + BL ที่ภายหลังถูกลบออกจาก SHIPME แล้ว */
+  removed: { bl: string; transportDate: string }[];
+  weights: Map<string, number>;
+};
+
+/**
+ * ชุดที่ส่ง 1 ครั้ง → ตารางคัดลอก (/tr/<batchId>) · ไม่พบ = null
+ * batchId สุ่ม 80 bit (newId) จึงใช้เป็นลิงก์ลับได้ · เกิน COPY_LINK_DAYS = expired (ไม่คืนข้อมูล)
+ */
+export async function batchCopy(batchId: string): Promise<BatchCopy | null> {
+  if (!/^TRB-[0-9A-F]{20}$/.test(batchId)) return null;
+  const changes = await db.select().from(shipmeTransportChanges).where(eq(shipmeTransportChanges.batchId, batchId))
+    .orderBy(shipmeTransportChanges.at, shipmeTransportChanges.id);
+  if (!changes.length) return null;
+  const at = changes[0].at;
+  const empty = { added: [], updated: [], removed: [], weights: new Map<string, number>() };
+  if (Date.now() - at.getTime() > COPY_LINK_DAYS * 86400_000) return { at: at.toISOString(), by: changes[0].by, expired: true, ...empty };
+  const current = await sentByKeys(changes.map((c) => c.bl));
+  const out: BatchCopy = { at: at.toISOString(), by: changes[0].by, expired: false, ...empty };
+  for (const c of changes) {
+    const s = current.get(keyOf(c.bl));
+    if (c.action === 'remove' || !s) out.removed.push({ bl: c.bl, transportDate: c.transportDate });
+    else if (c.action === 'add') out.added.push(s);
+    else out.updated.push({ ...s, fromDate: c.action === 'move' ? c.fromDate : '' });
+  }
+  const ids = [...new Set([...out.added, ...out.updated].map((s) => s.jobId).filter((v): v is string => Boolean(v)))];
+  if (ids.length) {
+    const rows = await db.select({ id: jobs.id, w: jobs.grossWeight }).from(jobs).where(inArray(jobs.id, ids));
+    for (const r of rows) if (r.w != null && Number.isFinite(Number(r.w))) out.weights.set(r.id, Number(r.w));
+  }
+  return out;
 }

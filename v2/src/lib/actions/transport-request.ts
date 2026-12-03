@@ -1,5 +1,6 @@
 'use server';
 
+import { appOrigin } from '@/lib/app-origin';
 import { requireUser } from '@/lib/auth';
 import { transportLineTarget } from '@/lib/line-accounts';
 import { pushToLine } from '@/lib/line-notify';
@@ -205,7 +206,7 @@ export async function previewTransport(input: TrRow[]) {
  *   1) ย้ายวัน (kolaTransportMove) · ย้ายไม่สำเร็จ = ไม่ส่งแถวนั้นที่วันใหม่ (กัน BL ซ้ำ 2 วัน)
  *   2) ลบ (kolaTransportRemove) · แถวที่ SHIPME กรอกค่าใช้จ่ายแล้วต้องยืนยัน (opts.force) → needsForce
  *   3) เพิ่ม + แก้ + แถวที่เพิ่งย้าย (kolaTransportPush) · แถวที่เหมือนเดิมไม่ส่ง
- *   4) บันทึกสำเนา + ประวัติเฉพาะที่ SHIPME ยืนยัน · 5) LINE (ส่งไม่ได้ไม่ทำให้การส่งล้ม)
+ *   4) บันทึกสำเนา + ประวัติเฉพาะที่ SHIPME ยืนยัน · 5) LINE + ลิงก์ตารางคัดลอกลงชีต /tr/<batchId> (ส่งไม่ได้ไม่ทำให้การส่งล้ม)
  */
 export async function pushTransport(input: TrRow[], opts: { remove?: string[]; force?: string[] } = {}) {
   const user = await allowed();
@@ -264,7 +265,8 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[]; f
   try { batchId = await recordChanges(applied, merged, sentBy); } catch { warnings.push('บันทึกสถานะส่งแล้วไม่สำเร็จ'); }
 
   let line: 'ok' | 'failed' | 'skipped' = 'skipped';
-  const text = changeLineText(applied, { at: new Date(), by: sentBy });
+  const link = batchId ? `${appOrigin()}/tr/${batchId}` : '';
+  const text = changeLineText(applied, { at: new Date(), by: sentBy, link });
   if (text) {
     try {
       const target = await transportLineTarget();
@@ -276,7 +278,7 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[]; f
   const states = statesOf(merged, await safeSentByKeys([...merged.map((r) => r.bl), ...removeKeys]));
   return {
     ok: true as const, rows: merged, states, shipme, shipmeError: warnings.join(' · '),
-    applied, line, needsForce, removed: [...outcome.removedOk, ...outcome.removedMissing],
+    applied, line, needsForce, removed: [...outcome.removedOk, ...outcome.removedMissing], batchId,
   };
 }
 

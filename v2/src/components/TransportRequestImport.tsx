@@ -73,7 +73,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
   const [readNotes, setReadNotes] = useState<Record<number, string[]>>({});
   const [checked, setChecked] = useState<Checked | null>(null);
   const [busy, setBusy] = useState<'' | 'read' | 'check' | 'push'>('');
-  const [message, setMessage] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
+  const [message, setMessage] = useState<{ tone: 'ok' | 'warn'; text: string; link?: string } | null>(null);
   /** วันที่ TRANSPORT ที่จะตั้งให้หลายแถวทีเดียว */
   const [bulkDate, setBulkDate] = useState('');
   const confirmDialog = useRef<HTMLDialogElement>(null);
@@ -220,6 +220,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
     setMessage({
       tone: warn || done.line === 'failed' ? 'warn' : 'ok',
       text: done.applied.length ? `ส่งให้ SHIPME แล้ว · ${summary}${lineText}${warn}` : `ไม่มีอะไรเปลี่ยนจากที่ส่งไปแล้ว${warn}`,
+      link: done.batchId ? `/tr/${done.batchId}` : undefined,
     });
     if (done.needsForce.length) { setNeedsForce(done.needsForce); forceDialog.current?.showModal(); }
     void refreshHistory();
@@ -329,7 +330,10 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
         </div>
       )}
 
-      {message ? <p className={`drawer-note${message.tone === 'warn' ? ' warn' : ''}`} role="status">{message.text}</p> : null}
+      {message ? <p className={`drawer-note${message.tone === 'warn' ? ' warn' : ''}`} role="status">
+        {message.text}
+        {message.link ? <> · <a href={message.link} target="_blank" rel="noreferrer"><b>📋 เปิดตารางคัดลอกลงชีต</b></a></> : null}
+      </p> : null}
 
       {/* ไม่มีแถวในชีตวันนี้แต่มี BL ที่ส่งไปแล้ว (ถูกเอาออกจากชีตหมด) ยังต้องเห็นตารางเพื่อลบออกจาก SHIPME ได้ */}
       {rows.length || gone.length ? (
@@ -467,6 +471,7 @@ export function TransportRequestImport({ shipmeReady, aiReady }: { shipmeReady: 
                   <summary>
                     <b>{sentWhen(b.at)}</b> · {b.by} · {(['add', 'edit', 'move', 'remove'] as const).filter((a) => n(a)).map((a) => `${ACTION_ICON[a]} ${n(a)}`).join(' · ')}
                     {' · '}LINE {b.lineOk === true ? '✓' : b.lineOk === false ? '✗' : '—'}
+                    {' · '}<a href={`/tr/${b.batchId}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>ตาราง</a>
                   </summary>
                   <ul>
                     {b.changes.map((c) => (

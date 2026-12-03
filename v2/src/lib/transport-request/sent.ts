@@ -78,6 +78,8 @@ export function goneRows(date: string, readSources: string[], rows: TrRow[], sen
 export type Change = {
   action: 'add' | 'edit' | 'move' | 'remove'; blKey: string; bl: string; source: string;
   transportDate: string; fromDate: string; fields: FieldDiff; boxes: number;
+  /** ชิปเปอร์ / ท่า — ใช้ในข้อความ LINE (ประวัติเก่าไม่มี) */
+  customer?: string; port?: string;
 };
 export type Planned = {
   moves: { bl: string; fromDate: string; toDate: string }[];
@@ -100,7 +102,10 @@ export function planChanges(merged: TrPreviewRow[], sent: Map<string, SentRow>, 
     const blKey = keyOf(r.bl);
     const st = compareRow(r, sent.get(blKey));
     if (st.kind === 'same') continue;
-    const base = { blKey, bl: r.bl, source: r.source ?? '', transportDate: r.transportDate, boxes: r.containers.length || r.quantity };
+    const base = {
+      blKey, bl: r.bl, source: r.source ?? '', transportDate: r.transportDate, boxes: r.containers.length || r.quantity,
+      customer: (r.customer ?? '').trim(), port: (r.port ?? '').trim(),
+    };
     out.push.push(r);
     if (st.kind === 'move' && !dup.has(blKey)) {
       out.moves.push({ bl: st.sent.bl, fromDate: st.sent.transportDate, toDate: r.transportDate });
@@ -113,7 +118,7 @@ export function planChanges(merged: TrPreviewRow[], sent: Map<string, SentRow>, 
     out.removes.push({ bl: s.bl, transportDate: s.transportDate, blKey: k });
     out.changes.push({
       action: 'remove', blKey: k, bl: s.bl, source: s.source, transportDate: s.transportDate, fromDate: '', fields: {},
-      boxes: s.containers.length || s.quantity,
+      boxes: s.containers.length || s.quantity, customer: (s.customer ?? '').trim(), port: (s.port ?? '').trim(),
     });
   }
   return out;
@@ -158,32 +163,47 @@ export function fieldText(k: string, [before, after]: [string, string]): string 
   return `${FIELD_LABEL[k] ?? k} ${show(before)} → ${show(after)}`;
 }
 
-function itemText(c: Change): string {
+/** "AE TRADING — AMP0571774" · ไม่มีชิปเปอร์ = BL อย่างเดียว */
+const who = (c: Change) => (c.customer ? `${c.customer} — ${c.bl}` : c.bl);
+
+/** รายการละ 2 บรรทัด: ใคร / BL แล้วรายละเอียด · showDate = ชุดนี้มีหลายวันลาก บอกวันในแต่ละรายการ */
+function itemLines(c: Change, n: number, showDate: boolean): string[] {
   const src = SRC_SHORT[c.source] ?? c.source;
-  if (c.action === 'add') return `${c.bl} (${src} · ${dm(c.transportDate)} · ${c.boxes} ตู้)`;
-  if (c.action === 'remove') return `${c.bl} (${dm(c.transportDate)} · ${src})`;
-  const fields = Object.entries(c.fields).filter(([k]) => c.action !== 'move' || k !== 'transportDate');
-  const head = c.action === 'move' ? `${dm(c.fromDate)} → ${dm(c.transportDate)}` : '';
-  return `${c.bl} — ${[head, ...fields.map(([k, v]) => fieldText(k, v))].filter(Boolean).join(' · ')}`;
+  const date = showDate ? `ลาก ${dm(c.transportDate)}` : '';
+  if (c.action === 'remove') return [`${n}) ${who(c)} (เดิมลาก ${dm(c.transportDate)})`];
+  let detail: string[];
+  if (c.action === 'add') detail = [`${c.boxes} ตู้`, c.port ? `ท่า ${c.port}` : '', src, date];
+  else {
+    const fields = Object.entries(c.fields).filter(([k]) => k !== 'transportDate').map(([k, v]) => fieldText(k, v));
+    detail = c.action === 'move' ? [`จาก ${dm(c.fromDate)} → ${dm(c.transportDate)}`, ...fields] : [...fields, date];
+  }
+  return [`${n}) ${who(c)}`, `    ${detail.filter(Boolean).join(' · ')}`];
 }
 
-const SECTIONS: [Change['action'], string][] = [['add', '➕ เพิ่ม'], ['edit', '✏️ แก้'], ['move', '📅 ย้ายวัน'], ['remove', '🗑 ลบ']];
+const SECTIONS: [Change['action'], string][] = [['add', '🟢 งานใหม่'], ['edit', '✏️ แก้ไข'], ['move', '📅 เลื่อนวันลาก'], ['remove', '❌ ยกเลิก']];
 
-/** 1 ข้อความต่อการส่ง 1 ครั้ง · ไม่มีอะไรเปลี่ยน = '' (ไม่ส่ง) · รายการเกิน 40 บรรทัดตัดท้าย */
-export function changeLineText(changes: Change[], meta: { at: Date; by: string }): string {
+/**
+ * 1 ข้อความต่อการส่ง 1 ครั้ง · ไม่มีอะไรเปลี่ยน = '' (ไม่ส่ง) · รายการเกิน 40 ตัดท้าย
+ * หัวข้อบอกวันลากเมื่อทั้งชุดเป็นวันเดียว · link = หน้าตารางคัดลอกลงชีตของชุดนี้ (/tr/<batchId>)
+ */
+export function changeLineText(changes: Change[], meta: { at: Date; by: string; link?: string }): string {
   if (!changes.length) return '';
-  const lines = [`🚚 ส่งตารางขนส่ง → SHIPME · ${bangkokStamp(meta.at)} · ${meta.by}`];
+  const dates = [...new Set(changes.map((c) => c.transportDate))];
+  const lines = ['🚚 แพลนลากตู้ KOLA — อัปเดต', `ส่งโดย ${meta.by} · ${bangkokStamp(meta.at)}`];
+  if (dates.length === 1) lines.push(`วันลากตู้: ${dm(dates[0])}`);
   let shown = 0;
   for (const [action, label] of SECTIONS) {
     const list = changes.filter((c) => c.action === action);
     if (!list.length) continue;
-    lines.push(`${label} ${list.length}`);
-    for (const c of list) {
-      if (shown >= MAX_LINES) break;
-      lines.push(`• ${itemText(c)}`);
+    const boxes = action === 'add' ? ` (${list.reduce((n, c) => n + (c.boxes || 0), 0)} ตู้)` : '';
+    lines.push('', `${label} ${list.length} BL${boxes}`);
+    list.forEach((c, i) => {
+      if (shown >= MAX_LINES) return;
+      lines.push(...itemLines(c, i + 1, dates.length > 1));
       shown += 1;
-    }
+    });
   }
-  if (changes.length > shown) lines.push(`…และอีก ${changes.length - shown} รายการ (ดูในเมนู KOLA)`);
+  if (changes.length > shown) lines.push(`…และอีก ${changes.length - shown} รายการ (ดูในตาราง)`);
+  if (meta.link) lines.push('', `📋 ตารางสำหรับคัดลอกลงชีต:\n${meta.link}`);
   return lines.join('\n');
 }

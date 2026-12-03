@@ -83,10 +83,23 @@ assert.deepEqual(confirmedChanges(planned, outcome).map((c) => `${c.action}:${c.
 assert.deepEqual(confirmedChanges(planned, { ...outcome, movedOk: new Set() }).map((c) => c.action), ['add', 'remove'], 'ย้ายไม่สำเร็จไม่บันทึก');
 
 // ---- ข้อความ LINE ----
-const text = changeLineText(planned.changes, { at: new Date('2026-12-02T07:05:00Z'), by: 'MAY' });
-for (const want of ['🚚 ส่งตารางขนส่ง → SHIPME · 2/12/2026 14:05 · MAY', '➕ เพิ่ม 1', '✏️ แก้ 1', '📅 ย้ายวัน 1', '🗑 ลบ 1', '2/12 → 3/12', 'ท่า C3 → KERRY']) {
+const LINK = 'https://erp-kola.vercel.app/tr/TRB-ABC';
+const text = changeLineText(planned.changes, { at: new Date('2026-12-02T07:05:00Z'), by: 'MAY', link: LINK });
+for (const want of [
+  '🚚 แพลนลากตู้ KOLA — อัปเดต', 'ส่งโดย MAY · 2/12/2026 14:05',
+  '🟢 งานใหม่ 1 BL (2 ตู้)', '1) AE TRADING — AMP0000001', '2 ตู้ · ท่า C3 · MSFZ',
+  '✏️ แก้ไข 1 BL', 'ท่า C3 → KERRY',
+  '📅 เลื่อนวันลาก 1 BL', 'จาก 2/12 → 3/12',
+  '❌ ยกเลิก 1 BL', '1) AE TRADING — AMP0000005 (เดิมลาก 2/12)',
+  `📋 ตารางสำหรับคัดลอกลงชีต:\n${LINK}`,
+]) {
   assert.ok(text.includes(want), `ข้อความ LINE ต้องมี "${want}"\n${text}`);
 }
+assert.ok(!text.includes('วันลากตู้:'), 'หลายวันในชุดเดียว — บอกวันที่ในแต่ละรายการแทนหัวข้อ');
+assert.ok(text.includes('2 ตู้ · ท่า C3 · MSFZ · ลาก 2/12'), `หลายวัน — แต่ละรายการบอกวันลาก\n${text}`);
+const oneDay = changeLineText(planChanges([preview({ bl: 'AMP0000009' })], new Map(), []).changes, { at: new Date(), by: 'MAY' });
+assert.ok(oneDay.includes('วันลากตู้: 2/12'), `วันเดียวทั้งชุด = บอกในหัวข้อ\n${oneDay}`);
+assert.ok(!oneDay.includes('📋'), 'ไม่มีลิงก์ = ไม่มีบรรทัดตาราง');
 const many = planChanges(Array.from({ length: 45 }, (_, i) => preview({ line: i + 1, bl: `AMP${String(i).padStart(7, '0')}` })), new Map(), []);
 assert.ok(changeLineText(many.changes, { at: new Date(), by: 'MAY' }).includes('…และอีก 5 รายการ'));
 assert.equal(changeLineText([], { at: new Date(), by: 'MAY' }), '', 'ไม่มีอะไรเปลี่ยน = ไม่ส่ง LINE');
