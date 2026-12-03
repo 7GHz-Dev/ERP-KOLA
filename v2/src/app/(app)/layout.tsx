@@ -64,6 +64,8 @@ const NAV: NavGroup[] = [
       { href: '/nam/approve', label: 'Approve B/L', count: 'pendingAn' },
       { href: '/fah/do', label: 'Upload Invoice of D/O', count: 'fahDoWait' },
       { href: '/fah/draft', label: 'Submit import decl.', count: 'draftReview' },
+      // ตารางขนส่งของ ERP SHIPME — อ่านอย่างเดียว ไม่มีค่าใช้จ่าย (ผู้ใช้กำหนด 3 ธ.ค. 69)
+      { href: '/shipme-transport', label: 'ตารางขนส่ง ERP SHIPME' },
       // BL ที่ลูกค้าแจ้งมาทางอื่น (กรอกคร่าว ๆ) — รายการเดียวกับของ Head Officer
     ],
   },
@@ -78,6 +80,7 @@ const NAV: NavGroup[] = [
       // ชั่วคราว — ระหว่างที่ KOLA ยังส่งแพลนลากตู้ / ใบขน / E-Office ให้ SHIPME เองไม่ได้ (docs/SHIPME-TRANSPORT-REQUEST.md)
       { href: '/nam/transport-request', label: 'ส่ง Transport Request → SHIPME (ชั่วคราว)' },
       { href: '/nam/transport-docs', label: 'อัปใบขน / E-Office → SHIPME (ชั่วคราว)' },
+      { href: '/shipme-transport', label: 'ตารางขนส่ง ERP SHIPME' },
     ],
   },
   {
