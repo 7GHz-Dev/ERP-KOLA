@@ -1,6 +1,7 @@
 'use server';
 
 import { appOrigin } from '@/lib/app-origin';
+import { boardKey } from '@/lib/transport-request/board';
 import { requireActiveSession, requireUser } from '@/lib/auth';
 import { transportLineTarget } from '@/lib/line-accounts';
 import { pushToLine } from '@/lib/line-notify';
@@ -266,7 +267,7 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[]; f
 
   let line: 'ok' | 'failed' | 'skipped' = 'skipped';
   const link = batchId ? `${appOrigin()}/tr/${batchId}` : '';
-  const text = changeLineText(applied, { at: new Date(), by: sentBy, link });
+  const text = changeLineText(applied, { at: new Date(), by: sentBy, link, board: boardUrl() });
   if (text) {
     try {
       const target = await transportLineTarget();
@@ -282,6 +283,12 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[]; f
   };
 }
 
+/** หน้าแพลนรวมรายวันสำหรับคัดลอกลงชีต (เปิดได้ไม่ต้องล็อกอิน) — ไม่มี SESSION_SECRET = ไม่ใส่ลิงก์ */
+function boardUrl(): string {
+  const s = process.env.SESSION_SECRET ?? '';
+  return s.length >= 32 ? `${appOrigin()}/tr/plan/${boardKey(s)}` : '';
+}
+
 /**
  * ADMIN — ทดสอบส่งข้อความ LINE แจ้งเตือนแพลนลากตู้ (รูปแบบจริง + หัว "ทดสอบ") เข้ากลุ่มเดียวกับการส่งจริง
  * ใช้รายการของชุดที่ส่งล่าสุด ลิงก์ตารางจึงเปิดได้จริง · ไม่เรียก SHIPME ไม่บันทึกประวัติ
@@ -295,7 +302,7 @@ export async function testTransportLine(): Promise<{ ok: true; text: string } | 
     action: 'add', blKey: 'TEST0000001', bl: 'TEST0000001', source: 'MAESOT FREEZONE', transportDate: new Date().toISOString().slice(0, 10),
     fromDate: '', fields: {}, boxes: 2, customer: 'ตัวอย่าง', port: 'C3',
   }];
-  const text = changeLineText(changes, { at: new Date(), by: 'ADMIN', link: last ? `${appOrigin()}/tr/${last.batchId}` : '', test: true });
+  const text = changeLineText(changes, { at: new Date(), by: 'ADMIN', link: last ? `${appOrigin()}/tr/${last.batchId}` : '', board: boardUrl(), test: true });
   const res = await pushToLine(text, target).catch(() => ({ ok: false, error: 'เชื่อมต่อ LINE ไม่ได้' }));
   return res.ok ? { ok: true, text } : fail(`ส่ง LINE ไม่สำเร็จ${'error' in res && res.error ? ` (${res.error})` : ''}`);
 }

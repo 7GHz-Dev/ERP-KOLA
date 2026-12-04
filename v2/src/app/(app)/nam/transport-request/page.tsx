@@ -2,6 +2,7 @@ import { requireUserReady } from '@/lib/auth';
 import { aiConfigured } from '@/lib/read-ai';
 import { shipmeConfigured } from '@/lib/shipme-client';
 import { TransportRequestImport } from '@/components/TransportRequestImport';
+import { boardKey } from '@/lib/transport-request/board';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,12 @@ export default async function HeadTransportRequestPage() {
           อ่านรูปตารางหรือข้อความจากชีต · จับคู่กับงานใน KOLA · ตรวจกับ SHIPME แล้วส่งเข้าตารางขนส่งและแพลนงาน ·
           วันที่ของงาน = คอลัมน์ TRANSPORT
         </p>
+        {(process.env.SESSION_SECRET ?? '').length >= 32 ? (
+          <p>
+            <a href={`/tr/plan/${boardKey()}`} target="_blank" rel="noreferrer">🗂 หน้าแพลนรวมรายวันสำหรับคัดลอกลงชีต</a>{' '}
+            — ลิงก์คงที่ เปิดได้ไม่ต้องล็อกอิน (อยู่ท้ายข้อความ LINE แจ้งเตือนทุกครั้ง)
+          </p>
+        ) : null}
       </div>
       <TransportRequestImport shipmeReady={shipmeConfigured()} aiReady={aiConfigured()} isAdmin={user.role === 'ADMIN'} />
     </>

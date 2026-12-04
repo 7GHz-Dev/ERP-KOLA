@@ -17,7 +17,7 @@ function toHtml(rows: CopyRow[], withHeader: boolean) {
 
 const kg = (n: number | null) => (n == null ? '' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
-export function CopyTable({ rows, label }: { rows: CopyRow[]; label: string }) {
+export function CopyTable({ rows, label }: { rows: (CopyRow & { hot?: boolean })[]; label: string }) {
   const [done, setDone] = useState('');
   const table = useRef<HTMLTableElement>(null);
 
@@ -55,7 +55,7 @@ export function CopyTable({ rows, label }: { rows: CopyRow[]; label: string }) {
           <tbody>
             {rows.map((r, i) => {
               const c = cellsOf(r);
-              return <tr key={i}><td>{c[0]}</td><td>{c[1]}</td><td>{c[2]}</td><td className="num">{kg(r.docWeight)}</td><td /><td>{c[5]}</td></tr>;
+              return <tr key={i} className={r.hot ? 'hot' : undefined}><td>{c[0]}</td><td>{c[1]}</td><td>{c[2]}</td><td className="num">{kg(r.docWeight)}</td><td /><td>{c[5]}</td></tr>;
             })}
           </tbody>
         </table>

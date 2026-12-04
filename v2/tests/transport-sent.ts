@@ -106,5 +106,10 @@ assert.equal(changeLineText([], { at: new Date(), by: 'MAY' }), '', 'ไม่�
 const test = changeLineText(planned.changes, { at: new Date(), by: 'ADMIN', link: LINK, test: true });
 assert.ok(test.startsWith('🧪 ทดสอบส่งข้อความ — ไม่ใช่แพลนจริง ไม่ต้องดำเนินการ\n🚚 แพลนลากตู้ KOLA — อัปเดต'), `ข้อความทดสอบมีหัวบอกชัด\n${test}`);
 assert.ok(!text.includes('🧪'), 'ข้อความจริงไม่มีหัวทดสอบ');
+const BOARD = 'https://erp-kola.vercel.app/tr/plan/abc';
+const withBoard = changeLineText(planned.changes, { at: new Date(), by: 'MAY', link: LINK, board: BOARD });
+assert.ok(withBoard.endsWith(`📋 แพลนรวมล่าสุด แยกรายวัน (กดรีเฟรชแล้วคัดลอก):\n${BOARD}\n📄 เฉพาะรายการชุดนี้:\n${LINK}`), `ลิงก์แพลนรวมก่อนลิงก์ชุดนี้\n${withBoard}`);
+const oneBoard = changeLineText(planChanges([preview({ bl: 'AMP0000009' })], new Map(), []).changes, { at: new Date(), by: 'MAY', board: BOARD });
+assert.ok(oneBoard.endsWith(`${BOARD}#d-2026-12-02`), `วันเดียว = ลิงก์ไปที่วันนั้น\n${oneBoard}`);
 
 console.log('transport-sent: PASS');

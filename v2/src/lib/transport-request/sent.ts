@@ -185,9 +185,10 @@ const SECTIONS: [Change['action'], string][] = [['add', '🟢 งานใหม
 /**
  * 1 ข้อความต่อการส่ง 1 ครั้ง · ไม่มีอะไรเปลี่ยน = '' (ไม่ส่ง) · รายการเกิน 40 ตัดท้าย
  * หัวข้อบอกวันลากเมื่อทั้งชุดเป็นวันเดียว · link = หน้าตารางคัดลอกลงชีตของชุดนี้ (/tr/<batchId>)
+ * board = หน้าแพลนรวมรายวัน (/tr/plan/<key>) — วันเดียวทั้งชุดลิงก์ไปที่วันนั้น
  * test = ปุ่มทดสอบส่งของ ADMIN — มีหัวบอกว่าไม่ใช่แพลนจริง
  */
-export function changeLineText(changes: Change[], meta: { at: Date; by: string; link?: string; test?: boolean }): string {
+export function changeLineText(changes: Change[], meta: { at: Date; by: string; link?: string; board?: string; test?: boolean }): string {
   if (!changes.length) return '';
   const dates = [...new Set(changes.map((c) => c.transportDate))];
   const lines = ['🚚 แพลนลากตู้ KOLA — อัปเดต', `ส่งโดย ${meta.by} · ${bangkokStamp(meta.at)}`];
@@ -206,6 +207,9 @@ export function changeLineText(changes: Change[], meta: { at: Date; by: string; 
     });
   }
   if (changes.length > shown) lines.push(`…และอีก ${changes.length - shown} รายการ (ดูในตาราง)`);
-  if (meta.link) lines.push('', `📋 ตารางสำหรับคัดลอกลงชีต:\n${meta.link}`);
+  if (meta.board) {
+    lines.push('', `📋 แพลนรวมล่าสุด แยกรายวัน (กดรีเฟรชแล้วคัดลอก):\n${meta.board}${dates.length === 1 ? `#d-${dates[0]}` : ''}`);
+    if (meta.link) lines.push(`📄 เฉพาะรายการชุดนี้:\n${meta.link}`);
+  } else if (meta.link) lines.push('', `📋 ตารางสำหรับคัดลอกลงชีต:\n${meta.link}`);
   return lines.join('\n');
 }
