@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import {
-  changeLineText, compareRow, confirmedChanges, duplicateBlDates, goneRows, planChanges, type Outcome, type SentRow,
+  changeLineText, compareRow, confirmedChanges, duplicateBlDates, goneRows, planChanges, sentDrift, type Outcome, type SentRow,
 } from '../src/lib/transport-request/sent';
 
 /**
@@ -111,5 +111,23 @@ const withBoard = changeLineText(planned.changes, { at: new Date(), by: 'MAY', l
 assert.ok(withBoard.endsWith(`📋 แพลนรวมล่าสุด แยกรายวัน (กดรีเฟรชแล้วคัดลอก):\n${BOARD}\n📄 เฉพาะรายการชุดนี้:\n${LINK}`), `ลิงก์แพลนรวมก่อนลิงก์ชุดนี้\n${withBoard}`);
 const oneBoard = changeLineText(planChanges([preview({ bl: 'AMP0000009' })], new Map(), []).changes, { at: new Date(), by: 'MAY', board: BOARD });
 assert.ok(oneBoard.endsWith(`${BOARD}#d-2026-12-02`), `วันเดียว = ลิงก์ไปที่วันนั้น\n${oneBoard}`);
+
+// ---------- KOLA เป็นหลัก: งานแก้ BL / ตู้หลังส่ง (sync.ts) ----------
+{
+  const s0 = { bl: 'KG1042026-75147-2(AMP0571960)', blKey: 'KG1042026751472AMP0571960', containers: ['TCNU3120746'], quantity: 1 };
+  const d = sentDrift(s0, { blNo: 'KG1042026-75147-2(AMP0571960A1)', containers: ['TCNU3120746'] });
+  assert.deepEqual(d, { bl: 'KG1042026-75147-2(AMP0571960A1)', containers: ['TCNU3120746'], quantity: 1,
+    fields: { bl: ['KG1042026-75147-2(AMP0571960)', 'KG1042026-75147-2(AMP0571960A1)'] } }, 'แก้ BL = ส่งตาม');
+  assert.equal(sentDrift(s0, { blNo: 'KG1042026-75147-2 (AMP0571960)', containers: ['tcnu3120746'] }), null, 'เว้นวรรค / ตัวเล็ก ไม่ใช่การแก้');
+  assert.equal(sentDrift(s0, { blNo: '', containers: [] }), null, 'งานไม่มี BL / ตู้ = คงของเดิม');
+  const box = sentDrift(s0, { blNo: s0.bl, containers: ['TCNU3120746', 'TGHU0000001'] });
+  assert.deepEqual(box?.fields, { containers: ['TCNU3120746', 'TCNU3120746, TGHU0000001'], quantity: ['1', '2'] }, 'เพิ่มตู้ = จำนวนตู้ตาม');
+  assert.equal(box?.bl, s0.bl);
+  const q = sentDrift({ ...s0, quantity: 3 }, { blNo: s0.bl, containers: ['TCNU3120746'] });
+  assert.equal(q, null, 'ตู้เหมือนเดิม จำนวนตู้จากชีตไม่ถูกแก้');
+  const line = changeLineText([{ action: 'edit', blKey: 'X', bl: d!.bl, source: 'MAESOT FREEZONE', transportDate: '2026-12-05', fromDate: '',
+    fields: d!.fields, boxes: 1, customer: 'GILANI', port: 'C3' }], { at: new Date(), by: 'FAH' });
+  assert.ok(line.includes('เลข BL KG1042026-75147-2(AMP0571960) → KG1042026-75147-2(AMP0571960A1)'), line);
+}
 
 console.log('transport-sent: PASS');

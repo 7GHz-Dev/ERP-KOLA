@@ -18,6 +18,7 @@ import { readDays } from '@/lib/free-time';
 import { readContainerRows } from '@/lib/admin-job-rows';
 import { duplicateContainers } from '@/lib/intake-checks';
 import { nextContainerNos } from '@/lib/container-no';
+import { syncSentJobsAfter } from '@/lib/transport-request/sync';
 
 /**
  * การแก้ไขข้อมูลทั้งหมดผ่าน server action
@@ -388,6 +389,8 @@ async function saveDoHandoffImpl(formData: FormData) {
   }
   await logActivity(user.id, sendToPartner ? 'SEND_DO_PARTNER' : 'SAVE_DO_HANDOFF',
     'JOB', jobId, { eta, transportDate, originPort, partnerName, demDays, detDays, storageFreeDays });
+  // ข้อมูล KOLA เป็นหลัก — งานที่ส่งตารางขนส่ง SHIPME แล้ว แก้ BL / ตู้ = ส่งตามให้ SHIPME ทันที (transport-request/sync.ts)
+  syncSentJobsAfter([jobId], user.displayName);
 
   revalidatePath('/fah/do');
   revalidatePath('/pending');
@@ -838,6 +841,8 @@ async function updateBlInfoImpl(formData: FormData) {
   }
 
   await logActivity(user.id, 'UPDATE_BL_INFO', 'JOB', jobId, { demDays, detDays, boxes });
+  // ข้อมูล KOLA เป็นหลัก — งานที่ส่งตารางขนส่ง SHIPME แล้ว แก้ BL / ตู้ = ส่งตามให้ SHIPME ทันที (transport-request/sync.ts)
+  syncSentJobsAfter([jobId], user.displayName);
   revalidatePath('/pending');
   // ช่องที่เพิ่มมามีผลกับหน้าอื่นด้วย เช่น SHIPLINE ที่หน้าแลก DO ใช้เลือกแบบฟอร์มจดหมาย
   revalidatePath('/jobs');

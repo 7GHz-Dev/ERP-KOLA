@@ -136,3 +136,13 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
 เก็บไว้ใช้ต่อ:
 - `doc-status` และ `shipme-client.ts`
 - action `kola*` ฝั่ง SHIPME
+
+## แก้งาน KOLA หลังส่งแล้ว — ส่งตามให้ SHIPME ทันที (KOLA เป็นหลัก · 4 ธ.ค. 69)
+
+งานที่อยู่ใน `shipme_transport_sent` แล้ว ถ้าแก้ **เลข BL / เลขตู้** ในงาน KOLA ระบบส่งตามให้ SHIPME เองหลังบันทึก (`src/lib/transport-request/sync.ts`)
+
+- จุดที่ผูก: แก้ข้อมูล BL (`updateBlInfo`) · ส่ง DO ให้ Partner / บันทึก (`saveDoHandoff`) · ADMIN แก้งาน (`adminUpdateJob`) — ทำหลังตอบหน้าเว็บ (`after`)
+- กันตกหล่น: เปิดหน้า Transport Request ของวันลากใด ตรวจ BL ที่ส่งไปของวันนั้นกับงาน KOLA ก่อนแสดงทุกครั้ง
+- BL เปลี่ยน → SHIPME `kolaTransportRename` (ตารางขนส่ง · แพลนงาน · ไฟล์ใบขน/E-Office · การ์ดงานปล่อย ตามทั้งหมด ค่าใช้จ่ายคงเดิม) แล้ว `kolaTransportPush` แถวล่าสุด
+- สำเนาย้ายไป BL ใหม่ · ประวัติเดิมเปลี่ยนเป็น BL ใหม่ (ลิงก์ตารางคัดลอก /tr/<batch> เก่าขึ้นเลขที่ถูก) · ประวัติ "แก้ไข" ใหม่ + ข้อความ LINE แพลนลากตู้ (`เลข BL เดิม → ใหม่` / ตู้)
+- ช่องอื่น (วันลาก · ท่า · ชิปเปอร์ · ETA) ยังมาจากชีต Transport Request ตามเดิม

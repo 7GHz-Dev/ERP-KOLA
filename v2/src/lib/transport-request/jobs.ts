@@ -77,3 +77,12 @@ export async function jobsByDeclarationNos(nos: string[]): Promise<Map<string, J
   }
   return uniqueMap(pairs);
 }
+
+/** id งาน → งาน (สำเนาที่ส่ง SHIPME ไปแล้วจำ jobId ไว้ — ใช้ตามการแก้ BL / ตู้ของงาน sync.ts) */
+export async function jobsByIds(ids: string[]): Promise<Map<string, JobLite>> {
+  const want = [...new Set(ids.filter(Boolean))].slice(0, 500);
+  if (!want.length) return new Map();
+  const list = sql.join(want.map((id) => sql`${id}`), sql`, `);
+  const jobs = await find(sql`j.id in (${list})`);
+  return new Map(jobs.map(({ bls: _bls, declarationNos: _d, ...lite }) => [lite.id, lite]));
+}

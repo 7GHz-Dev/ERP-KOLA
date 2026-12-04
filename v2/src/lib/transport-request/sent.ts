@@ -23,6 +23,8 @@ export type RowState =
 
 /** ช่องที่เทียบ (ลำดับ = ลำดับที่แสดง) + ชื่อที่ใช้ในข้อความ */
 export const FIELD_LABEL: Record<string, string> = {
+  // bl ไม่อยู่ใน valuesOf (สำเนาจำตาม BL อยู่แล้ว) — มีเฉพาะในประวัติเมื่อ KOLA แก้เลข BL หลังส่ง (sync.ts)
+  bl: 'เลข BL',
   transportDate: 'วันที่ TRANSPORT', source: 'ไฟล์งาน', containers: 'ตู้', quantity: 'จำนวนตู้', eta: 'ETA',
   port: 'ท่า', customer: 'ชิปเปอร์', vessel: 'สายเรือ', vesselName: 'เรือ',
 };
@@ -46,6 +48,20 @@ export function compareRow(row: TrRow, sent: SentRow | undefined): RowState {
   for (const k of Object.keys(FIELD_LABEL)) if (now[k] !== was[k]) fields[k] = [was[k], now[k]];
   if (fields.transportDate) return { kind: 'move', sent, fields };
   return Object.keys(fields).length ? { kind: 'edit', sent, fields } : { kind: 'same', sent };
+}
+
+/** งานที่ส่งไปแล้ว: สิ่งที่ต้องแก้ของสำเนา 1 แถว เทียบกับงาน KOLA ตอนนี้ (KOLA เป็นหลัก — sync.ts) — ไม่ต่าง = null (ฟังก์ชันล้วน ทดสอบได้) */
+export function sentDrift(sent: { bl: string; blKey: string; containers: string[]; quantity: number },
+  job: { blNo: string; containers: string[] }): { bl: string; containers: string[]; quantity: number; fields: FieldDiff } | null {
+  const bl = (job.blNo || '').trim() || sent.bl;
+  const containers = job.containers.length ? job.containers.map(keyOf).filter(Boolean) : sent.containers;
+  const fields: FieldDiff = {};
+  if (keyOf(bl) && keyOf(bl) !== sent.blKey) fields.bl = [sent.bl, bl];
+  const was = boxesText(sent.containers), now = boxesText(containers);
+  if (was !== now) fields.containers = [was, now];
+  const quantity = fields.containers ? containers.length : sent.quantity;
+  if (quantity !== sent.quantity) fields.quantity = [String(sent.quantity), String(quantity)];
+  return Object.keys(fields).length ? { bl: fields.bl ? bl : sent.bl, containers, quantity, fields } : null;
 }
 
 /** BL ที่อยู่ในรอบนี้มากกว่า 1 วัน TRANSPORT — ไม่ย้ายวันให้เอง (อาจเป็น BL ที่แบ่งลากหลายวัน) */

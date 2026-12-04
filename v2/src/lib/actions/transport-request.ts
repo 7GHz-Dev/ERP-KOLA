@@ -12,6 +12,7 @@ import {
   changeLineText, compareRow, confirmedChanges, dm, goneRows, planChanges, type Change, type Gone, type Outcome, type RowState, type SentRow,
 } from '@/lib/transport-request/sent';
 import { historyBatches, latestBatch, markLine, recordChanges, sentByKeys, sentOnDate, type HistoryBatch } from '@/lib/transport-request/sent-store';
+import { syncSentJobs } from '@/lib/transport-request/sync';
 import {
   blCandidates, classifyDocFile, findJob, keyOf, mergeWithJob, parseSheetCsv, sourceOf, toIsoDate, TR_SOURCES, type TrPreviewRow, type TrRow,
 } from '@/lib/transport-request/parse';
@@ -112,6 +113,8 @@ export async function loadSheetTransport(date?: string): Promise<
   if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const want = date ? toIsoDate(date) : bangkokDate();
   if (!want) return fail('วันที่ไม่ถูกต้อง');
+  // ข้อมูล KOLA เป็นหลัก — BL ที่ส่งไปแล้วของวันนี้ ถ้างาน KOLA แก้ BL / ตู้ไปแล้ว ส่งตามให้ SHIPME ก่อนแสดง (กันตกหล่นจากหน้าที่ไม่ได้ผูก)
+  await syncSentJobs({ date: want }, 'ERP KOLA (อัปเดตตามงาน)').catch(() => undefined);
   const tabs = await Promise.all(SHEETS.map(readSheetTab));
   const all = tabs.flatMap((t) => t.rows);
   const notes = tabs.map((t) => t.error).filter(Boolean);
