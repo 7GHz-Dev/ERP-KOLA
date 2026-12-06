@@ -18,7 +18,20 @@ const keyOf = (v: unknown) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g
 export type SheetRowForTtn = {
   transportDate: string; customer: string; bl: string; containers: string[];
   vessel: string; vesselName: string; port: string; eta: string; kind: string; source?: string;
+  sheetCustomer?: string; weightKg?: number | null;
 };
+
+/**
+ * ค่าจากคอลัมน์ในชีตที่ส่งให้ ERP TTN ทุกตู้ของแถว (ทั้งแถวจากงาน KOLA และแถวจากชีต)
+ *   CUSTOMER → pic            → Person in Charge (PIC) ที่ TTN
+ *   WEIGHT   → weight_doc_kg  → Cargo Weight (KG) ที่ TTN · เป็นน้ำหนักรวมของ BL ใส่ซ้ำทุกตู้ (ใช้ไปก่อนที่หน้า Sale น้ำหนักรายตู้แก้ที่ Fleet)
+ * ชีตไม่มีน้ำหนัก = ไม่คืนช่อง weight_doc_kg (แถวจากงาน KOLA คงน้ำหนักของตู้ไว้)
+ */
+export function sheetValuesForTtn(row: Pick<SheetRowForTtn, 'sheetCustomer' | 'weightKg'>): { pic: string | null; weight_doc_kg?: number } {
+  const pic = (row.sheetCustomer ?? '').replace(/\s+/g, ' ').trim() || null;
+  const kg = Number(row.weightKg);
+  return Number.isFinite(kg) && kg > 0 ? { pic, weight_doc_kg: kg } : { pic };
+}
 
 /**
  * แถวชีตที่ไม่มีตู้ของงาน KOLA ให้ใช้ (จับคู่งานไม่ได้ หรืองานยังไม่มีรายการตู้) → แถวทดสอบจากข้อมูลในชีต ตู้ละแถว
@@ -35,7 +48,7 @@ export function sheetTtnRows(row: SheetRowForTtn, jobNo: string | null) {
     plan_date: row.transportDate,
     container_no: box,
     bl_no: text(row.bl),
-    weight_doc_kg: null,
+    weight_doc_kg: null as number | null,
     port: text(row.port),
     destination: msfz ? 'MSFZ' : null,
     job_type: text(row.kind) ?? (msfz ? 'MSFZ' : text(row.source ?? '')),
@@ -47,5 +60,6 @@ export function sheetTtnRows(row: SheetRowForTtn, jobNo: string | null) {
     eta: text(row.eta),
     bl_containers: boxes.length,
     test: true as const,
+    ...sheetValuesForTtn(row),
   }));
 }

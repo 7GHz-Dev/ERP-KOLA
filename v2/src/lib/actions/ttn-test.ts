@@ -5,7 +5,7 @@ import { db } from '@/db';
 import { containers } from '@/db/schema';
 import { requireUser } from '@/lib/auth';
 import { sendTtnTestRows, ttnConfigured, ttnRows, type TtnRow } from '@/lib/ttn';
-import { sheetTtnRows } from '@/lib/ttn-test-row';
+import { sheetTtnRows, sheetValuesForTtn } from '@/lib/ttn-test-row';
 import { jobsByBlKeys } from '@/lib/transport-request/jobs';
 import {
   blCandidates, findJob, keyOf, mergeWithJob, sourceOf, toIsoDate, TR_SOURCES, type TrPreviewRow, type TrRow,
@@ -74,6 +74,8 @@ function cleanRows(input: unknown): TrRow[] {
     vessel: String(r?.vessel ?? '').slice(0, 80), vesselName: String(r?.vesselName ?? '').slice(0, 120),
     port: String(r?.port ?? '').slice(0, 60),
     source: SOURCES.includes(String(r?.source)) ? String(r?.source) : sourceOf(String(r?.kind ?? '')),
+    sheetCustomer: String(r?.sheetCustomer ?? '').slice(0, 200),
+    weightKg: Number.isFinite(Number(r?.weightKg)) && Number(r?.weightKg) > 0 && Number(r?.weightKg) < 1e7 ? Number(r?.weightKg) : null,
   }));
 }
 
@@ -112,7 +114,8 @@ export async function sendTtnTestSheet(input: TrRow[]): Promise<
       if (!r.bl) { skip('ไม่มีเลข BL'); continue; }
       if (r.jobId && doneJobs.has(r.jobId)) { skip('งาน KOLA เดียวกับแถวก่อนหน้า (ส่งไปแล้วในรอบนี้)'); continue; }
       const ids = r.jobId ? boxIdsOf.get(r.jobId) ?? [] : [];
-      const fromJob = ids.length ? await ttnRows(ids, r.transportDate) : [];
+      // แถวจากงาน KOLA ก็ใช้ CUSTOMER / WEIGHT ของชีต (PIC · น้ำหนักรวม) — sheetTtnRows ใส่ให้เองอยู่แล้ว
+      const fromJob = ids.length ? (await ttnRows(ids, r.transportDate)).map((x) => ({ ...x, ...sheetValuesForTtn(r) })) : [];
       const built = fromJob.length ? fromJob : sheetTtnRows(r, r.jobNo);
       if (!built.length) { skip(r.jobId ? 'งาน KOLA และชีตยังไม่มีเลขตู้' : 'ไม่พบใน KOLA และชีตไม่มีเลขตู้'); continue; }
       if (r.jobId) doneJobs.add(r.jobId);

@@ -126,6 +126,8 @@ assert.equal(kola.length, 2);                                   // BLUE MARINE �
 assert.equal(kola[0].transportDate, '2026-12-01');
 assert.equal(kola[0].eta, '2026-11-22');
 assert.equal(kola[0].customer, 'AE TRADING');                   // SHIPPER ไม่ใช่ CUSTOMER
+assert.equal(kola[0].sheetCustomer, 'X');                       // คอลัมน์ CUSTOMER เก็บแยก (ส่งเป็น PIC ให้ ERP TTN)
+assert.equal(kola[0].weightKg, null);                           // ชีตนี้ไม่มีคอลัมน์ WEIGHT
 assert.deepEqual(kola[0].containers, ['CMAU5662684', 'CMAU6409264']);
 assert.equal(kola[0].vessel, 'CNC');
 assert.equal(kola[1].transportDate, '2026-12-02');              // " kola " ไม่สนช่องว่าง/ตัวพิมพ์
@@ -146,6 +148,10 @@ assert.equal(ts.length, 2);                                     // แถวต�
 assert.deepEqual(ts[0].containers, ['SEKU6445620', 'BEAU4099352', 'CMAU3604159']);
 assert.equal(ts[0].quantity, 3);
 assert.equal(ts[0].customer, 'AICHI AUTOMOBILES');
+assert.equal(ts[0].sheetCustomer, 'MEHRAN');                    // คอลัมน์ CUSTOMER
+assert.equal(ts[0].weightKg, 57250);                            // คอลัมน์ WEIGHT "57,250" = น้ำหนักรวมของ BL (3 ตู้)
+assert.equal(ts[1].weightKg, 5550);
+assert.equal(parseSheetCsv(tsCsv.replace('"57,250"', '-'), null, 'TRANSIT')[0].weightKg, null);   // ไม่ใช่ตัวเลข = ไม่มีน้ำหนัก
 assert.equal(ts[0].port, 'SIAM COMMERCIAL');                    // PORT ไม่ใช่ ท่าส่งออก
 assert.equal(ts[0].transportDate, '2026-12-02');
 assert.equal(ts[0].eta, '2026-11-29');

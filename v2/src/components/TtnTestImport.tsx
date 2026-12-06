@@ -116,11 +116,13 @@ export function TtnTestImport() {
                   <th className="tr-h-no">#</th>
                   <th className="tr-h-blue">ไฟล์งาน</th>
                   <th className="tr-h-blue">TRANSPORT</th>
+                  <th className="tr-h-blue" title="คอลัมน์ CUSTOMER ในชีต → Person in Charge (PIC) ที่ ERP TTN">CUSTOMER → PIC</th>
                   <th className="tr-h-blue">ชิปเปอร์</th>
                   <th className="tr-h-blue">VESSEL</th>
                   <th className="tr-h-blue">เลข BL</th>
                   <th className="tr-h-blue">CONTAINER NO.</th>
                   <th className="tr-h-yellow">จำนวนตู้</th>
+                  <th className="tr-h-blue" title="คอลัมน์ WEIGHT ในชีต = น้ำหนักรวมของ BL → Cargo Weight (KG) ที่ ERP TTN ใส่ซ้ำทุกตู้">WEIGHT (KG)</th>
                   <th className="tr-h-blue">ท่า</th>
                   <th>KOLA</th>
                   <th>ข้อมูลที่ส่ง / คำเตือน</th>
@@ -135,11 +137,13 @@ export function TtnTestImport() {
                       <td className="tr-no">{r.line}</td>
                       <td>{SRC_SHORT[srcOf(r)] ?? srcOf(r)}</td>
                       <td>{dmy(r.transportDate)}{r.eta ? <small className="tr-sub">ETA {dmy(r.eta)}</small> : null}</td>
+                      <td>{r.sheetCustomer || <span className="tr-muted">—</span>}</td>
                       <td>{r.customer}</td>
                       <td>{r.vessel}{r.vesselName ? <small className="tr-sub" title={r.vesselName}>{r.vesselName}</small> : null}</td>
                       <td className="tr-mono">{r.bl}</td>
                       <td className="tr-mono">{r.containers.length ? r.containers.map((c) => <div key={c}>{c}</div>) : <span className="tr-muted">—</span>}</td>
                       <td className="tr-num">{r.containers.length || r.quantity || ''}</td>
+                      <td className="tr-num">{r.weightKg ? r.weightKg.toLocaleString('en-US') : <span className="tr-muted">—</span>}</td>
                       <td>{r.port}</td>
                       <td>{r.jobNo ? <span className="badge approved">{r.jobNo}</span> : <span className="badge pending">ไม่พบ</span>}</td>
                       <td className="tr-notes">

@@ -16,6 +16,10 @@ export type TrRow = {
   port: string;
   /** ไฟล์งานใน SHIPME (MAESOT FREEZONE / TRANSIT) — ว่าง = เดาจากคอลัมน์ ประเภท (sourceOf) */
   source?: string;
+  /** คอลัมน์ CUSTOMER ของชีต (คนละคอลัมน์กับ SHIPPER) — เมนูทดสอบส่งแพลนส่งเป็น PIC ให้ ERP TTN · SHIPME ไม่ใช้ */
+  sheetCustomer?: string;
+  /** คอลัมน์ WEIGHT ของชีต = น้ำหนักรวมของ BL (กก.) — เมนูทดสอบส่งแพลนส่งเป็น Cargo Weight ให้ ERP TTN · SHIPME ไม่ใช้ */
+  weightKg?: number | null;
 };
 export type JobLite = {
   id: string; jobNo: string; blNo: string; containers: string[]; shipline: string; vessel: string;
@@ -71,6 +75,11 @@ const intOf = (v: unknown) => {
   const n = Number(String(v ?? '').replace(/,/g, '').trim());
   return Number.isInteger(n) && n > 0 ? n : 0;
 };
+/** น้ำหนัก (กก.) เช่น "40,180" — ว่าง / ไม่ใช่ตัวเลข / ไม่เกิน 0 = null */
+const kgOf = (v: unknown) => {
+  const n = Number(String(v ?? '').replace(/,/g, '').trim());
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
 
 // หัวตาราง Transport Request — ลำดับในรายการสำคัญ: SHIPLINE ก่อน VESSEL · CON ต้องตรงทั้งคำ (ไม่ใช่ CONTAINER)
 const HEADERS: [keyof Omit<TrRow, 'line'> | 'bl', RegExp][] = [
@@ -85,6 +94,9 @@ const HEADERS: [keyof Omit<TrRow, 'line'> | 'bl', RegExp][] = [
   ['vesselName', /^VESSEL/i],
   // ชีต TRANSIT มี "ท่าส่งออก" อยู่ก่อน PORT — ท่า ต้องตรงทั้งคำ
   ['port', /^PORT\b|^ท่า$/i],
+  // ใช้เฉพาะเมนูทดสอบส่งแพลน → ERP TTN (CUSTOMER → PIC · WEIGHT → Cargo Weight)
+  ['sheetCustomer', /^CUSTOMER/i],
+  ['weightKg', /^WEIGHT/i],
 ];
 
 /** ข้อความที่ Copy จาก Google Sheet / Excel (คั่นด้วยแท็บ) — หาคอลัมน์จากแถวหัวตาราง ไม่สนลำดับ */
@@ -156,7 +168,7 @@ function rowsFromTable(raw: string[][], notify?: string): TrRow[] {
       line: out.length + 1, eta: toIsoDate(get('eta')), kind: str(get('kind'), 40), transportDate: toIsoDate(get('transportDate')),
       customer: str(get('customer')), quantity: intOf(get('quantity')), bl: str(get('bl'), 120),
       containers: splitContainers(get('containers')), vessel: str(get('vessel'), 80), vesselName: str(get('vesselName'), 120),
-      port: str(get('port'), 60),
+      port: str(get('port'), 60), sheetCustomer: str(get('sheetCustomer')), weightKg: kgOf(get('weightKg')),
     });
   }
   return out;

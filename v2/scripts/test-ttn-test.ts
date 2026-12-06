@@ -34,7 +34,23 @@ assert.deepEqual(fromSheet[0], {
   source_ref: 'KTEST-SHEET-ABC123X-ABCD1234567', source_job_no: null, plan_date: '2026-12-10', container_no: 'ABCD1234567',
   bl_no: 'ABC-123(X)', weight_doc_kg: null, port: 'B5', destination: 'MSFZ', job_type: 'MSFZ', customer: 'ACME',
   shipping: 'KOLA SHIPPING', shipper: 'ACME', shipline: 'ONE', vessel: 'ONE HARBOUR 012N', eta: '2026-12-08', bl_containers: 2, test: true,
+  pic: null,
 });
+
+// ---- คอลัมน์ในชีตที่ส่งให้ ERP TTN ทุกตู้ของแถว: CUSTOMER → pic (PIC) · WEIGHT (น้ำหนักรวมของ BL) → weight_doc_kg (Cargo Weight) ----
+import { sheetValuesForTtn } from '../src/lib/ttn-test-row';
+
+assert.deepEqual(sheetValuesForTtn({ sheetCustomer: ' ลูกค้า ก ', weightKg: 40180 }), { pic: 'ลูกค้า ก', weight_doc_kg: 40180 });
+// ชีตไม่มีน้ำหนัก = ไม่ส่งช่องน้ำหนัก (แถวจากงาน KOLA คงน้ำหนักของตู้ไว้) · ไม่มี CUSTOMER = pic ว่าง
+assert.deepEqual(sheetValuesForTtn({ sheetCustomer: '', weightKg: null }), { pic: null });
+assert.deepEqual(sheetValuesForTtn({ weightKg: 0 }), { pic: null });
+// แถวจากชีต: น้ำหนักรวมใส่ซ้ำทุกตู้ของ BL
+const weighed = sheetTtnRows({ ...sheetRow, sheetCustomer: 'ลูกค้า ก', weightKg: 40180 }, null);
+assert.deepEqual(weighed.map((r) => [r.container_no, r.pic, r.weight_doc_kg]), [['ABCD1234567', 'ลูกค้า ก', 40180], ['EFGH7654321', 'ลูกค้า ก', 40180]]);
+assert.equal(weighed[0].customer, 'ACME');   // customer / shipper ยังเป็น SHIPPER เหมือนการสั่งลากจริง
+// แถวจากงาน KOLA: ค่าจากชีตทับน้ำหนักของตู้ และเพิ่ม pic
+assert.deepEqual({ container_no: 'X', weight_doc_kg: 9000, ...sheetValuesForTtn({ sheetCustomer: 'ลูกค้า ก', weightKg: 40180 }) },
+  { container_no: 'X', weight_doc_kg: 40180, pic: 'ลูกค้า ก' });
 assert.equal(fromSheet[1].container_no, 'EFGH7654321');
 // งาน KOLA ที่จับคู่ได้แต่ยังไม่มีรายการตู้ → เลขงาน KOLA ติดไปด้วย · TRANSIT ไม่เดาปลายทาง · ช่องว่างเป็น null
 const transit = sheetTtnRows({ ...sheetRow, source: 'TRANSIT', kind: '', eta: '', port: '', containers: ['EFGH7654321'] }, 'KOLA-2026-0009');
