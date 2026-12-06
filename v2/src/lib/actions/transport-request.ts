@@ -13,8 +13,9 @@ import {
 } from '@/lib/transport-request/sent';
 import { historyBatches, latestBatch, markLine, recordChanges, sentByKeys, sentOnDate, type HistoryBatch } from '@/lib/transport-request/sent-store';
 import { syncSentJobs } from '@/lib/transport-request/sync';
+import { bangkokDate, QUICK_DAYS, readSheetTab, SHEETS } from '@/lib/transport-request/sheet';
 import {
-  blCandidates, classifyDocFile, findJob, keyOf, mergeWithJob, parseSheetCsv, sourceOf, toIsoDate, TR_SOURCES, type TrPreviewRow, type TrRow,
+  blCandidates, classifyDocFile, findJob, keyOf, mergeWithJob, sourceOf, toIsoDate, TR_SOURCES, type TrPreviewRow, type TrRow,
 } from '@/lib/transport-request/parse';
 
 /**
@@ -69,39 +70,7 @@ export async function readTransportImages(fd: FormData): Promise<{ ok: true; row
 
 // ---------------- จากชีต Transport Request (แทนสคริปต์แจ้งลากตู้ใน Google Sheet) ----------------
 
-/**
- * ชีต Transport Request — ไฟล์เดียวกัน 2 แท็บ ดึงพร้อมกันทีเดียว (แชร์แบบทุกคนที่มีลิงก์ดูได้)
- *   MAESOT FREEZONE = แท็บเดียวกับที่สคริปต์แจ้งลากตู้ (Apps Script) อ่าน · เฉพาะ NOTIFY = KOLA
- *   TRANSIT = แท็บ "TS 2026" · ไม่มีคอลัมน์ NOTIFY ทั้งแท็บเป็นงาน TRANSIT จึงไม่กรอง (แถวที่ไม่ใช่งาน KOLA ขึ้น "ไม่พบใน KOLA")
- * อ่านผ่าน CSV export ไม่ต้องใช้สิทธิ์ Google · เปลี่ยนไฟล์/แท็บได้ด้วย env โดยไม่ต้องแก้โค้ด
- */
-const SHEET_ID = (process.env.TRANSPORT_REQUEST_SHEET_ID || '1LyC8o1eYEawjr7IvHkd7Eqd3cAIs90CsZrtB_b7pzpY').trim();
-const SHEETS = [
-  { source: 'MAESOT FREEZONE', gid: (process.env.TRANSPORT_REQUEST_SHEET_GID || '727115354').trim(), notify: 'KOLA' as string | null },
-  { source: 'TRANSIT', gid: (process.env.TRANSPORT_REQUEST_TRANSIT_GID || '983177311').trim(), notify: null },
-];
-const QUICK_DAYS = [['วันนี้', 0], ['พรุ่งนี้', 1], ['อีก 2 วัน', 2]] as const;
-
-/** วันที่ของไทย (yyyy-mm-dd) + บวกวัน */
-function bangkokDate(addDays = 0) {
-  return new Date(Date.now() + 7 * 3600_000 + addDays * 86400_000).toISOString().slice(0, 10);
-}
-
 export type SheetDay = { label: string; date: string; bl: number; boxes: number };
-
-async function readSheetTab(sheet: (typeof SHEETS)[number]): Promise<{ rows: TrRow[]; error: string }> {
-  try {
-    const res = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(SHEET_ID)}/export?format=csv&gid=${encodeURIComponent(sheet.gid)}`,
-      { cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(20_000) });
-    if (!res.ok || !/text\/csv/i.test(res.headers.get('content-type') ?? '')) {
-      return { rows: [], error: `อ่านชีต ${sheet.source} ไม่ได้ — ตรวจว่าชีตยังแชร์แบบ "ทุกคนที่มีลิงก์ดูได้"` };
-    }
-    const rows = parseSheetCsv(await res.text(), sheet.notify, sheet.source);
-    return { rows, error: rows.length ? '' : `ไม่พบแถว${sheet.notify ? `ของ NOTIFY = ${sheet.notify}` : ''}ในชีต ${sheet.source} (หรือไม่พบหัวคอลัมน์)` };
-  } catch {
-    return { rows: [], error: `เชื่อมต่อชีต ${sheet.source} ไม่ได้ ลองใหม่อีกครั้ง` };
-  }
-}
 
 /**
  * แถวของทั้งสองชีตที่วันที่ TRANSPORT = date (ค่าเริ่มต้นวันนี้) + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน

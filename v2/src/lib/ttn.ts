@@ -122,19 +122,21 @@ async function sendRows(load: () => Promise<TtnRow[]>): Promise<TtnResult> {
 }
 
 /**
- * เมนูชั่วคราว "ทดสอบส่งแพลน → ERP TTN" — ส่งตู้ที่เลือกเข้า TTN เป็นงานทดสอบด้วยวันลากที่เลือก
- * ไม่อ่าน/ไม่เขียน haul_plans และไม่บันทึกอะไรฝั่ง KOLA · แถวติด KTEST- + test (ttn-test-row.ts)
+ * เมนูชั่วคราว "ทดสอบส่งแพลน → ERP TTN" — ส่งแถวที่เตรียมไว้เข้า TTN เป็นงานทดสอบ (ทุกแถวติด KTEST- + test · ttn-test-row.ts)
+ * ไม่อ่าน/ไม่เขียน haul_plans และไม่บันทึกอะไรฝั่ง KOLA · แบ่งส่งครั้งละ 400 แถว (TTN รับไม่เกิน 500) หยุดที่ก้อนแรกที่ไม่ผ่าน
  */
-export async function pushTtnTest(containerIds: string[], haulDate: string): Promise<TtnResult & { sent: number }> {
-  const ids = [...new Set(containerIds)];
-  let rows: TtnRow[];
-  try {
-    rows = (await ttnRows(ids, haulDate)).map(ttnTestRow);
-  } catch (e) {
-    return { ok: false, error: `อ่านข้อมูลงานไม่ได้: ${e instanceof Error ? e.message : String(e)}`, sent: 0 };
+export async function sendTtnTestRows(rows: TtnRow[]): Promise<TtnResult & { sent: number }> {
+  const all = rows.map(ttnTestRow);
+  const total = { inserted: 0, updated: 0, locked: 0 };
+  let sent = 0;
+  for (let i = 0; i < all.length; i += 400) {
+    const part = all.slice(i, i + 400);
+    const r = await sendRows(async () => part);
+    if (!r.ok) return { ok: false, error: sent ? `${r.error} (ส่งไปแล้ว ${sent} ตู้ ก่อนติดปัญหา)` : r.error, sent };
+    total.inserted += r.inserted; total.updated += r.updated; total.locked += r.locked;
+    sent += part.length;
   }
-  if (!rows.length) return { ok: false, error: 'งานที่เลือกยังไม่มีเลขตู้', sent: 0 };
-  return { ...(await sendRows(async () => rows)), sent: rows.length };
+  return { ok: true, ...total, sent };
 }
 
 /** ส่งตู้เข้า TTN แล้วบันทึกผลลง haul_plans — ไม่ throw (แพลนฝั่ง KOLA บันทึกไปแล้ว) */

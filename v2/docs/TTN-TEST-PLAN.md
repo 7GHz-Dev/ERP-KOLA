@@ -5,10 +5,20 @@
 
 ## ทำอะไร
 
-ติ๊กงาน → เลือกวันลาก → **ส่งทดสอบ** = ส่งทุกตู้ของงานที่เลือกเข้า ERP TTN ผ่านช่องรับเดียวกับการสั่งลากจริง
-(`kola_receive_plan` · ค่า `TTN_SUPABASE_URL` / `TTN_SUPABASE_ANON_KEY` / `TTN_INBOUND_KEY` ชุดเดิม) ข้อมูลประกอบเหมือนของจริงทุกช่อง
+ขั้นตอนเดียวกับเมนู **ส่ง Transport Request → SHIPME** (ปุ่มส่ง SHIPME) แต่ปลายทางคือ ERP TTN:
 
-รายการในหน้า = งานที่มีรายการตู้ทุกงาน (ไม่ต้องรอส่ง Partner) ยกเว้นงาน MUO
+1. อ่านชีต Transport Request ไฟล์เดียวกัน ([ชีต](https://docs.google.com/spreadsheets/d/1LyC8o1eYEawjr7IvHkd7Eqd3cAIs90CsZrtB_b7pzpY) · แท็บ MAESOT FREEZONE เฉพาะ NOTIFY = KOLA + แท็บ TRANSIT · ค่า env `TRANSPORT_REQUEST_SHEET_*` ชุดเดิม)
+2. เลือกวัน: วันนี้ / พรุ่งนี้ / อีก 2 วัน หรือเลือกวันที่ = กรองตามคอลัมน์ **TRANSPORT** (วันลากตู้)
+3. จับคู่งาน KOLA ด้วยเลข BL (ตัวจับคู่เดียวกับเมนู SHIPME) — แสดงเลขงาน คำเตือน และที่มาของข้อมูลที่จะส่ง
+4. ติ๊กแถว → **ส่งทดสอบ → ERP TTN** ผ่านช่องรับเดียวกับการสั่งลากจริง (`kola_receive_plan` · `TTN_SUPABASE_URL` / `TTN_SUPABASE_ANON_KEY` / `TTN_INBOUND_KEY` ชุดเดิม)
+
+ข้อมูลที่ส่ง (ตู้ละแถว · วันลาก = TRANSPORT ในชีต):
+
+| แถวในชีต | ข้อมูลที่ส่ง | `source_ref` |
+|---|---|---|
+| จับคู่งาน KOLA ได้ และงานมีรายการตู้ | ทุกตู้ของงาน ข้อมูลประกอบจากงาน KOLA เหมือนการสั่งลากจริงทุกช่อง | `KTEST-<id ตู้>` |
+| ไม่พบใน KOLA หรืองานยังไม่มีรายการตู้ | ตู้ตามที่ชีตระบุ ข้อมูลจากชีต (ชิปเปอร์ · BL · สายเรือ · เรือ · ท่า · ETA) | `KTEST-SHEET-<BL>-<เลขตู้>` |
+| ไม่มีเลขตู้ทั้งใน KOLA และชีต | ข้าม (TTN รับตู้ละแถว) | – |
 
 ## ไม่รบกวนระบบหลัก
 
@@ -17,20 +27,23 @@
 | `haul_plans` | บันทึกวันลาก · `ttn_sent_at` / `ttn_error` | **ไม่อ่าน ไม่เขียน** |
 | ไทม์ไลน์งาน / activity log | ลง `HAUL_PLAN_SENT` | ไม่ลง |
 | MAY · LINE · SHIPME | ตามปกติ | ไม่แจ้ง ไม่ส่ง |
-| ตัวตนของงานที่ TTN (`source_ref`) | id ตู้ | `KTEST-<id ตู้>` + `test: true` |
+| `shipme_transport_sent` / การส่งตามให้ SHIPME (`syncSentJobs`) | เมนู SHIPME ทำ | **ไม่อ่าน ไม่เขียน ไม่เรียก** |
+| ตัวตนของงานที่ TTN (`source_ref`) | id ตู้ | `KTEST-…` + `test: true` |
 
-- ฝั่ง KOLA ไม่มีอะไรถูกบันทึก คอลัมน์สถานะในตารางจึงเป็นของการสั่งลากจริง ไม่เปลี่ยนเมื่อส่งทดสอบ
+- ฝั่ง KOLA ไม่มีอะไรถูกบันทึก (อ่านชีตและงาน KOLA อย่างเดียว) หน้าเมนูจึงไม่จำว่าแถวไหนเคยส่งทดสอบแล้ว
 - เพราะ `source_ref` คนละตัว สั่งลากจริงภายหลังจะได้งานใหม่ที่ TTN — ไม่ทับงานทดสอบ และไม่รับคนขับ/ราคาที่ลองใส่ไว้ในงานทดสอบ
 - ส่งงานเดิมซ้ำ = อัปเดตงานทดสอบเดิม (เปลี่ยนวันลากได้ ถ้า TTN ยังไม่ยืนยันแพลนวันนั้น)
 - ฝั่ง TTN: งานเข้าหน้า **Sale KOLA** ติดป้าย **ทดสอบ** · งานทดสอบค้างอยู่ที่ TTN จนกว่าจะลบที่ฝั่ง TTN
 
 ## โค้ด
 
-- `src/lib/ttn-test-row.ts` — ทำเครื่องหมายแถวทดสอบ (ทดสอบ: `npx tsx scripts/test-ttn-test.ts`)
-- `src/lib/ttn.ts` — `pushTtnTest()` · `ttnRows(ids, testDate)` · ส่วนเรียก TTN ใช้ร่วมกับ `pushToTtn()` (`sendRows`)
-- `src/lib/actions/ttn-test.ts` — action `sendTtnTest`
-- `src/app/(app)/nam/ttn-test/page.tsx` — หน้า · เมนูใน `src/app/(app)/layout.tsx`
+- `src/lib/ttn-test-row.ts` — ทำเครื่องหมายแถวทดสอบ + สร้างแถวจากข้อมูลชีต (ทดสอบ: `npx tsx scripts/test-ttn-test.ts`)
+- `src/lib/ttn.ts` — `sendTtnTestRows()` · `ttnRows(ids, testDate)` · ส่วนเรียก TTN ใช้ร่วมกับ `pushToTtn()` (`sendRows`)
+- `src/lib/transport-request/sheet.ts` — อ่านชีต Transport Request (ย้ายมาจาก `actions/transport-request.ts` ใช้ร่วมกับเมนู SHIPME)
+- `src/lib/actions/ttn-test.ts` — action `loadTtnTestSheet` / `sendTtnTestSheet`
+- `src/components/TtnTestImport.tsx` · `src/app/(app)/nam/ttn-test/page.tsx` — หน้า · เมนูใน `src/app/(app)/layout.tsx`
 
 ## ถอดออกเมื่อเลิกทดสอบ
 
-ลบหน้า `nam/ttn-test` · `actions/ttn-test.ts` · `ttn-test-row.ts` · `scripts/test-ttn-test.ts` · เมนูใน `layout.tsx` · `pushTtnTest` และพารามิเตอร์ `testDate` ใน `ttn.ts` · เอกสารนี้
+ลบหน้า `nam/ttn-test` · `components/TtnTestImport.tsx` · `actions/ttn-test.ts` · `ttn-test-row.ts` · `scripts/test-ttn-test.ts` · เมนูใน `layout.tsx` · `sendTtnTestRows` และพารามิเตอร์ `testDate` ใน `ttn.ts` · เอกสารนี้
+(`transport-request/sheet.ts` เก็บไว้ — เมนู SHIPME ใช้อยู่)
