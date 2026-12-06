@@ -2,6 +2,7 @@ import { inArray, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { haulPlans } from '@/db/schema';
 import { demUntil, detUntil, doStage, DO_TEXT } from '@/lib/haul-risk';
+import { ttnTestRow } from '@/lib/ttn-test-row';
 
 /**
  * ส่งแพลนลากตู้เข้า ERP TTN (ทีมจัดรถ) — เรียกตอน NAMKANG กด "สั่งลาก" ที่หน้า Transport Request
@@ -29,9 +30,20 @@ type Row = {
 
 export type TtnRow = Record<string, string | number | boolean | null>;
 
-/** แถวที่ส่ง TTN ของตู้ในแพลน (วันลากจาก haul_plans) */
-export async function ttnRows(containerIds: string[]): Promise<TtnRow[]> {
+/**
+ * แถวที่ส่ง TTN ของตู้ในแพลน (วันลากจาก haul_plans)
+ * testDate = เมนูทดสอบ: ตู้ไม่ต้องมีแพลน ใช้วันลากที่ส่งมาแทน (ไม่อ่าน/ไม่เขียน haul_plans)
+ */
+export async function ttnRows(containerIds: string[], testDate?: string): Promise<TtnRow[]> {
   if (!containerIds.length) return [];
+  const from = testDate
+    ? sql`containers c
+      join jobs j on j.id = c.job_id`
+    : sql`haul_plans hp
+      join containers c on c.id = hp.container_id
+      join jobs j on j.id = hp.job_id`;
+  const haulDate = testDate ? sql`${testDate}::text` : sql`hp.haul_date::text`;
+  const idCol = testDate ? sql`c.id` : sql`hp.container_id`;
   const rows = await db.execute<Row>(sql`
     select c.id as container_id, c.container_no, c.weight::text as weight, j.job_no, j.bl_no,
            shipper.name as shipper, j.shipline, j.vessel, j.voyage, j.eta::text as eta, j.eta_is_official as eta_official,
@@ -39,14 +51,12 @@ export async function ttnRows(containerIds: string[]): Promise<TtnRow[]> {
            j.do_exchanged_at::text as do_exchanged_at, j.do_pay_amount::text as do_pay_amount,
            j.do_claimed_at::text as do_claimed_at,
            (select count(*)::int from containers x where x.job_id = j.id) as bl_containers,
-           hp.haul_date::text as haul_date
-      from haul_plans hp
-      join containers c on c.id = hp.container_id
-      join jobs j on j.id = hp.job_id
+           ${haulDate} as haul_date
+      from ${from}
       left join master_records shipper on shipper.id = j.shipper_id
       left join master_records terminal on terminal.id = j.terminal_id
       left join master_records jt on jt.id = j.job_type_id
-     where hp.container_id in (${sql.join(containerIds.map((id) => sql`${id}`), sql`, `)})
+     where ${idCol} in (${sql.join(containerIds.map((id) => sql`${id}`), sql`, `)})
   `);
   return rows.map((r) => {
     const msfz = /MSFZ/i.test(`${r.job_type_short ?? ''} ${r.job_type ?? ''}`);
@@ -80,40 +90,58 @@ export async function ttnRows(containerIds: string[]): Promise<TtnRow[]> {
 
 export type TtnResult = { ok: true; inserted: number; updated: number; locked: number } | { ok: false; error: string };
 
+/** เรียกช่องรับแพลนของ TTN ด้วยแถวที่ load คืนมา — ไม่ throw และไม่เขียนฐานข้อมูล */
+async function sendRows(load: () => Promise<TtnRow[]>): Promise<TtnResult> {
+  if (!ttnConfigured()) {
+    return { ok: false, error: 'ยังไม่ได้ตั้งค่าการเชื่อม ERP TTN (TTN_SUPABASE_URL / TTN_SUPABASE_ANON_KEY / TTN_INBOUND_KEY)' };
+  }
+  try {
+    const rows = await load();
+    const res = await fetch(`${process.env.TTN_SUPABASE_URL!.replace(/\/$/, '')}/rest/v1/rpc/kola_receive_plan`, {
+      method: 'POST',
+      headers: {
+        apikey: process.env.TTN_SUPABASE_ANON_KEY!,
+        authorization: `Bearer ${process.env.TTN_SUPABASE_ANON_KEY!}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ p_key: process.env.TTN_INBOUND_KEY, p_rows: rows }),
+      signal: AbortSignal.timeout(20_000),
+      cache: 'no-store',
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let msg = text.slice(0, 200);
+      try { msg = (JSON.parse(text) as { message?: string }).message ?? msg; } catch { /* ข้อความดิบ */ }
+      return { ok: false, error: res.status === 404 ? 'ERP TTN ยังไม่มีช่องรับแพลน (ยังไม่ได้รัน migration kola_inbound)' : `ERP TTN ตอบ ${res.status}: ${msg}` };
+    }
+    const body = JSON.parse(text) as { inserted?: number; updated?: number; locked?: number };
+    return { ok: true, inserted: body.inserted ?? 0, updated: body.updated ?? 0, locked: body.locked ?? 0 };
+  } catch (e) {
+    return { ok: false, error: `ติดต่อ ERP TTN ไม่ได้: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/**
+ * เมนูชั่วคราว "ทดสอบส่งแพลน → ERP TTN" — ส่งตู้ที่เลือกเข้า TTN เป็นงานทดสอบด้วยวันลากที่เลือก
+ * ไม่อ่าน/ไม่เขียน haul_plans และไม่บันทึกอะไรฝั่ง KOLA · แถวติด KTEST- + test (ttn-test-row.ts)
+ */
+export async function pushTtnTest(containerIds: string[], haulDate: string): Promise<TtnResult & { sent: number }> {
+  const ids = [...new Set(containerIds)];
+  let rows: TtnRow[];
+  try {
+    rows = (await ttnRows(ids, haulDate)).map(ttnTestRow);
+  } catch (e) {
+    return { ok: false, error: `อ่านข้อมูลงานไม่ได้: ${e instanceof Error ? e.message : String(e)}`, sent: 0 };
+  }
+  if (!rows.length) return { ok: false, error: 'งานที่เลือกยังไม่มีเลขตู้', sent: 0 };
+  return { ...(await sendRows(async () => rows)), sent: rows.length };
+}
+
 /** ส่งตู้เข้า TTN แล้วบันทึกผลลง haul_plans — ไม่ throw (แพลนฝั่ง KOLA บันทึกไปแล้ว) */
 export async function pushToTtn(containerIds: string[]): Promise<TtnResult> {
   const ids = [...new Set(containerIds)];
   if (!ids.length) return { ok: true, inserted: 0, updated: 0, locked: 0 };
-  let result: TtnResult;
-  if (!ttnConfigured()) {
-    result = { ok: false, error: 'ยังไม่ได้ตั้งค่าการเชื่อม ERP TTN (TTN_SUPABASE_URL / TTN_SUPABASE_ANON_KEY / TTN_INBOUND_KEY)' };
-  } else {
-    try {
-      const rows = await ttnRows(ids);
-      const res = await fetch(`${process.env.TTN_SUPABASE_URL!.replace(/\/$/, '')}/rest/v1/rpc/kola_receive_plan`, {
-        method: 'POST',
-        headers: {
-          apikey: process.env.TTN_SUPABASE_ANON_KEY!,
-          authorization: `Bearer ${process.env.TTN_SUPABASE_ANON_KEY!}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ p_key: process.env.TTN_INBOUND_KEY, p_rows: rows }),
-        signal: AbortSignal.timeout(20_000),
-        cache: 'no-store',
-      });
-      const text = await res.text();
-      if (!res.ok) {
-        let msg = text.slice(0, 200);
-        try { msg = (JSON.parse(text) as { message?: string }).message ?? msg; } catch { /* ข้อความดิบ */ }
-        result = { ok: false, error: res.status === 404 ? 'ERP TTN ยังไม่มีช่องรับแพลน (ยังไม่ได้รัน migration kola_inbound)' : `ERP TTN ตอบ ${res.status}: ${msg}` };
-      } else {
-        const body = JSON.parse(text) as { inserted?: number; updated?: number; locked?: number };
-        result = { ok: true, inserted: body.inserted ?? 0, updated: body.updated ?? 0, locked: body.locked ?? 0 };
-      }
-    } catch (e) {
-      result = { ok: false, error: `ติดต่อ ERP TTN ไม่ได้: ${e instanceof Error ? e.message : String(e)}` };
-    }
-  }
+  const result = await sendRows(() => ttnRows(ids));
   const now = new Date();
   await db.update(haulPlans)
     .set(result.ok ? { ttnSentAt: now, ttnError: null } : { ttnError: result.error.slice(0, 300) })

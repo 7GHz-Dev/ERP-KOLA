@@ -80,6 +80,8 @@ const NAV: NavGroup[] = [
       // ชั่วคราว — ระหว่างที่ KOLA ยังส่งแพลนลากตู้ / ใบขน / E-Office ให้ SHIPME เองไม่ได้ (docs/SHIPME-TRANSPORT-REQUEST.md)
       { href: '/nam/transport-request', label: 'ส่ง Transport Request → SHIPME (ชั่วคราว)' },
       { href: '/nam/transport-docs', label: 'อัปใบขน / E-Office → SHIPME (ชั่วคราว)' },
+      // ชั่วคราว — ทดสอบส่งแพลนลากตู้เข้า ERP TTN เป็นงานทดสอบ ไม่บันทึกแพลนฝั่ง KOLA (docs/TTN-TEST-PLAN.md)
+      { href: '/nam/ttn-test', label: 'ทดสอบส่งแพลน → ERP TTN (ชั่วคราว)' },
       { href: '/shipme-transport', label: 'ตารางขนส่ง ERP SHIPME' },
     ],
   },
