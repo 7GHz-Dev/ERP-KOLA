@@ -132,6 +132,7 @@ const NAV: NavGroup[] = [
     label: 'SYSTEM', color: '#793400', roles: ['ADMIN'],
     items: [
       { href: '/master', label: 'Master Data' },
+      { href: '/sheet-audit', label: 'ตรวจข้อมูลกับชีต' },
     ],
   },
 ];

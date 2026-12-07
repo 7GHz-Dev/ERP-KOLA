@@ -22,16 +22,28 @@ export function bangkokDate(addDays = 0) {
   return new Date(Date.now() + 7 * 3600_000 + addDays * 86400_000).toISOString().slice(0, 10);
 }
 
-export async function readSheetTab(sheet: (typeof SHEETS)[number]): Promise<{ rows: TrRow[]; error: string }> {
+/** ลิงก์เปิดชีตที่แท็บ (และแถว) นั้น — ใช้ในเมนู ตรวจข้อมูลกับชีต */
+export function sheetLink(gid: string, row?: number | null) {
+  return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(SHEET_ID)}/edit#gid=${encodeURIComponent(gid)}${row ? `&range=A${row}` : ''}`;
+}
+
+/** CSV ดิบของแท็บ (ทุกแถว ทุกคอลัมน์) — error = ข้อความบอกผู้ใช้ · เมนู ตรวจข้อมูลกับชีต อ่านเองทั้งแผ่น (sheet-audit/load.ts) */
+export async function fetchSheetCsv(sheet: { source: string; gid: string }): Promise<{ csv: string; error: string }> {
   try {
     const res = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(SHEET_ID)}/export?format=csv&gid=${encodeURIComponent(sheet.gid)}`,
       { cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(20_000) });
     if (!res.ok || !/text\/csv/i.test(res.headers.get('content-type') ?? '')) {
-      return { rows: [], error: `อ่านชีต ${sheet.source} ไม่ได้ — ตรวจว่าชีตยังแชร์แบบ "ทุกคนที่มีลิงก์ดูได้"` };
+      return { csv: '', error: `อ่านชีต ${sheet.source} ไม่ได้ — ตรวจว่าชีตยังแชร์แบบ "ทุกคนที่มีลิงก์ดูได้"` };
     }
-    const rows = parseSheetCsv(await res.text(), sheet.notify, sheet.source);
-    return { rows, error: rows.length ? '' : `ไม่พบแถว${sheet.notify ? `ของ NOTIFY = ${sheet.notify}` : ''}ในชีต ${sheet.source} (หรือไม่พบหัวคอลัมน์)` };
+    return { csv: await res.text(), error: '' };
   } catch {
-    return { rows: [], error: `เชื่อมต่อชีต ${sheet.source} ไม่ได้ ลองใหม่อีกครั้ง` };
+    return { csv: '', error: `เชื่อมต่อชีต ${sheet.source} ไม่ได้ ลองใหม่อีกครั้ง` };
   }
+}
+
+export async function readSheetTab(sheet: (typeof SHEETS)[number]): Promise<{ rows: TrRow[]; error: string }> {
+  const got = await fetchSheetCsv(sheet);
+  if (got.error) return { rows: [], error: got.error };
+  const rows = parseSheetCsv(got.csv, sheet.notify, sheet.source);
+  return { rows, error: rows.length ? '' : `ไม่พบแถว${sheet.notify ? `ของ NOTIFY = ${sheet.notify}` : ''}ในชีต ${sheet.source} (หรือไม่พบหัวคอลัมน์)` };
 }

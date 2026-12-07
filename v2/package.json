@@ -73,7 +73,8 @@
     "test:free-time": "tsx --tsconfig tsconfig.json tests/free-time.ts",
     "chassis:rules": "tsx scripts/build-chassis-rules.ts",
     "migrate:do-complete": "tsx scripts/migrate-do-complete.ts",
-    "test:do-complete": "tsx --tsconfig tsconfig.json tests/do-complete-batch.ts"
+    "test:do-complete": "tsx --tsconfig tsconfig.json tests/do-complete-batch.ts",
+    "test:sheet-audit": "tsx --tsconfig tsconfig.json tests/sheet-audit.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
