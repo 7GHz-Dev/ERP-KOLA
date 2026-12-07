@@ -416,22 +416,22 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady,
               <thead>
                 <tr>
                   <th className="tr-h-no">#</th>
-                  <th>สถานะส่ง</th>
+                  <th className="tr-status">สถานะส่ง</th>
                   <th className="tr-h-blue tr-c-src">ไฟล์งาน</th>
                   <th className="tr-h-blue tr-c-date">TRANSPORT</th>
                   <th className="tr-h-blue tr-c-cust" title="คอลัมน์ CUSTOMER ในชีต → Person in Charge (PIC) ที่ ERP TTN · SHIPME ไม่ใช้">CUSTOMER</th>
                   <th className="tr-h-blue tr-c-shipper">ชิปเปอร์</th>
                   <th className="tr-h-blue tr-c-vessel">VESSEL</th>
                   <th className="tr-h-blue tr-c-bl">เลข BL</th>
-                  <th className="tr-h-blue tr-c-box">CONTAINER NO.</th>
-                  <th className="tr-h-yellow tr-c-qty">จำนวน<br />ตู้</th>
-                  <th className="tr-h-blue tr-c-kg" title="คอลัมน์ WEIGHT ในชีต = น้ำหนักรวมของ BL (กก.) → Cargo Weight ที่ ERP TTN · SHIPME ไม่ใช้">WEIGHT (KG)</th>
+                  <th className="tr-h-blue tr-c-box">CONTAINER<br />NO.</th>
+                  <th className="tr-h-yellow tr-c-qty">จำนวนตู้</th>
+                  <th className="tr-h-blue tr-c-kg" title="คอลัมน์ WEIGHT ในชีต = น้ำหนักรวมของ BL (กก.) → Cargo Weight ที่ ERP TTN · SHIPME ไม่ใช้">WEIGHT<br />(KG)</th>
                   <th className="tr-h-blue tr-c-port">ท่า</th>
-                  <th>KOLA</th>
-                  <th>DO</th>
-                  <th>SHIPME</th>
+                  <th className="tr-c-job">KOLA</th>
+                  <th className="tr-c-do">DO</th>
+                  <th className="tr-c-shipme">SHIPME</th>
                   <th className="tr-c-notes">คำเตือน</th>
-                  <th aria-label="ลบแถว" />
+                  <th className="tr-c-del" aria-label="ลบแถว" />
                 </tr>
               </thead>
               <tbody>
@@ -454,20 +454,20 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady,
                         onChange={(e) => edit(r.line, { source: e.target.value })}>
                         {TR_SOURCES.map((x) => <option key={x} value={x}>{SRC_SHORT[x]}</option>)}
                       </select></td>
-                      <td><input type="date" value={r.transportDate} disabled={!!busy} aria-label="TRANSPORT"
+                      <td className="tr-c-date"><input type="date" value={r.transportDate} disabled={!!busy} aria-label="TRANSPORT"
                         onChange={(e) => edit(r.line, { transportDate: e.target.value })} />
                         {r.eta ? <small className="tr-sub">ETA {dmy(r.eta)}</small> : null}</td>
-                      <td>{r.sheetCustomer || <span className="tr-muted">—</span>}</td>
-                      <td><input value={r.customer} disabled={!!busy} aria-label="ชิปเปอร์" onChange={(e) => edit(r.line, { customer: e.target.value })} /></td>
-                      <td><input className="tr-short" value={r.vessel} disabled={!!busy} aria-label="SHIPLINE" onChange={(e) => edit(r.line, { vessel: e.target.value })} />
+                      <td className="tr-c-cust">{r.sheetCustomer || <span className="tr-muted">—</span>}</td>
+                      <td className="tr-c-shipper"><input value={r.customer} disabled={!!busy} aria-label="ชิปเปอร์" onChange={(e) => edit(r.line, { customer: e.target.value })} /></td>
+                      <td className="tr-c-vessel"><input className="tr-short" value={r.vessel} disabled={!!busy} aria-label="SHIPLINE" onChange={(e) => edit(r.line, { vessel: e.target.value })} />
                         {r.vesselName ? <small className="tr-sub" title={r.vesselName}>{r.vesselName}</small> : null}</td>
                       <td className="tr-c-bl"><input className="tr-mono" value={r.bl} disabled={!!busy} aria-label="เลข BL" onChange={(e) => edit(r.line, { bl: e.target.value })} /></td>
-                      <td><textarea className="tr-mono" rows={Math.max(1, r.containers.length)} value={r.containers.join('\n')} disabled={!!busy}
+                      <td className="tr-c-box"><textarea className="tr-mono" rows={Math.max(1, r.containers.length)} value={r.containers.join('\n')} disabled={!!busy}
                         aria-label="เลขตู้" onChange={(e) => edit(r.line, { containers: e.target.value.split(/[\s,]+/).map(keyOf).filter(Boolean) })} /></td>
                       <td className="tr-c-qty"><input className="tr-num" inputMode="numeric" maxLength={3} value={r.quantity || ''} disabled={!!busy} aria-label="จำนวนตู้"
                         onChange={(e) => edit(r.line, { quantity: Math.max(0, Math.min(999, Math.round(Number(e.target.value) || 0))) })} /></td>
                       <td className="tr-c-kg">{r.weightKg ? r.weightKg.toLocaleString('en-US') : <span className="tr-muted">—</span>}</td>
-                      <td><input className="tr-short" value={r.port} disabled={!!busy} aria-label="ท่า" onChange={(e) => edit(r.line, { port: e.target.value })} /></td>
+                      <td className="tr-c-port"><input className="tr-short" value={r.port} disabled={!!busy} aria-label="ท่า" onChange={(e) => edit(r.line, { port: e.target.value })} /></td>
                       <td>{!m ? <span className="tr-muted">—</span> : m.jobNo ? <span className="badge approved">{m.jobNo}</span> : <span className="badge pending">ไม่พบ</span>}</td>
                       <td>{!m || m.doComplete === null ? <span className="tr-muted">—</span>
                         : m.doComplete ? <span className="badge approved" title="สายเรืออนุมัติ DO แล้ว (แถบ DO Complete)">✓ DO</span>
@@ -475,7 +475,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady,
                       <td>{s ? <><span className={`badge ${STATUS[s.status][1]}`} title="สถานะในแพลน SHIPME ตอนตรวจ (ก่อนรับทราบรอบที่ค้าง)">{STATUS[s.status][0]}</span>
                         {s.shipping ? <small className="tr-sub">ชิปปิ้ง {s.shipping}</small> : null}</> : <span className="tr-muted">—</span>}</td>
                       <td className="tr-notes">{error ? <b className="tr-error">{error}</b> : null}{notes.map((n) => <span key={n}>{n}</span>)}</td>
-                      <td><button type="button" className="icon-button" aria-label={`ลบแถว ${r.line}`} disabled={!!busy} onClick={() => remove(r.line)}>×</button></td>
+                      <td className="tr-c-del"><button type="button" className="icon-button" aria-label={`ลบแถว ${r.line}`} disabled={!!busy} onClick={() => remove(r.line)}>×</button></td>
                     </tr>
                   );
                 })}

@@ -3113,8 +3113,8 @@ img.cgi-doc-file { overflow: auto; }
 /* ตารางกว้างกว่าจอมือถือ — เลื่อนในกรอบ ไม่ดันทั้งหน้า */
 .tr-scroll { overflow-x: auto; border: 1px solid #9aa9b5; border-radius: 6px; background: var(--surface); }
 .tr-preview { border-collapse: collapse; width: 100%; min-width: 1480px; font-size: 13px; }
-.tr-preview th, .tr-preview td { border: 1px solid #c3ccd4; padding: 4px 6px; vertical-align: top; }
-.tr-preview thead th { position: sticky; top: 0; background: #e8edf1; color: var(--ink); font-weight: 700; text-align: center; white-space: nowrap; }
+.tr-preview th, .tr-preview td { border: 1px solid #c3ccd4; padding: 4px 5px; vertical-align: top; }
+.tr-preview thead th { position: sticky; top: 0; background: #e8edf1; color: var(--ink); font-weight: 700; text-align: center; white-space: nowrap; line-height: 1.2; vertical-align: middle; }
 /* สีหัวตารางเดียวกับตารางขนส่งของ SHIPME */
 .tr-preview th.tr-h-blue, .tr-preview th.tr-h-no { background: #9ec5f8; }
 .tr-preview th.tr-h-yellow { background: #ffe08a; }
@@ -3124,23 +3124,30 @@ img.cgi-doc-file { overflow: auto; }
 }
 .tr-preview input:hover, .tr-preview textarea:hover { border-color: var(--line); }
 .tr-preview input:focus, .tr-preview textarea:focus { border-color: var(--blue); background: var(--surface); outline: none; }
-/* ความกว้างรายคอลัมน์ — ผูกกับชื่อคอลัมน์ (ไม่ใช้ลำดับ จะได้ไม่เลื่อนเมื่อเพิ่มคอลัมน์) ใช้ทั้งเมนู SHIPME และเมนูทดสอบ ERP TTN */
+/* ความกว้างรายคอลัมน์ — ผูกกับชื่อคอลัมน์ (ไม่ใช้ลำดับ จะได้ไม่เลื่อนเมื่อเพิ่มคอลัมน์) ใช้ทั้งเมนู SHIPME และเมนูทดสอบ ERP TTN
+   ทุกคอลัมน์กำหนด width ยกเว้น "คำเตือน" — จอกว้างกว่าตาราง ที่ว่างที่เหลือจึงไปลงที่คำเตือนคอลัมน์เดียว (ไฟล์งาน / ชิปเปอร์ / จำนวนตู้ ไม่ยืดเอง เลข BL / ท่า ไม่ถูกบีบ) */
 .tr-preview .tr-c-src { width: 86px; min-width: 86px; }          /* ไฟล์งาน — พอดี dropdown MSFZ / TRANSIT */
 .tr-preview .tr-c-src select { width: 100%; min-width: 0; padding-left: 4px; padding-right: 2px; }
-.tr-preview .tr-c-date { min-width: 128px; }
-.tr-preview .tr-c-cust { min-width: 150px; }
-.tr-preview .tr-c-shipper { min-width: 200px; }
-.tr-preview .tr-c-vessel { min-width: 110px; }
-.tr-preview .tr-c-bl { min-width: 262px; white-space: nowrap; }   /* พอสำหรับ KG1042026-75147-2(AMP0571960A1) = 31 ตัวอักษร */
-.tr-preview .tr-c-box { min-width: 112px; }
-.tr-preview .tr-c-qty { width: 52px; min-width: 52px; line-height: 1.15; }   /* จำนวนตู้ — เลข 3 หลัก (หัวตาราง 2 บรรทัด) */
-.tr-preview .tr-c-kg { min-width: 84px; text-align: right; }
-.tr-preview .tr-c-port { min-width: 70px; }
-.tr-preview .tr-c-notes { min-width: 200px; }
+.tr-preview .tr-c-date { width: 128px; min-width: 128px; }
+.tr-preview .tr-c-cust { width: 130px; min-width: 100px; }
+.tr-preview .tr-c-shipper { width: 170px; min-width: 130px; }
+.tr-preview .tr-c-vessel { width: 96px; min-width: 96px; }
+.tr-preview .tr-c-vessel .tr-sub { max-width: 84px; }
+.tr-preview .tr-c-bl { width: 256px; min-width: 256px; white-space: nowrap; }   /* พอสำหรับ KG1042026-75147-2(AMP0571960A1) = 31 ตัวอักษร */
+.tr-preview .tr-c-box { width: 104px; min-width: 104px; }
+.tr-preview .tr-c-qty { width: 64px; min-width: 64px; }           /* จำนวนตู้ — เลข 3 หลัก */
+.tr-preview .tr-c-kg { width: 70px; min-width: 70px; text-align: right; }
+.tr-preview .tr-c-port { width: 60px; min-width: 60px; }
+.tr-preview .tr-c-port input { min-width: 0; }
+.tr-preview .tr-c-job { width: 92px; }
+.tr-preview .tr-c-do { width: 56px; }
+.tr-preview .tr-c-shipme { width: 84px; }
+.tr-preview .tr-c-pick, .tr-preview .tr-c-del { width: 40px; text-align: center; }
+.tr-preview .tr-c-notes { min-width: 100px; }
 .tr-mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .tr-num { text-align: center; }
 .tr-preview td.tr-num, .tr-preview input.tr-num { width: 46px; }
-.tr-preview td.tr-c-qty input { padding-left: 2px; padding-right: 2px; }
+.tr-preview td.tr-c-qty input { width: 100%; padding-left: 2px; padding-right: 2px; }
 .tr-preview td.tr-c-kg input { text-align: right; }
 .tr-short { min-width: 64px; }
 .tr-no { text-align: center; color: var(--muted); width: 32px; }
@@ -3168,7 +3175,7 @@ img.cgi-doc-file { overflow: auto; }
 /* MAY Transport Request — แถบตั้งวันที่ TRANSPORT ทีเดียว เหนือตาราง */
 .tr-bulk-date { margin: 8px 0; padding: 8px 10px; background: var(--blue-soft); border: 1px solid var(--line); border-radius: 8px; }
 /* สถานะส่ง SHIPME แล้ว + แก้ไขหลังส่ง */
-.tr-status { min-width: 150px; }
+.tr-status { width: 150px; min-width: 132px; }
 .tr-status .tr-sub { white-space: normal; max-width: 220px; }
 .tr-remove { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 12px; color: var(--red); cursor: pointer; white-space: nowrap; }
 .tr-row-removing td { background: var(--red-soft); text-decoration: line-through; text-decoration-color: rgba(0,0,0,.35); }

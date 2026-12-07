@@ -111,7 +111,7 @@ export function TtnTestImport() {
             <table className="tr-preview">
               <thead>
                 <tr>
-                  <th><input type="checkbox" aria-label="เลือกทุกแถวที่ส่งได้" checked={allOn} disabled={!!busy || !sendable.length}
+                  <th className="tr-c-pick"><input type="checkbox" aria-label="เลือกทุกแถวที่ส่งได้" checked={allOn} disabled={!!busy || !sendable.length}
                     onChange={() => setPicked(allOn ? new Set() : new Set(sendable.map((r) => r.line)))} /></th>
                   <th className="tr-h-no">#</th>
                   <th className="tr-h-blue tr-c-src">ไฟล์งาน</th>
@@ -120,11 +120,11 @@ export function TtnTestImport() {
                   <th className="tr-h-blue tr-c-shipper">ชิปเปอร์</th>
                   <th className="tr-h-blue tr-c-vessel">VESSEL</th>
                   <th className="tr-h-blue tr-c-bl">เลข BL</th>
-                  <th className="tr-h-blue tr-c-box">CONTAINER NO.</th>
-                  <th className="tr-h-yellow tr-c-qty">จำนวน<br />ตู้</th>
-                  <th className="tr-h-blue tr-c-kg" title="คอลัมน์ WEIGHT ในชีต = น้ำหนักรวมของ BL → Cargo Weight (KG) ที่ ERP TTN ใส่ซ้ำทุกตู้">WEIGHT (KG)</th>
+                  <th className="tr-h-blue tr-c-box">CONTAINER<br />NO.</th>
+                  <th className="tr-h-yellow tr-c-qty">จำนวนตู้</th>
+                  <th className="tr-h-blue tr-c-kg" title="คอลัมน์ WEIGHT ในชีต = น้ำหนักรวมของ BL → Cargo Weight (KG) ที่ ERP TTN ใส่ซ้ำทุกตู้">WEIGHT<br />(KG)</th>
                   <th className="tr-h-blue tr-c-port">ท่า</th>
-                  <th>KOLA</th>
+                  <th className="tr-c-job">KOLA</th>
                   <th className="tr-c-notes">ข้อมูลที่ส่ง / คำเตือน</th>
                 </tr>
               </thead>
@@ -133,18 +133,18 @@ export function TtnTestImport() {
                   const can = !r.error && r.containers.length > 0;
                   return (
                     <tr key={r.line} className={r.error ? 'tr-row-error' : ''}>
-                      <td><input type="checkbox" aria-label={`เลือกแถว ${r.line}`} checked={picked.has(r.line)} disabled={!!busy || !can} onChange={() => toggle(r.line)} /></td>
+                      <td className="tr-c-pick"><input type="checkbox" aria-label={`เลือกแถว ${r.line}`} checked={picked.has(r.line)} disabled={!!busy || !can} onChange={() => toggle(r.line)} /></td>
                       <td className="tr-no">{r.line}</td>
                       <td className="tr-c-src">{SRC_SHORT[srcOf(r)] ?? srcOf(r)}</td>
-                      <td>{dmy(r.transportDate)}{r.eta ? <small className="tr-sub">ETA {dmy(r.eta)}</small> : null}</td>
-                      <td>{r.sheetCustomer || <span className="tr-muted">—</span>}</td>
-                      <td>{r.customer}</td>
-                      <td>{r.vessel}{r.vesselName ? <small className="tr-sub" title={r.vesselName}>{r.vesselName}</small> : null}</td>
+                      <td className="tr-c-date">{dmy(r.transportDate)}{r.eta ? <small className="tr-sub">ETA {dmy(r.eta)}</small> : null}</td>
+                      <td className="tr-c-cust">{r.sheetCustomer || <span className="tr-muted">—</span>}</td>
+                      <td className="tr-c-shipper">{r.customer}</td>
+                      <td className="tr-c-vessel">{r.vessel}{r.vesselName ? <small className="tr-sub" title={r.vesselName}>{r.vesselName}</small> : null}</td>
                       <td className="tr-mono tr-c-bl">{r.bl}</td>
-                      <td className="tr-mono">{r.containers.length ? r.containers.map((c) => <div key={c}>{c}</div>) : <span className="tr-muted">—</span>}</td>
+                      <td className="tr-mono tr-c-box">{r.containers.length ? r.containers.map((c) => <div key={c}>{c}</div>) : <span className="tr-muted">—</span>}</td>
                       <td className="tr-num tr-c-qty">{r.containers.length || r.quantity || ''}</td>
                       <td className="tr-c-kg">{r.weightKg ? r.weightKg.toLocaleString('en-US') : <span className="tr-muted">—</span>}</td>
-                      <td>{r.port}</td>
+                      <td className="tr-c-port">{r.port}</td>
                       <td>{r.jobNo ? <span className="badge approved">{r.jobNo}</span> : <span className="badge pending">ไม่พบ</span>}</td>
                       <td className="tr-notes">
                         {r.error ? <b className="tr-error">{r.error}</b> : null}
