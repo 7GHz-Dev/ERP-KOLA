@@ -1,42 +1,40 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { SheetAuditData } from '@/lib/sheet-audit/load';
+import type { AuditDiff } from '@/lib/sheet-audit/rules';
+import { AUDIT_FIELDS as FIELDS, AUDIT_LABEL as LABEL, diffParts, dmy, explainDiff, shortSource as short } from '@/lib/sheet-audit/explain';
 
 /**
  * เมนู ตรวจข้อมูลกับชีต Transport Request (ADMIN) — แสดงผลที่ loadSheetAudit เทียบมาแล้ว (กรอง / ค้นในเครื่อง ไม่เรียกเซิร์ฟเวอร์ซ้ำ)
- * การ์ดด้านบน = ตัวกรองสถานะ · ชิป = กรองตามช่องที่ไม่ตรง · ตัวอักษรที่ต่างกันไฮไลต์สีเหลือง (เช่น O กับ 0 ในเที่ยวเรือ)
+ * การ์ดด้านบน = ตัวกรองสถานะ · ชิป = กรองตามช่องที่ไม่ตรง
+ * ตารางเทียบ (ผู้ใช้กำหนด 7 ธ.ค. 69 — เข้าใจง่าย เน้นจุดผิด): 1 บรรทัด = 1 จุดที่ไม่ตรง · ค่าใน ERP KOLA กับค่าในชีตวางเคียงกัน
+ *   ตัวอักษรที่ต่างกันไฮไลต์ (เช่น O กับ 0 ในเที่ยวเรือ · เลขตู้ที่อีกฝั่งไม่มี) + คำอธิบายว่าต่างกันอย่างไร
+ * ปุ่ม Export Excel = /api/sheet-audit/export (ตรวจใหม่ตอนดาวน์โหลด · รูปแบบเดียวกับตารางนี้ — lib/sheet-audit/xlsx.ts)
  */
 
-/** ลำดับ + ชื่อช่อง ตามหัวคอลัมน์ของชีต */
-const FIELDS: [string, string][] = [
-  ['bl', 'เลข BL'], ['containers', 'เลขตู้'], ['quantity', 'จำนวนตู้ (CON)'], ['eta', 'ETA'], ['shipline', 'SHIPLINE'], ['vessel', 'VESSEL'],
-  ['shipper', 'SHIPPER'], ['port', 'PORT'], ['unit', 'UNIT'], ['weight', 'WEIGHT'], ['kind', 'ประเภท'], ['customer', 'CUSTOMER'], ['notify', 'NOTIFY'],
-];
-const LABEL = Object.fromEntries(FIELDS);
-const SOURCE_SHORT: Record<string, string> = { 'MAESOT FREEZONE': 'MSFZ', TRANSIT: 'TRANSIT' };
-const short = (s: string) => SOURCE_SHORT[s] ?? s;
-const dmy = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso);
 const key = (s: string) => s.toUpperCase().replace(/\s+/g, '');
 /** ตารางยาวมาก (แถวชีตที่ไม่มีงานมีเป็นพัน) — แสดงทีละช่วง ค้นหาแล้วจะเจอทั้งหมด */
 const PAGE = 300;
 
 const MONO: CSSProperties = { fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12 };
 const MARK: CSSProperties = { background: '#ffe066', color: '#1d2935', borderRadius: 2, padding: '0 1px' };
-const WRAP: CSSProperties = { whiteSpace: 'normal', minWidth: 320 };
+const MARK_BAD: CSSProperties = { ...MARK, background: '#ffd0d0', color: '#a40000', fontWeight: 700 };
+/** สีประจำระบบ — ใช้เหมือนกันในไฟล์ Excel */
+const KOLA_HEAD: CSSProperties = { background: '#1f5fa8' }, SHEET_HEAD: CSSProperties = { background: '#1e7b4a' };
+/** ช่องของแต่ละจุดที่ไม่ตรง — ล้างกฎของ table.data (ตัดข้อความ / จัดกลาง / สีจางของช่องแรก) */
+const CELL: CSSProperties = { whiteSpace: 'normal', maxWidth: 'none', overflow: 'visible', verticalAlign: 'top', textAlign: 'left', color: 'inherit' };
+const VALUE: CSSProperties = { ...CELL, background: '#fffbe8', minWidth: 200, wordBreak: 'break-word' };
+const TOP: CSSProperties = { verticalAlign: 'top' };
+/** เส้นคั่นระหว่างงาน */
+const FIRST: CSSProperties = { borderTop: '2px solid #9aa9b5' };
 
-/** ค่าของฝั่งหนึ่ง โดยไฮไลต์ช่วงกลางที่ต่างจากอีกฝั่ง (ตัดหัว-ท้ายที่เหมือนกันออก) */
-function Val({ v, other, field }: { v: string; other: string; field: string }) {
-  if (!v) return <span className="muted">(ว่าง)</span>;
-  const text = field === 'eta' ? dmy(v) : v, against = field === 'eta' ? dmy(other) : other;
-  if (!against) return <span style={MONO}>{text}</span>;
-  let a = 0;
-  while (a < text.length && a < against.length && text[a] === against[a]) a += 1;
-  let b = 0;
-  while (b < text.length - a && b < against.length - a && text[text.length - 1 - b] === against[against.length - 1 - b]) b += 1;
-  const mid = text.slice(a, text.length - b);
-  return <span style={MONO}>{text.slice(0, a)}{mid && <mark style={MARK}>{mid}</mark>}{text.slice(text.length - b)}</span>;
+/** ค่าของฝั่งหนึ่ง — เน้นส่วนที่ต่างจากอีกฝั่ง · ว่าง = จุดผิดเอง (สีแดง) */
+function Val({ d, side }: { d: AuditDiff; side: 'kola' | 'sheet' }) {
+  const parts = diffParts(d, side);
+  if (!parts.length) return <mark style={MARK_BAD}>(ว่าง)</mark>;
+  return <span style={MONO}>{parts.map((p, i) => (p.mark ? <mark key={i} style={MARK}>{p.text}</mark> : <Fragment key={i}>{p.text}</Fragment>))}</span>;
 }
 
 type View = 'diff' | 'missing' | 'match' | 'all' | 'orphans';
@@ -103,6 +101,9 @@ export function SheetAudit({ data }: { data: SheetAuditData }) {
       <div className="toolbar">
         <input type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} aria-label="ค้นหา"
           placeholder={view === 'orphans' ? 'ค้นหา BL / ชิปเปอร์ / เลขตู้' : 'ค้นหา เลขงาน / BL'} />
+        <a className="button" href="/api/sheet-audit/export" title="ดาวน์โหลดผลการเทียบทั้งหมดเป็น Excel (ตรวจใหม่ตอนกด) — จุดที่ไม่ตรง · สรุป · ไม่พบในชีต · แถวในชีตที่ไม่มีงาน">
+          ⬇ Export Excel
+        </a>
       </div>
 
       {view === 'orphans' ? (
@@ -137,37 +138,56 @@ export function SheetAudit({ data }: { data: SheetAuditData }) {
           <p className="muted" style={{ margin: '0 0 8px' }}>{items.length.toLocaleString('en-US')} งาน{field ? ` · ช่อง ${LABEL[field]} ไม่ตรง` : ''}</p>
           <div className="table-wrap">
             <table className="data">
-              <thead><tr><th className="col-no">#</th><th>เลขงาน</th><th>เลข BL</th><th>ETA (KOLA)</th><th>ผล</th><th>ช่องที่ไม่ตรง — KOLA เทียบกับชีต</th><th>แถวในชีต</th></tr></thead>
+              <thead><tr>
+                <th className="col-no">#</th><th>เลขงาน</th><th>เลข BL</th><th>ผล</th><th>ช่องที่ไม่ตรง</th>
+                <th style={KOLA_HEAD}>ERP KOLA</th><th style={SHEET_HEAD}>ชีต Transport Request</th><th>ต่างกันอย่างไร</th>
+              </tr></thead>
               <tbody>
-                {items.length === 0 && <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24 }} className="muted">ไม่มีรายการ</td></tr>}
-                {items.slice(0, limit).map((it, i) => (
-                  <tr key={it.jobId}>
-                    <td className="col-no">{i + 1}</td>
-                    <td><Link className="cell-link" href={`/job/${it.jobId}`} prefetch={false}>{it.jobNo}</Link></td>
-                    <td><b>{it.bl || '-'}</b></td>
-                    <td>{dmy(it.eta)}</td>
-                    <td>
-                      {it.status === 'diff' && <span className="badge rejected">ไม่ตรง {it.diffs.length} ช่อง</span>}
-                      {it.status === 'missing' && <span className="badge pending">ไม่พบในชีต</span>}
-                      {it.status === 'match' && <span className="badge approved">ตรงกัน</span>}
-                    </td>
-                    <td style={WRAP}>
-                      {it.status === 'missing' && <span className="muted">ไม่มีแถวไหนในชีตทั้ง 2 ไฟล์ที่ใช้เลข BL นี้</span>}
-                      {it.diffs.filter((d) => !field || d.field === field).map((d) => (
-                        <div key={d.field} style={{ padding: '2px 0' }}>
-                          <b>{LABEL[d.field] ?? d.field}</b>{' '}
-                          <span className="muted">KOLA</span> <Val v={d.kola} other={d.sheet} field={d.field} />{' '}
-                          <span className="muted">· ชีต</span> <Val v={d.sheet} other={d.kola} field={d.field} />
-                          {d.detail && <div className="muted" style={{ fontSize: 12 }}>{d.detail}</div>}
-                        </div>
-                      ))}
-                    </td>
-                    <td>
-                      {it.sheetRow ? <a href={rowLink(it.tab, it.sheetRow)} target="_blank" rel="noreferrer">{short(it.tab)} แถว {it.sheetRow}</a> : '-'}
-                      {it.sheetRows > 1 && <div className="muted" style={{ fontSize: 12 }}>BL นี้มี {it.sheetRows} แถวในชีต</div>}
-                    </td>
-                  </tr>
-                ))}
+                {items.length === 0 && <tr><td colSpan={8} style={{ textAlign: 'center', padding: 24 }} className="muted">ไม่มีรายการ</td></tr>}
+                {items.slice(0, limit).map((it, i) => {
+                  const diffs = it.diffs.filter((d) => !field || d.field === field);
+                  const span = Math.max(1, diffs.length);
+                  // ช่องของงาน (เลขงาน / BL / ผล) คร่อมทุกบรรทัดของงานนั้น
+                  const job = (
+                    <>
+                      <td className="col-no" rowSpan={span} style={{ ...TOP, ...FIRST }}>{i + 1}</td>
+                      <td rowSpan={span} style={{ ...TOP, ...FIRST }}><Link className="cell-link" href={`/job/${it.jobId}`} prefetch={false}>{it.jobNo}</Link></td>
+                      <td rowSpan={span} style={{ ...TOP, ...FIRST, maxWidth: 'none' }}>
+                        <b>{it.bl || '-'}</b>
+                        {it.eta && <div className="muted" style={{ fontSize: 12 }}>ETA {dmy(it.eta)}</div>}
+                      </td>
+                      <td rowSpan={span} style={{ ...TOP, ...FIRST, maxWidth: 'none' }}>
+                        {it.status === 'diff' && <span className="badge rejected">ไม่ตรง {it.diffs.length} จุด</span>}
+                        {it.status === 'missing' && <span className="badge pending">ไม่พบในชีต</span>}
+                        {it.status === 'match' && <span className="badge approved">ตรงกัน</span>}
+                        {it.sheetRow && <div style={{ fontSize: 12, marginTop: 3 }}><a href={rowLink(it.tab, it.sheetRow)} target="_blank" rel="noreferrer">{short(it.tab)} แถว {it.sheetRow}</a></div>}
+                        {it.sheetRows > 1 && <div className="muted" style={{ fontSize: 12 }}>BL นี้มี {it.sheetRows} แถวในชีต</div>}
+                      </td>
+                    </>
+                  );
+                  if (!diffs.length) {
+                    return (
+                      <tr key={it.jobId}>
+                        {job}
+                        <td colSpan={4} className="muted" style={{ ...CELL, ...FIRST, color: undefined }}>
+                          {it.status === 'missing' ? 'ไม่มีแถวไหนในชีตทั้ง 2 ไฟล์ที่ใช้เลข BL นี้' : 'ตรงกันทุกช่อง'}
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return diffs.map((d, k) => {
+                    const edge = k ? {} : FIRST;
+                    return (
+                      <tr key={`${it.jobId}-${d.field}`}>
+                        {k === 0 && job}
+                        <td style={{ ...CELL, ...edge, whiteSpace: 'nowrap' }}><b>{LABEL[d.field] ?? d.field}</b></td>
+                        <td style={{ ...VALUE, ...edge }}><Val d={d} side="kola" /></td>
+                        <td style={{ ...VALUE, ...edge }}><Val d={d} side="sheet" /></td>
+                        <td className="muted" style={{ ...CELL, ...edge, color: undefined, fontSize: 12, minWidth: 180 }}>{explainDiff(d)}</td>
+                      </tr>
+                    );
+                  });
+                })}
               </tbody>
             </table>
           </div>
