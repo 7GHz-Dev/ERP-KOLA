@@ -16,9 +16,9 @@ export type TrRow = {
   port: string;
   /** ไฟล์งานใน SHIPME (MAESOT FREEZONE / TRANSIT) — ว่าง = เดาจากคอลัมน์ ประเภท (sourceOf) */
   source?: string;
-  /** คอลัมน์ CUSTOMER ของชีต (คนละคอลัมน์กับ SHIPPER) — เมนูทดสอบส่งแพลนส่งเป็น PIC ให้ ERP TTN · SHIPME ไม่ใช้ */
+  /** คอลัมน์ CUSTOMER ของชีต (คนละคอลัมน์กับ SHIPPER) — ส่งเป็น PIC ให้ ERP TTN · SHIPME ไม่ใช้ · undefined = ที่มาไม่มีคอลัมน์นี้ */
   sheetCustomer?: string;
-  /** คอลัมน์ WEIGHT ของชีต = น้ำหนักรวมของ BL (กก.) — เมนูทดสอบส่งแพลนส่งเป็น Cargo Weight ให้ ERP TTN · SHIPME ไม่ใช้ */
+  /** คอลัมน์ WEIGHT ของชีต = น้ำหนักรวมของ BL (กก.) — ส่งเป็น Cargo Weight ให้ ERP TTN · SHIPME ไม่ใช้ · undefined = ที่มาไม่มีคอลัมน์นี้ */
   weightKg?: number | null;
 };
 export type JobLite = {
@@ -168,7 +168,10 @@ function rowsFromTable(raw: string[][], notify?: string): TrRow[] {
       line: out.length + 1, eta: toIsoDate(get('eta')), kind: str(get('kind'), 40), transportDate: toIsoDate(get('transportDate')),
       customer: str(get('customer')), quantity: intOf(get('quantity')), bl: str(get('bl'), 120),
       containers: splitContainers(get('containers')), vessel: str(get('vessel'), 80), vesselName: str(get('vesselName'), 120),
-      port: str(get('port'), 60), sheetCustomer: str(get('sheetCustomer')), weightKg: kgOf(get('weightKg')),
+      port: str(get('port'), 60),
+      // ไม่มีคอลัมน์ในตาราง = ไม่รู้ค่า (undefined) — ต่างจากช่องว่าง: ไม่นับเป็นการแก้ และไม่ทับค่าที่ส่งไปแล้ว
+      ...(map.has('sheetCustomer') ? { sheetCustomer: str(get('sheetCustomer')) } : {}),
+      ...(map.has('weightKg') ? { weightKg: kgOf(get('weightKg')) } : {}),
     });
   }
   return out;

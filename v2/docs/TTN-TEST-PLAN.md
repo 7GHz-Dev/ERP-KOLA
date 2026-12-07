@@ -30,6 +30,19 @@
 ชีตไม่มีน้ำหนัก: แถวจากงาน KOLA ใช้น้ำหนักของตู้ใน KOLA (ถ้ามี) · การสั่งลากจริง (`/nam/haul`) ยังไม่ส่ง `pic` และยังส่งน้ำหนักของตู้ตามเดิม
 ฝั่ง TTN ใส่ Service Type = Import Cons · Description = Used car · Customer Name = KOLA SHIPPING · Origin = LCH ให้งานจาก KOLA เองทุกงาน
 
+## สองทางที่งานทดสอบไป ERP TTN (ตั้งแต่ 7 ธ.ค. 69)
+
+| | เมนูนี้ `/nam/ttn-test` | เมนู ส่ง Transport Request `/nam/transport-request` |
+|---|---|---|
+| ใช้เมื่อ | ลองส่ง / ส่งซ้ำเฉพาะแถวที่ติ๊ก | ส่งแพลนประจำวัน — กดครั้งเดียวไปทั้ง SHIPME และ TTN |
+| มีผลที่ TTN | **ทันที** (`kola_receive_plan`) | เมื่อ Sale KOLA กด **รับทราบ** (`kola_receive_round` → `kola_round_ack`) |
+| เพิ่ม / ลดแพลนภายหลัง | ไม่ตาม — เมนูนี้ไม่จำว่าเคยส่งอะไร ลดงานต้องยกเลิกที่ TTN เอง | ตามให้เอง: BL / ตู้ที่ลดออก = ยกเลิกงานที่ TTN เมื่อรับทราบ |
+| KOLA บันทึก | ไม่บันทึก | รอบการส่ง (`transport_rounds`) + สถานะรับทราบ |
+| LINE | ไม่แจ้ง | แจ้งกลุ่มแพลนลากตู้ |
+
+ทั้งสองทางสร้างแถวด้วยตัวเดียวกัน (`src/lib/ttn-plan-rows.ts`) จึงได้ `source_ref` `KTEST-…` ตัวเดียวกัน — ส่งจากทางไหนก็เป็นงานทดสอบงานเดิมที่ TTN ไม่เกิดงานซ้ำ
+รายละเอียดรอบการส่ง: [`SHIPME-TRANSPORT-REQUEST.md`](SHIPME-TRANSPORT-REQUEST.md) หัวข้อ "รอบการส่ง + ปลายทางรับทราบ"
+
 ## ไม่รบกวนระบบหลัก
 
 | | สั่งลากจริง (`/nam/haul`) | ทดสอบ (`/nam/ttn-test`) |
@@ -48,7 +61,8 @@
 ## โค้ด
 
 - `src/lib/ttn-test-row.ts` — ทำเครื่องหมายแถวทดสอบ + สร้างแถวจากข้อมูลชีต (ทดสอบ: `npx tsx scripts/test-ttn-test.ts`)
-- `src/lib/ttn.ts` — `sendTtnTestRows()` · `ttnRows(ids, testDate)` · ส่วนเรียก TTN ใช้ร่วมกับ `pushToTtn()` (`sendRows`)
+- `src/lib/ttn-plan-rows.ts` — แถวชีต (จับคู่งาน KOLA แล้ว) → แถวที่ส่ง TTN ตู้ละแถว · ใช้ร่วมกับรอบการส่งของเมนู ส่ง Transport Request
+- `src/lib/ttn.ts` — `sendTtnTestRows()` · `ttnRows(ids, testDate)` · ส่วนเรียก TTN ใช้ร่วมกับ `pushToTtn()` (`sendRows` · `ttnRpc`) · `sendTtnRound()` / `ttnRoundStatus()` ของรอบการส่ง
 - `src/lib/transport-request/sheet.ts` — อ่านชีต Transport Request (ย้ายมาจาก `actions/transport-request.ts` ใช้ร่วมกับเมนู SHIPME)
 - `src/lib/actions/ttn-test.ts` — action `loadTtnTestSheet` / `sendTtnTestSheet`
 - `src/components/TtnTestImport.tsx` · `src/app/(app)/nam/ttn-test/page.tsx` — หน้า · เมนูใน `src/app/(app)/layout.tsx`
@@ -56,4 +70,4 @@
 ## ถอดออกเมื่อเลิกทดสอบ
 
 ลบหน้า `nam/ttn-test` · `components/TtnTestImport.tsx` · `actions/ttn-test.ts` · `ttn-test-row.ts` · `scripts/test-ttn-test.ts` · เมนูใน `layout.tsx` · `sendTtnTestRows` และพารามิเตอร์ `testDate` ใน `ttn.ts` · เอกสารนี้
-(`transport-request/sheet.ts` เก็บไว้ — เมนู SHIPME ใช้อยู่)
+(`transport-request/sheet.ts` · `ttn-plan-rows.ts` · `ttnTestRow` เก็บไว้ — รอบการส่งของเมนู ส่ง Transport Request ใช้อยู่ · เมื่อเลิกส่งเป็นงานทดสอบให้เปลี่ยนที่ `round-send.ts` `buildTtnOps`)

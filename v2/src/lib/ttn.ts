@@ -90,21 +90,23 @@ export async function ttnRows(containerIds: string[], testDate?: string): Promis
 
 export type TtnResult = { ok: true; inserted: number; updated: number; locked: number } | { ok: false; error: string };
 
-/** เรียกช่องรับแพลนของ TTN ด้วยแถวที่ load คืนมา — ไม่ throw และไม่เขียนฐานข้อมูล */
-async function sendRows(load: () => Promise<TtnRow[]>): Promise<TtnResult> {
+/**
+ * เรียก RPC ของ ERP TTN (ฟังก์ชัน kola_* รับคีย์ลับใน p_key) — ไม่ throw
+ * missing = ข้อความเมื่อ TTN ยังไม่มีฟังก์ชันนี้ (ยังไม่ได้รัน migration ฝั่ง TTN)
+ */
+export async function ttnRpc<T>(fn: string, args: Record<string, unknown>, missing: string): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
   if (!ttnConfigured()) {
     return { ok: false, error: 'ยังไม่ได้ตั้งค่าการเชื่อม ERP TTN (TTN_SUPABASE_URL / TTN_SUPABASE_ANON_KEY / TTN_INBOUND_KEY)' };
   }
   try {
-    const rows = await load();
-    const res = await fetch(`${process.env.TTN_SUPABASE_URL!.replace(/\/$/, '')}/rest/v1/rpc/kola_receive_plan`, {
+    const res = await fetch(`${process.env.TTN_SUPABASE_URL!.replace(/\/$/, '')}/rest/v1/rpc/${fn}`, {
       method: 'POST',
       headers: {
         apikey: process.env.TTN_SUPABASE_ANON_KEY!,
         authorization: `Bearer ${process.env.TTN_SUPABASE_ANON_KEY!}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ p_key: process.env.TTN_INBOUND_KEY, p_rows: rows }),
+      body: JSON.stringify({ p_key: process.env.TTN_INBOUND_KEY, ...args }),
       signal: AbortSignal.timeout(20_000),
       cache: 'no-store',
     });
@@ -112,13 +114,38 @@ async function sendRows(load: () => Promise<TtnRow[]>): Promise<TtnResult> {
     if (!res.ok) {
       let msg = text.slice(0, 200);
       try { msg = (JSON.parse(text) as { message?: string }).message ?? msg; } catch { /* ข้อความดิบ */ }
-      return { ok: false, error: res.status === 404 ? 'ERP TTN ยังไม่มีช่องรับแพลน (ยังไม่ได้รัน migration kola_inbound)' : `ERP TTN ตอบ ${res.status}: ${msg}` };
+      return { ok: false, error: res.status === 404 ? missing : `ERP TTN ตอบ ${res.status}: ${msg}` };
     }
-    const body = JSON.parse(text) as { inserted?: number; updated?: number; locked?: number };
-    return { ok: true, inserted: body.inserted ?? 0, updated: body.updated ?? 0, locked: body.locked ?? 0 };
+    return { ok: true, data: JSON.parse(text) as T };
   } catch (e) {
     return { ok: false, error: `ติดต่อ ERP TTN ไม่ได้: ${e instanceof Error ? e.message : String(e)}` };
   }
+}
+
+/** เรียกช่องรับแพลนของ TTN ด้วยแถวที่ load คืนมา — ไม่ throw และไม่เขียนฐานข้อมูล */
+async function sendRows(load: () => Promise<TtnRow[]>): Promise<TtnResult> {
+  let rows: TtnRow[];
+  try { rows = await load(); } catch (e) {
+    return { ok: false, error: `ติดต่อ ERP TTN ไม่ได้: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  const res = await ttnRpc<{ inserted?: number; updated?: number; locked?: number }>('kola_receive_plan', { p_rows: rows },
+    'ERP TTN ยังไม่มีช่องรับแพลน (ยังไม่ได้รัน migration kola_inbound)');
+  if (!res.ok) return res;
+  return { ok: true, inserted: res.data.inserted ?? 0, updated: res.data.updated ?? 0, locked: res.data.locked ?? 0 };
+}
+
+const ROUND_MISSING = 'ERP TTN ยังไม่มีช่องรับรอบการส่ง (ยังไม่ได้รัน migration kola_rounds)';
+
+/** ส่งรอบการส่งไปรอที่ ERP TTN (ยังไม่เปลี่ยนงานที่ TTN จนกว่า Sale KOLA กดรับทราบ) — คืนสถานะของรอบที่ TTN */
+export async function sendTtnRound(round: { id: string; sent_at: string; sent_by: string; ops: unknown[] }) {
+  return ttnRpc<{ status: string }>('kola_receive_round', { p_round: round }, ROUND_MISSING);
+}
+
+export type TtnRoundStatus = { id: string; status: string; acked_at: string | null; acked_by: string | null; summary: string | null };
+
+/** สถานะรับทราบของรอบที่ส่งไป ERP TTN */
+export async function ttnRoundStatus(ids: string[]) {
+  return ttnRpc<TtnRoundStatus[]>('kola_round_status', { p_ids: ids }, ROUND_MISSING);
 }
 
 /**

@@ -1,11 +1,8 @@
 'use server';
 
-import { inArray } from 'drizzle-orm';
-import { db } from '@/db';
-import { containers } from '@/db/schema';
 import { requireUser } from '@/lib/auth';
-import { sendTtnTestRows, ttnConfigured, ttnRows, type TtnRow } from '@/lib/ttn';
-import { sheetTtnRows, sheetValuesForTtn } from '@/lib/ttn-test-row';
+import { sendTtnTestRows, ttnConfigured, type TtnRow } from '@/lib/ttn';
+import { ttnRowsForSheetRows } from '@/lib/ttn-plan-rows';
 import { jobsByBlKeys } from '@/lib/transport-request/jobs';
 import {
   blCandidates, findJob, keyOf, mergeWithJob, sourceOf, toIsoDate, TR_SOURCES, type TrPreviewRow, type TrRow,
@@ -95,36 +92,15 @@ export async function sendTtnTestSheet(input: TrRow[]): Promise<
   if (!rows.length) return fail('ยังไม่ได้เลือกแถว');
   const merged = await mergeAll(rows);
 
-  // ตู้ของงาน KOLA ที่จับคู่ได้ (id ตู้ → ใช้ดึงข้อมูลประกอบแบบเดียวกับการสั่งลากจริง)
-  const jobIds = [...new Set(merged.flatMap((r) => (r.jobId ? [r.jobId] : [])))];
-  const boxes = jobIds.length
-    ? await db.select({ id: containers.id, jobId: containers.jobId }).from(containers).where(inArray(containers.jobId, jobIds))
-    : [];
-  const boxIdsOf = new Map<string, string[]>();
-  for (const b of boxes) boxIdsOf.set(b.jobId, [...(boxIdsOf.get(b.jobId) ?? []), b.id]);
-
-  const out: TtnRow[] = [];
-  const skipped: TtnTestSkip[] = [];
-  let sentRows = 0;
-  const doneJobs = new Set<string>();
+  let built: Awaited<ReturnType<typeof ttnRowsForSheetRows>>;
   try {
-    for (const r of merged) {
-      const skip = (reason: string) => skipped.push({ line: r.line, bl: r.bl, reason });
-      if (!r.transportDate) { skip('ไม่มีวันที่ TRANSPORT'); continue; }
-      if (!r.bl) { skip('ไม่มีเลข BL'); continue; }
-      if (r.jobId && doneJobs.has(r.jobId)) { skip('งาน KOLA เดียวกับแถวก่อนหน้า (ส่งไปแล้วในรอบนี้)'); continue; }
-      const ids = r.jobId ? boxIdsOf.get(r.jobId) ?? [] : [];
-      // แถวจากงาน KOLA ก็ใช้ CUSTOMER / WEIGHT ของชีต (PIC · น้ำหนักรวม) — sheetTtnRows ใส่ให้เองอยู่แล้ว
-      const fromJob = ids.length ? (await ttnRows(ids, r.transportDate)).map((x) => ({ ...x, ...sheetValuesForTtn(r) })) : [];
-      const built = fromJob.length ? fromJob : sheetTtnRows(r, r.jobNo);
-      if (!built.length) { skip(r.jobId ? 'งาน KOLA และชีตยังไม่มีเลขตู้' : 'ไม่พบใน KOLA และชีตไม่มีเลขตู้'); continue; }
-      if (r.jobId) doneJobs.add(r.jobId);
-      out.push(...built);
-      sentRows += 1;
-    }
+    built = await ttnRowsForSheetRows(merged);
   } catch (e) {
     return fail(`อ่านข้อมูลงาน KOLA ไม่ได้: ${e instanceof Error ? e.message : String(e)}`);
   }
+  const out: TtnRow[] = [...built.byLine.values()].flat();
+  const skipped: TtnTestSkip[] = built.skipped;
+  const sentRows = built.byLine.size;
   if (!out.length) return fail(`ไม่มีแถวที่ส่งได้ — ${skipped.map((s) => `แถว ${s.line}: ${s.reason}`).join(' · ')}`);
 
   const res = await sendTtnTestRows(out);

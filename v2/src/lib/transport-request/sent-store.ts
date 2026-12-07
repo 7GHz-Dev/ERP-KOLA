@@ -1,10 +1,11 @@
 import { desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { jobs, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
+import { jobs, shipmeTransportChanges, shipmeTransportSent, transportRounds } from '@/db/schema';
 import { newId } from '@/lib/actions/common';
 import { boardDays, type BoardDay } from './board';
 import { keyOf, type TrPreviewRow } from './parse';
-import type { Change, FieldDiff, SentRow } from './sent';
+import type { ShipmeOp, TtnOp } from './rounds';
+import { sheetCustomerText, weightText, type Change, type FieldDiff, type SentRow } from './sent';
 
 /**
  * สำเนาสิ่งที่ส่งไปตารางขนส่ง SHIPME + ประวัติ (shipme_transport_sent / shipme_transport_changes)
@@ -19,6 +20,7 @@ function toSent(r: SentDb): SentRow {
   return {
     blKey: r.blKey, bl: r.bl, source: r.source, transportDate: r.transportDate, eta: r.eta, customer: r.customer,
     containers, quantity: r.quantity, vessel: r.vessel, vesselName: r.vesselName, port: r.port, jobId: r.jobId,
+    sheetCustomer: r.sheetCustomer, weightKg: r.weightKg,
     sentAt: r.sentAt.toISOString(), sentBy: r.sentBy,
   };
 }
@@ -37,8 +39,13 @@ export async function sentOnDate(date: string): Promise<SentRow[]> {
   return rows.map(toSent);
 }
 
-/** อัปเดตสำเนา + เขียนประวัติใน transaction เดียว — คืน batchId (ไม่มีรายการ = '') */
-export async function recordChanges(changes: Change[], merged: TrPreviewRow[], by: string): Promise<string> {
+/**
+ * บันทึกรอบการส่ง 1 รอบใน transaction เดียว — อัปเดตสำเนาแพลนของ KOLA + ประวัติ + รายการที่ส่งให้ปลายทาง (transport_rounds)
+ * คืน batchId (ไม่มีรายการ = '') · round.shipme / round.ttn ว่าง = รอบนี้ไม่มีอะไรให้ปลายทางนั้น (สถานะ none)
+ * KOLA เป็นหลัก: บันทึกก่อนแล้วจึงส่ง (round-store.ts deliverQueued) — ส่งไม่ถึงยังส่งใหม่ได้จากสิ่งที่บันทึกไว้
+ */
+export async function recordChanges(changes: Change[], merged: TrPreviewRow[], by: string,
+  round: { shipme: ShipmeOp[]; ttn: TtnOp[] } = { shipme: [], ttn: [] }): Promise<string> {
   if (!changes.length) return '';
   const batchId = newId('TRB');
   const byKey = new Map(merged.map((r) => [keyOf(r.bl), r]));
@@ -50,10 +57,19 @@ export async function recordChanges(changes: Change[], merged: TrPreviewRow[], b
       } else {
         const r = byKey.get(c.blKey);
         if (!r) continue;
+        if (c.prevBlKey && c.prevBlKey !== c.blKey) {
+          await tx.delete(shipmeTransportSent).where(eq(shipmeTransportSent.blKey, c.prevBlKey));
+          // ประวัติเดิมของ BL นี้ = BL ใหม่ ลิงก์ตารางคัดลอกที่ส่งไปแล้ว (/tr/<batch>) จะแสดงเลขที่ถูก ไม่ขึ้นเป็นยกเลิก
+          await tx.update(shipmeTransportChanges).set({ bl: r.bl })
+            .where(sql`upper(regexp_replace(${shipmeTransportChanges.bl}, '[^A-Za-z0-9]', '', 'g')) = ${c.prevBlKey}`);
+        }
+        // CUSTOMER / WEIGHT: ที่มาไม่มีคอลัมน์ (undefined) = คงค่าที่จำไว้
+        const sc = sheetCustomerText(r.sheetCustomer), kg = weightText(r.weightKg);
         const values = {
           bl: r.bl, source: r.source ?? '', transportDate: r.transportDate, eta: r.eta ?? '', customer: r.customer ?? '',
           containers: JSON.stringify(r.containers.map(keyOf).filter(Boolean)), quantity: r.quantity || 0,
           vessel: r.vessel ?? '', vesselName: r.vesselName ?? '', port: r.port ?? '', jobId: r.jobId, sentAt: at, sentBy: by,
+          ...(sc !== undefined ? { sheetCustomer: sc } : {}), ...(kg !== undefined ? { weightKg: kg } : {}),
         };
         await tx.insert(shipmeTransportSent).values({ blKey: c.blKey, ...values })
           .onConflictDoUpdate({ target: shipmeTransportSent.blKey, set: values });
@@ -63,6 +79,10 @@ export async function recordChanges(changes: Change[], merged: TrPreviewRow[], b
         transportDate: c.transportDate, fromDate: c.fromDate, fields: JSON.stringify(c.fields),
       });
     }
+    await tx.insert(transportRounds).values({
+      batchId, at, by, shipmeOps: JSON.stringify(round.shipme), ttnOps: JSON.stringify(round.ttn),
+      shipmeState: round.shipme.length ? 'queued' : 'none', ttnState: round.ttn.length ? 'queued' : 'none',
+    });
   });
   return batchId;
 }

@@ -1,17 +1,20 @@
 import { keyOf, type TrPreviewRow, type TrRow } from './parse';
 
 /**
- * สถานะ "ส่ง SHIPME แล้ว" + แก้ไขหลังส่ง — ฟังก์ชันล้วน (ไม่แตะฐานข้อมูล / SHIPME / LINE)
+ * แพลนลากตู้ที่ KOLA ส่งแล้ว + แก้ไขหลังส่ง — ฟังก์ชันล้วน (ไม่แตะฐานข้อมูล / SHIPME / TTN / LINE)
  * สเปก: docs/superpowers/specs/2026-12-02-transport-request-sent-status-and-edits-design.md (root ของ repo)
  *
- * KOLA เก็บสำเนาสิ่งที่ส่งไปล่าสุดของแต่ละ BL (shipme_transport_sent) แล้วเทียบกับแถวในหน้า
+ * KOLA เป็นหลัก: เก็บสำเนาแพลนล่าสุดของแต่ละ BL (shipme_transport_sent) แล้วเทียบกับแถวในหน้า
  *   ตัวตนของงาน = BL (keyOf) · BL เดิมต่างวัน TRANSPORT = ย้ายวัน ไม่ใช่งานใหม่
  *   เทียบค่าหลังจับคู่งาน KOLA แล้ว (mergeWithJob) · ตู้เทียบเป็นเซต ไม่สนลำดับ
+ * สิ่งที่ต่าง = "รอบการส่ง" 1 รอบ ไปรอที่ SHIPME / TTN จนปลายทางกดรับทราบ (rounds.ts · docs/SHIPME-TRANSPORT-REQUEST.md)
  */
 
 export type SentRow = {
   blKey: string; bl: string; source: string; transportDate: string; eta: string; customer: string;
   containers: string[]; quantity: number; vessel: string; vesselName: string; port: string; jobId: string | null;
+  /** คอลัมน์ CUSTOMER / WEIGHT ของชีต (ไป ERP TTN) — null / ไม่มี = สำเนาเก่าที่ยังไม่เคยจำค่านี้ (ไม่นับเป็นการแก้) */
+  sheetCustomer?: string | null; weightKg?: string | null;
   sentAt: string; sentBy: string;
 };
 export type FieldDiff = Record<string, [before: string, after: string]>;
@@ -27,9 +30,18 @@ export const FIELD_LABEL: Record<string, string> = {
   bl: 'เลข BL',
   transportDate: 'วันที่ TRANSPORT', source: 'ไฟล์งาน', containers: 'ตู้', quantity: 'จำนวนตู้', eta: 'ETA',
   port: 'ท่า', customer: 'ชิปเปอร์', vessel: 'สายเรือ', vesselName: 'เรือ',
+  sheetCustomer: 'CUSTOMER', weightKg: 'WEIGHT',
 };
 
 const boxesText = (list: string[]) => [...new Set(list.map(keyOf).filter(Boolean))].sort().join(', ');
+
+/** คอลัมน์ CUSTOMER / WEIGHT ของชีตในรูปข้อความที่เก็บในสำเนา — undefined = ที่มาไม่มีคอลัมน์นี้ (ไม่รู้ค่า) */
+export const sheetCustomerText = (v: string | null | undefined) => (v == null ? undefined : v.replace(/\s+/g, ' ').trim());
+export const weightText = (v: number | string | null | undefined) => {
+  if (v === undefined) return undefined;
+  const n = Number(String(v ?? '').replace(/,/g, ''));
+  return Number.isFinite(n) && n > 0 ? String(n) : '';
+};
 
 /** ค่าของแถวในรูปข้อความ — ใช้เทียบและแสดง */
 function valuesOf(r: { source?: string; transportDate: string; eta: string; customer: string; containers: string[];
@@ -44,6 +56,12 @@ function valuesOf(r: { source?: string; transportDate: string; eta: string; cust
 export function compareRow(row: TrRow, sent: SentRow | undefined): RowState {
   if (!sent) return { kind: 'new' };
   const now = valuesOf(row), was = valuesOf(sent);
+  // CUSTOMER / WEIGHT เทียบเฉพาะเมื่อรู้ค่าทั้งสองฝั่ง (แถวจากรูป / สำเนาเก่าไม่มีค่านี้ — ไม่ใช่การแก้)
+  const extra: [string, string | undefined, string | null | undefined][] = [
+    ['sheetCustomer', sheetCustomerText(row.sheetCustomer), sent.sheetCustomer],
+    ['weightKg', weightText(row.weightKg), sent.weightKg],
+  ];
+  for (const [k, a, b] of extra) if (a !== undefined && b != null) { now[k] = a; was[k] = b; }
   const fields: FieldDiff = {};
   for (const k of Object.keys(FIELD_LABEL)) if (now[k] !== was[k]) fields[k] = [was[k], now[k]];
   if (fields.transportDate) return { kind: 'move', sent, fields };
@@ -96,6 +114,8 @@ export type Change = {
   transportDate: string; fromDate: string; fields: FieldDiff; boxes: number;
   /** ชิปเปอร์ / ท่า — ใช้ในข้อความ LINE (ประวัติเก่าไม่มี) */
   customer?: string; port?: string;
+  /** KOLA แก้เลข BL หลังส่ง (sync.ts) — คีย์ / เลข BL เดิมของสำเนา */
+  prevBlKey?: string; prevBl?: string;
 };
 export type Planned = {
   moves: { bl: string; fromDate: string; toDate: string }[];
@@ -104,8 +124,20 @@ export type Planned = {
   changes: Change[];
 };
 
+/** BL + วันลากเดียวกันซ้ำในรอบเดียว → แถวหลังเป็นข้อผิดพลาด (ปลายทางรับ BL ละแถวต่อวัน) */
+export function markDuplicates(rows: TrPreviewRow[]): TrPreviewRow[] {
+  const seen = new Set<string>();
+  return rows.map((r) => {
+    if (r.error) return r;
+    const k = `${keyOf(r.bl)}|${r.transportDate}`;
+    if (seen.has(k)) return { ...r, error: 'BL ซ้ำในรอบนี้ (วันเดียวกัน)' };
+    seen.add(k);
+    return r;
+  });
+}
+
 /**
- * แถวในหน้า (จับคู่งาน KOLA แล้ว) + สำเนา → สิ่งที่ต้องเรียก SHIPME
+ * แถวในหน้า (จับคู่งาน KOLA แล้ว) + สำเนา → รายการของรอบการส่ง
  *   แถวผิดพลาดไม่ส่ง · เหมือนเดิมไม่ส่ง · ย้ายวัน = ย้าย + ส่งแถวที่วันใหม่ด้วย (อัปเดตตู้ / ETA)
  *   BL ที่ขอลบ (removeKeys) ต้องอยู่ในสำเนา และไม่ถูกส่งรอบนี้
  */
@@ -140,19 +172,6 @@ export function planChanges(merged: TrPreviewRow[], sent: Map<string, SentRow>, 
   return out;
 }
 
-export type Outcome = {
-  pushedOk: Set<string>; movedOk: Set<string>; movedMissing: Set<string>; removedOk: Set<string>; removedMissing: Set<string>;
-};
-
-/** เฉพาะรายการที่ SHIPME ยืนยัน — ที่เหลือคงสถานะเดิมในหน้าให้ส่งใหม่ได้ */
-export function confirmedChanges(planned: Planned, o: Outcome): Change[] {
-  return planned.changes.filter((c) => {
-    if (c.action === 'remove') return o.removedOk.has(c.blKey) || o.removedMissing.has(c.blKey);
-    if (c.action === 'move') return (o.movedOk.has(c.blKey) || o.movedMissing.has(c.blKey)) && o.pushedOk.has(c.blKey);
-    return o.pushedOk.has(c.blKey);
-  });
-}
-
 // ---------------- ข้อความ LINE ----------------
 
 const MAX_LINES = 40;
@@ -175,7 +194,8 @@ export function fieldText(k: string, [before, after]: [string, string]): string 
     const detail = [...plus.map((x) => `+${x}`), ...minus.map((x) => `−${x}`)].join(' ');
     return `ตู้ ${a.length}→${b.length}${detail ? ` (${detail})` : ''}`;
   }
-  const show = (v: string) => (k === 'transportDate' || k === 'eta' ? dm(v) : SRC_SHORT[v] ?? (v || '-'));
+  const show = (v: string) => (k === 'transportDate' || k === 'eta' ? dm(v)
+    : k === 'weightKg' && v ? Number(v).toLocaleString('en-US') : SRC_SHORT[v] ?? (v || '-'));
   return `${FIELD_LABEL[k] ?? k} ${show(before)} → ${show(after)}`;
 }
 
@@ -203,13 +223,16 @@ const SECTIONS: [Change['action'], string][] = [['add', '🟢 งานใหม
  * หัวข้อบอกวันลากเมื่อทั้งชุดเป็นวันเดียว · link = หน้าตารางคัดลอกลงชีตของชุดนี้ (/tr/<batchId>)
  * board = หน้าแพลนรวมรายวัน (/tr/plan/<key>) — วันเดียวทั้งชุดลิงก์ไปที่วันนั้น
  * test = ปุ่มทดสอบส่งของ ADMIN — มีหัวบอกว่าไม่ใช่แพลนจริง
+ * waiting = ปลายทางที่ได้รับรอบนี้แล้ว รอกดรับทราบ (แพลนปลายทางเปลี่ยนเมื่อกดรับทราบ)
  */
-export function changeLineText(changes: Change[], meta: { at: Date; by: string; link?: string; board?: string; test?: boolean }): string {
+export function changeLineText(changes: Change[],
+  meta: { at: Date; by: string; link?: string; board?: string; test?: boolean; waiting?: string[] }): string {
   if (!changes.length) return '';
   const dates = [...new Set(changes.map((c) => c.transportDate))];
   const lines = ['🚚 แพลนลากตู้ KOLA — อัปเดต', `ส่งโดย ${meta.by} · ${bangkokStamp(meta.at)}`];
   if (meta.test) lines.unshift('🧪 ทดสอบส่งข้อความ — ไม่ใช่แพลนจริง ไม่ต้องดำเนินการ');
   if (dates.length === 1) lines.push(`วันลากตู้: ${dm(dates[0])}`);
+  if (meta.waiting?.length) lines.push(`⏳ รอกด "รับทราบ" ที่ ${meta.waiting.join(' · ')} เพื่อปรับแพลนตามนี้`);
   let shown = 0;
   for (const [action, label] of SECTIONS) {
     const list = changes.filter((c) => c.action === action);

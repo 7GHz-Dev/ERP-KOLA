@@ -1,17 +1,19 @@
 'use server';
 
 import { appOrigin } from '@/lib/app-origin';
-import { boardKey } from '@/lib/transport-request/board';
 import { requireActiveSession, requireUser } from '@/lib/auth';
 import { transportLineTarget } from '@/lib/line-accounts';
 import { pushToLine } from '@/lib/line-notify';
 import { shipmeCall } from '@/lib/shipme-client';
 import { aiConfigured, readTransportImage } from '@/lib/transport-request/ai-read';
 import { jobsByBlKeys, jobsByDeclarationNos } from '@/lib/transport-request/jobs';
+import { boardUrl, sendRound, type RoundSent } from '@/lib/transport-request/round-send';
+import { deliverQueued, refreshAcks, roundStatuses, waitingByBl } from '@/lib/transport-request/round-store';
+import type { Dest, RoundStatus } from '@/lib/transport-request/rounds';
 import {
-  changeLineText, compareRow, confirmedChanges, dm, goneRows, planChanges, type Change, type Gone, type Outcome, type RowState, type SentRow,
+  changeLineText, compareRow, goneRows, markDuplicates, planChanges, type Change, type Gone, type RowState, type SentRow,
 } from '@/lib/transport-request/sent';
-import { historyBatches, latestBatch, markLine, recordChanges, sentByKeys, sentOnDate, type HistoryBatch } from '@/lib/transport-request/sent-store';
+import { historyBatches, latestBatch, sentByKeys, sentOnDate, type HistoryBatch } from '@/lib/transport-request/sent-store';
 import { syncSentJobs } from '@/lib/transport-request/sync';
 import { bangkokDate, QUICK_DAYS, readSheetTab, SHEETS } from '@/lib/transport-request/sheet';
 import {
@@ -20,7 +22,7 @@ import {
 
 /**
  * เมนูชั่วคราวของ MAY — ส่ง Transport Request / ไฟล์ใบขน·E-Office ไป ERP SHIPME (docs/SHIPME-TRANSPORT-REQUEST.md)
- * KOLA ไม่เขียนอะไรลงฐานข้อมูลของตัวเอง — ข้อมูลทั้งหมดไปเก็บที่ SHIPME
+ * แพลนลากตู้: KOLA เป็นหลัก — กดส่ง 1 ครั้ง = 1 รอบ เก็บที่ KOLA แล้วไปรอที่ ERP SHIPME + ERP TTN จนปลายทางกดรับทราบ (transport-request/rounds.ts)
  * ทุก action คืน { ok:false, detail } แทนการ throw หน้าเว็บจะได้แสดงเหตุผลได้
  */
 type Fail = { ok: false; detail: string };
@@ -74,15 +76,17 @@ export type SheetDay = { label: string; date: string; bl: number; boxes: number 
 
 /**
  * แถวของทั้งสองชีตที่วันที่ TRANSPORT = date (ค่าเริ่มต้นวันนี้) + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน
- * ชีตหนึ่งอ่านไม่ได้ยังคืนของอีกชีต พร้อมบอกใน notes · อ่านอย่างเดียว — ส่งต่อด้วย "ตรวจกับ SHIPME" / "ส่งให้ SHIPME" ตามเดิม
+ * ชีตหนึ่งอ่านไม่ได้ยังคืนของอีกชีต พร้อมบอกใน notes · อ่านอย่างเดียว — ส่งต่อด้วย "ตรวจกับ SHIPME" / "ส่ง" ตามเดิม
+ * waiting = BL ที่ปลายทางยังไม่รับทราบ (ป้าย "รอรับทราบ")
  */
 export async function loadSheetTransport(date?: string): Promise<
-  { ok: true; date: string; rows: TrRow[]; days: SheetDay[]; totalKola: number; notes: string[]; states: Record<number, RowState>; gone: Gone[] } | Fail
+  { ok: true; date: string; rows: TrRow[]; days: SheetDay[]; totalKola: number; notes: string[]; states: Record<number, RowState>; gone: Gone[];
+    waiting: Record<string, Dest[]> } | Fail
 > {
   if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const want = date ? toIsoDate(date) : bangkokDate();
   if (!want) return fail('วันที่ไม่ถูกต้อง');
-  // ข้อมูล KOLA เป็นหลัก — BL ที่ส่งไปแล้วของวันนี้ ถ้างาน KOLA แก้ BL / ตู้ไปแล้ว ส่งตามให้ SHIPME ก่อนแสดง (กันตกหล่นจากหน้าที่ไม่ได้ผูก)
+  // ข้อมูล KOLA เป็นหลัก — BL ที่ส่งไปแล้วของวันนี้ ถ้างาน KOLA แก้ BL / ตู้ไปแล้ว ส่งรอบตามให้ปลายทางก่อนแสดง (กันตกหล่นจากหน้าที่ไม่ได้ผูก)
   await syncSentJobs({ date: want }, 'ERP KOLA (อัปเดตตามงาน)').catch(() => undefined);
   const tabs = await Promise.all(SHEETS.map(readSheetTab));
   const all = tabs.flatMap((t) => t.rows);
@@ -97,9 +101,11 @@ export async function loadSheetTransport(date?: string): Promise<
   // สถานะส่งแล้ว / ไม่อยู่ในชีตแล้ว — เฉพาะแท็บที่อ่านได้รอบนี้ (แท็บที่อ่านไม่ได้ไม่รู้ว่า BL ไหนหายไปจริง)
   const readTabs = tabs.map((t, i) => ({ t, source: SHEETS[i].source })).filter(({ t }) => !t.error);
   const merged = await mergeAll(rows);
-  const [sent, onDate] = await Promise.all([safeSentByKeys(merged.map((r) => r.bl)), sentOnDate(want).catch(() => [] as SentRow[])]);
+  const [sent, onDate, waiting] = await Promise.all([
+    safeSentByKeys(merged.map((r) => r.bl)), sentOnDate(want).catch(() => [] as SentRow[]), waitingByBl().catch(() => ({} as Record<string, Dest[]>)),
+  ]);
   const gone = goneRows(want, readTabs.map((x) => x.source), merged, onDate, readTabs.flatMap((x) => x.t.rows));
-  return { ok: true, date: want, rows, days, totalKola: all.length, notes, states: statesOf(merged, sent), gone };
+  return { ok: true, date: want, rows, days, totalKola: all.length, notes, states: statesOf(merged, sent), gone, waiting };
 }
 
 /** จับคู่งาน KOLA (BL / ตู้ของงานเป็นหลัก) */
@@ -123,18 +129,27 @@ type ShipmePreview = {
   committed: boolean;
 };
 
-/** ค่าที่หน้าเว็บส่งมาเชื่อไม่ได้ — ตัดความยาว / แปลงชนิดก่อนใช้ */
+/**
+ * ค่าที่หน้าเว็บส่งมาเชื่อไม่ได้ — ตัดความยาว / แปลงชนิดก่อนใช้ · เลขแถวคงตามหน้าเว็บ (ซ้ำ = นับใหม่) ผลตรวจจะได้ตรงแถว
+ * CUSTOMER / WEIGHT: ไม่มีค่ามา (แถวจากรูป / ข้อความที่ไม่มีคอลัมน์นี้) = คง undefined ไว้ ไม่นับเป็นการแก้
+ */
 function cleanRows(input: unknown): TrRow[] {
   if (!Array.isArray(input)) return [];
-  return input.slice(0, MAX_ROWS).map((r: Partial<TrRow>, i) => ({
-    line: i + 1, eta: String(r?.eta ?? '').slice(0, 10), kind: String(r?.kind ?? '').slice(0, 40),
-    transportDate: String(r?.transportDate ?? '').slice(0, 10), customer: String(r?.customer ?? '').slice(0, 200),
-    quantity: Math.max(0, Math.round(Number(r?.quantity) || 0)), bl: String(r?.bl ?? '').trim().slice(0, 120),
-    containers: (Array.isArray(r?.containers) ? r.containers : []).map(keyOf).filter(Boolean).slice(0, 60),
-    vessel: String(r?.vessel ?? '').slice(0, 80), vesselName: String(r?.vesselName ?? '').slice(0, 120),
-    port: String(r?.port ?? '').slice(0, 60),
-    source: SOURCES.includes(String(r?.source)) ? String(r?.source) : sourceOf(String(r?.kind ?? '')),
-  }));
+  const rows = input.slice(0, MAX_ROWS).map((r: Partial<TrRow>, i): TrRow => {
+    const kg = Number(r?.weightKg);
+    return {
+      line: Math.max(1, Math.round(Number(r?.line) || i + 1)), eta: toIsoDate(String(r?.eta ?? '')), kind: String(r?.kind ?? '').slice(0, 40),
+      transportDate: toIsoDate(String(r?.transportDate ?? '')), customer: String(r?.customer ?? '').slice(0, 200),
+      quantity: Math.max(0, Math.min(999, Math.round(Number(r?.quantity) || 0))), bl: String(r?.bl ?? '').trim().slice(0, 120),
+      containers: (Array.isArray(r?.containers) ? r.containers : []).map(keyOf).filter(Boolean).slice(0, 60),
+      vessel: String(r?.vessel ?? '').slice(0, 80), vesselName: String(r?.vesselName ?? '').slice(0, 120),
+      port: String(r?.port ?? '').slice(0, 60),
+      source: SOURCES.includes(String(r?.source)) ? String(r?.source) : sourceOf(String(r?.kind ?? '')),
+      ...(typeof r?.sheetCustomer === 'string' ? { sheetCustomer: r.sheetCustomer.replace(/\s+/g, ' ').trim().slice(0, 200) } : {}),
+      ...(r?.weightKg !== undefined ? { weightKg: Number.isFinite(kg) && kg > 0 && kg < 1e7 ? kg : null } : {}),
+    };
+  });
+  return new Set(rows.map((r) => r.line)).size === rows.length ? rows : rows.map((r, i) => ({ ...r, line: i + 1 }));
 }
 
 const toShipme = (r: TrPreviewRow) => ({
@@ -142,8 +157,9 @@ const toShipme = (r: TrPreviewRow) => ({
   containers: r.containers.join(','), vessel: r.vessel, vesselName: r.vesselName, port: r.port,
 });
 
-/** ส่งแถวให้ SHIPME (kolaTransportPush) แยกตามไฟล์งานแล้วรวมผล */
-async function pushBySource(rows: TrPreviewRow[], commit: boolean, sentBy: string) {
+/** ให้ SHIPME ตรวจแถว (kolaTransportPush แบบไม่บันทึก) แยกตามไฟล์งานแล้วรวมผล — การส่งจริงไปเป็นรอบ (sendRound) */
+async function checkBySource(rows: TrPreviewRow[], sentBy: string) {
+  const commit = false;
   const groups = SOURCES.map((source) => ({ source, rows: rows.filter((r) => r.source === source) })).filter((g) => g.rows.length);
   const results = await Promise.all(groups.map(async (g) => ({
     source: g.source,
@@ -166,99 +182,49 @@ export async function previewTransport(input: TrRow[]) {
   if (!user) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const rows = cleanRows(input);
   if (!rows.length) return fail('ไม่มีแถวให้ตรวจ');
-  const merged = await mergeAll(rows);
+  const merged = markDuplicates(await mergeAll(rows));
   const states = statesOf(merged, await safeSentByKeys(merged.map((r) => r.bl)));
   const sendable = merged.filter((r) => !r.error);
   if (!sendable.length) return { ok: true as const, rows: merged, states, shipme: null, shipmeError: 'ทุกแถวมีข้อผิดพลาด แก้ก่อนส่ง' };
-  const { shipme, errors } = await pushBySource(sendable, false, user.displayName);
+  const { shipme, errors } = await checkBySource(sendable, user.displayName);
   return { ok: true as const, rows: merged, states, shipme, shipmeError: errors.join(' · ') };
 }
 
+const MIGRATE_HINT = 'ถ้าเพิ่งอัปเดตระบบ ให้รัน npm run migrate:transport-rounds ก่อน';
+
 /**
- * ส่ง / ส่งการแก้ไขให้ SHIPME — มีผลทันที แล้วแจ้งกลุ่ม LINE "แจ้งเตือนแพลนลากตู้"
- *   1) ย้ายวัน (kolaTransportMove) · ย้ายไม่สำเร็จ = ไม่ส่งแถวนั้นที่วันใหม่ (กัน BL ซ้ำ 2 วัน)
- *   2) ลบ (kolaTransportRemove) · แถวที่ SHIPME กรอกค่าใช้จ่ายแล้วต้องยืนยัน (opts.force) → needsForce
- *   3) เพิ่ม + แก้ + แถวที่เพิ่งย้าย (kolaTransportPush) · แถวที่เหมือนเดิมไม่ส่ง
- *   4) บันทึกสำเนา + ประวัติเฉพาะที่ SHIPME ยืนยัน · 5) LINE + ลิงก์ตารางคัดลอกลงชีต /tr/<batchId> (ส่งไม่ได้ไม่ทำให้การส่งล้ม)
+ * ส่งรอบการส่ง 1 รอบ (เพิ่ม · แก้ · ย้ายวัน · ลด) ไปทั้ง ERP SHIPME และ ERP TTN ในการกดครั้งเดียว — round-send.ts
+ *   1) เทียบแถวกับสำเนาแพลนของ KOLA → รายการของรอบ (แถวที่เหมือนเดิม / ผิดพลาดไม่ส่ง) · remove = BL ที่ลดออกจากแพลน
+ *   2) บันทึกรอบที่ KOLA (สำเนา + ประวัติ + รายการของแต่ละปลายทาง) — บันทึกไม่ได้ = ไม่มีอะไรถูกส่ง
+ *   3) ส่งรอบไป "รอ" ที่ปลายทาง — แพลนปลายทางเปลี่ยนเมื่อคนปลายทางกด "รับทราบ" (งานที่ TTN ยังเป็นงานทดสอบ KTEST-)
+ *      ส่งไม่ถึง = รอบค้างไว้ ระบบส่งใหม่ให้เองทุกครั้งที่เปิดหน้านี้ / ดูประวัติ
+ *   4) แจ้งกลุ่ม LINE "แจ้งเตือนแพลนลากตู้" + ลิงก์ตารางคัดลอก /tr/<batchId> (แจ้งไม่ได้ไม่ทำให้การส่งล้ม)
  */
-export async function pushTransport(input: TrRow[], opts: { remove?: string[]; force?: string[] } = {}) {
+export async function pushTransport(input: TrRow[], opts: { remove?: string[] } = {}) {
   const user = await allowed();
   if (!user) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const rows = cleanRows(input);
   const removeKeys = (Array.isArray(opts?.remove) ? opts.remove : []).map((k) => keyOf(k)).filter(Boolean).slice(0, MAX_ROWS);
-  const forceKeys = new Set((Array.isArray(opts?.force) ? opts.force : []).map((k) => keyOf(k)));
   if (!rows.length && !removeKeys.length) return fail('ไม่มีแถวให้ส่ง');
-  const merged = await mergeAll(rows);
-  const sent = await safeSentByKeys([...merged.map((r) => r.bl), ...removeKeys]);
+  const merged = markDuplicates(await mergeAll(rows));
+  const allKeys = [...merged.map((r) => r.bl), ...removeKeys];
+  // อ่านสำเนาไม่ได้ = ไม่รู้ว่าอะไรส่งไปแล้ว — หยุด ไม่ส่งทุกแถวซ้ำเป็น "งานใหม่"
+  let sent: Map<string, SentRow>;
+  try { sent = await sentByKeys(allKeys); } catch { return fail(`อ่านสำเนาแพลนที่ส่งไปแล้วไม่ได้ — ยังไม่ได้ส่ง · ${MIGRATE_HINT}`); }
   const planned = planChanges(merged, sent, removeKeys);
-  const sentBy = user.displayName;
-  const warnings: string[] = [];
-  const outcome: Outcome = { pushedOk: new Set(), movedOk: new Set(), movedMissing: new Set(), removedOk: new Set(), removedMissing: new Set() };
-
-  for (const m of planned.moves) {
-    const k = keyOf(m.bl);
-    const res = await shipmeCall('kolaTransportMove', { bl: m.bl, fromDate: m.fromDate, toDate: m.toDate, sentBy });
-    if (res.ok) outcome.movedOk.add(k);
-    else if (/not_found|ไม่พบ/.test(res.error)) {
-      outcome.movedMissing.add(k);
-      warnings.push(`${m.bl}: ไม่พบแถววันที่ ${dm(m.fromDate)} ใน SHIPME — เพิ่มที่วันที่ ${dm(m.toDate)} แทน`);
-    } else warnings.push(`${m.bl}: ย้ายวันไม่สำเร็จ (${res.error})`);
-  }
-
-  const needsForce: string[] = [];
-  for (const force of [false, true]) {
-    const list = planned.removes.filter((r) => forceKeys.has(r.blKey) === force);
-    if (!list.length) continue;
-    const res = await shipmeCall<{ removed: string[]; missing: string[]; hasCosts: string[] }>('kolaTransportRemove', {
-      rows: list.map(({ bl, transportDate }) => ({ bl, transportDate })), force, sentBy,
-    });
-    if (!res.ok) { warnings.push(`ลบไม่สำเร็จ (${res.error})`); continue; }
-    for (const bl of res.removed ?? []) outcome.removedOk.add(keyOf(bl));
-    for (const bl of res.missing ?? []) { outcome.removedMissing.add(keyOf(bl)); warnings.push(`${bl}: ไม่พบใน SHIPME แล้ว (ถือว่าลบแล้ว)`); }
-    needsForce.push(...(res.hasCosts ?? []));
-  }
-
-  // แถวที่ย้ายวันไม่สำเร็จไม่ส่งที่วันใหม่ ไม่งั้น SHIPME จะมี BL นี้ 2 วัน
-  const moveKeys = new Set(planned.moves.map((m) => keyOf(m.bl)));
-  const pushRows = planned.push.filter((r) => {
-    const k = keyOf(r.bl);
-    return !moveKeys.has(k) || outcome.movedOk.has(k) || outcome.movedMissing.has(k);
-  });
-  let shipme: Awaited<ReturnType<typeof pushBySource>>['shipme'] = null;
-  if (pushRows.length) {
-    const pushed = await pushBySource(pushRows, true, sentBy);
-    shipme = pushed.shipme;
-    warnings.push(...pushed.errors);
-    const okLines = new Set((shipme?.preview ?? []).filter((p) => p.status !== 'error').map((p) => p.line));
-    for (const r of pushRows) if (okLines.has(r.line)) outcome.pushedOk.add(keyOf(r.bl));
-  }
-
-  const applied: Change[] = confirmedChanges(planned, outcome);
-  let batchId = '';
-  try { batchId = await recordChanges(applied, merged, sentBy); } catch { warnings.push('บันทึกสถานะส่งแล้วไม่สำเร็จ'); }
-
-  let line: 'ok' | 'failed' | 'skipped' = 'skipped';
-  const link = batchId ? `${appOrigin()}/tr/${batchId}` : '';
-  const text = changeLineText(applied, { at: new Date(), by: sentBy, link, board: boardUrl() });
-  if (text) {
+  let done: RoundSent = { batchId: '', status: null, notes: [], line: 'skipped' };
+  if (planned.changes.length) {
     try {
-      const target = await transportLineTarget();
-      if (target) line = (await pushToLine(text, target)).ok ? 'ok' : 'failed';
-    } catch { line = 'failed'; }
-    await markLine(batchId, line === 'skipped' ? null : line === 'ok').catch(() => undefined);
+      done = await sendRound(planned.changes, merged, user.displayName);
+    } catch (e) {
+      return fail(`บันทึกรอบการส่งไม่สำเร็จ — ยังไม่มีอะไรถูกส่ง (${e instanceof Error ? e.message.slice(0, 160) : 'ไม่ทราบสาเหตุ'}) · ${MIGRATE_HINT}`);
+    }
   }
-
-  const states = statesOf(merged, await safeSentByKeys([...merged.map((r) => r.bl), ...removeKeys]));
+  const [after, waiting] = await Promise.all([safeSentByKeys(allKeys), waitingByBl().catch(() => ({} as Record<string, Dest[]>))]);
   return {
-    ok: true as const, rows: merged, states, shipme, shipmeError: warnings.join(' · '),
-    applied, line, needsForce, removed: [...outcome.removedOk, ...outcome.removedMissing], batchId,
+    ok: true as const, rows: merged, states: statesOf(merged, after), applied: planned.changes, line: done.line,
+    removed: planned.removes.map((r) => r.blKey), batchId: done.batchId, round: done.status, notes: done.notes, waiting,
   };
-}
-
-/** หน้าแพลนรวมรายวันสำหรับคัดลอกลงชีต (เปิดได้ไม่ต้องล็อกอิน) — ไม่มี SESSION_SECRET = ไม่ใส่ลิงก์ */
-function boardUrl(): string {
-  const s = process.env.SESSION_SECRET ?? '';
-  return s.length >= 32 ? `${appOrigin()}/tr/plan/${boardKey(s)}` : '';
 }
 
 /**
@@ -279,14 +245,26 @@ export async function testTransportLine(): Promise<{ ok: true; text: string } | 
   return res.ok ? { ok: true, text } : fail(`ส่ง LINE ไม่สำเร็จ${'error' in res && res.error ? ` (${res.error})` : ''}`);
 }
 
-/** ประวัติการส่ง / แก้ไข — ล่าสุดก่อน 50 ชุด · date = เฉพาะชุดที่แตะวันนั้น */
-export async function transportHistory(date?: string): Promise<{ ok: true; batches: HistoryBatch[] } | Fail> {
+/**
+ * ประวัติรอบการส่ง — ล่าสุดก่อน 50 รอบ · date = เฉพาะรอบที่แตะวันนั้น
+ * ก่อนอ่าน: ส่งรอบที่ยังไม่ถึงปลายทางอีกครั้ง + ถามปลายทางว่ารอบไหนรับทราบแล้ว (ใคร · เมื่อไร)
+ * rounds = สถานะที่ปลายทางของแต่ละรอบ · รอบเก่าก่อนมีระบบรอบไม่มีในนี้ (ตอนนั้นปลายทางเปลี่ยนทันที)
+ */
+export async function transportHistory(date?: string): Promise<
+  { ok: true; batches: HistoryBatch[]; rounds: Record<string, RoundStatus>; waiting: Record<string, Dest[]> } | Fail
+> {
   if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const d = date ? toIsoDate(date) : '';
+  await deliverQueued().catch(() => undefined);
+  await refreshAcks().catch(() => undefined);
   try {
-    return { ok: true, batches: await historyBatches(d || null) };
+    const batches = await historyBatches(d || null);
+    const [rounds, waiting] = await Promise.all([
+      roundStatuses(batches.map((b) => b.batchId)).catch(() => new Map<string, RoundStatus>()), waitingByBl().catch(() => ({} as Record<string, Dest[]>)),
+    ]);
+    return { ok: true, batches, rounds: Object.fromEntries(rounds), waiting };
   } catch {
-    return fail('อ่านประวัติไม่ได้ (ยังไม่ได้ migrate:transport-sent?)');
+    return fail(`อ่านประวัติไม่ได้ · ${MIGRATE_HINT}`);
   }
 }
 

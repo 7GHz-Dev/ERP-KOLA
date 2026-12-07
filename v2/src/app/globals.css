@@ -3112,7 +3112,7 @@ img.cgi-doc-file { overflow: auto; }
 .tr-thumbs .icon-button { position: absolute; top: 4px; right: 4px; background: var(--surface); }
 /* ตารางกว้างกว่าจอมือถือ — เลื่อนในกรอบ ไม่ดันทั้งหน้า */
 .tr-scroll { overflow-x: auto; border: 1px solid #9aa9b5; border-radius: 6px; background: var(--surface); }
-.tr-preview { border-collapse: collapse; width: 100%; min-width: 1240px; font-size: 13px; }
+.tr-preview { border-collapse: collapse; width: 100%; min-width: 1480px; font-size: 13px; }
 .tr-preview th, .tr-preview td { border: 1px solid #c3ccd4; padding: 4px 6px; vertical-align: top; }
 .tr-preview thead th { position: sticky; top: 0; background: #e8edf1; color: var(--ink); font-weight: 700; text-align: center; white-space: nowrap; }
 /* สีหัวตารางเดียวกับตารางขนส่งของ SHIPME */
@@ -3124,16 +3124,25 @@ img.cgi-doc-file { overflow: auto; }
 }
 .tr-preview input:hover, .tr-preview textarea:hover { border-color: var(--line); }
 .tr-preview input:focus, .tr-preview textarea:focus { border-color: var(--blue); background: var(--surface); outline: none; }
-.tr-preview td:nth-child(2) { min-width: 128px; }
-.tr-preview td:nth-child(3) { min-width: 220px; }
-.tr-preview td:nth-child(5) { min-width: 250px; }
-.tr-preview td:nth-child(8) { min-width: 96px; }
-.tr-preview td:nth-child(6) { min-width: 130px; }
-.tr-preview td:nth-child(12) { min-width: 200px; }
+/* ความกว้างรายคอลัมน์ — ผูกกับชื่อคอลัมน์ (ไม่ใช้ลำดับ จะได้ไม่เลื่อนเมื่อเพิ่มคอลัมน์) ใช้ทั้งเมนู SHIPME และเมนูทดสอบ ERP TTN */
+.tr-preview .tr-c-src { width: 86px; min-width: 86px; }          /* ไฟล์งาน — พอดี dropdown MSFZ / TRANSIT */
+.tr-preview .tr-c-src select { width: 100%; min-width: 0; padding-left: 4px; padding-right: 2px; }
+.tr-preview .tr-c-date { min-width: 128px; }
+.tr-preview .tr-c-cust { min-width: 150px; }
+.tr-preview .tr-c-shipper { min-width: 200px; }
+.tr-preview .tr-c-vessel { min-width: 110px; }
+.tr-preview .tr-c-bl { min-width: 262px; white-space: nowrap; }   /* พอสำหรับ KG1042026-75147-2(AMP0571960A1) = 31 ตัวอักษร */
+.tr-preview .tr-c-box { min-width: 112px; }
+.tr-preview .tr-c-qty { width: 52px; min-width: 52px; line-height: 1.15; }   /* จำนวนตู้ — เลข 3 หลัก (หัวตาราง 2 บรรทัด) */
+.tr-preview .tr-c-kg { min-width: 84px; text-align: right; }
+.tr-preview .tr-c-port { min-width: 70px; }
+.tr-preview .tr-c-notes { min-width: 200px; }
 .tr-mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .tr-num { text-align: center; }
-.tr-preview td.tr-num, .tr-preview input.tr-num { width: 56px; }
-.tr-short { min-width: 80px; }
+.tr-preview td.tr-num, .tr-preview input.tr-num { width: 46px; }
+.tr-preview td.tr-c-qty input { padding-left: 2px; padding-right: 2px; }
+.tr-preview td.tr-c-kg input { text-align: right; }
+.tr-short { min-width: 64px; }
 .tr-no { text-align: center; color: var(--muted); width: 32px; }
 .tr-sub { display: block; font-size: 11px; color: var(--muted); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-muted { color: var(--muted); }
@@ -3146,6 +3155,11 @@ img.cgi-doc-file { overflow: auto; }
 .td-files { min-width: 980px; }
 .td-files td:nth-child(2) { min-width: 240px; }
 .td-files td:nth-child(4) { min-width: 200px; }
+/* ความกว้างเดิมของหน้าอัปใบขน / E-Office (เคยได้จากกฎรวมของ .tr-preview) */
+.td-files td:nth-child(3) { min-width: 220px; }
+.td-files td:nth-child(5) { min-width: 250px; }
+.td-files td:nth-child(6) { min-width: 130px; }
+.td-files td:nth-child(8) { min-width: 96px; }
 .td-name { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .td-files td .button.tiny { margin-top: 4px; }
 .td-old td { color: var(--muted); }

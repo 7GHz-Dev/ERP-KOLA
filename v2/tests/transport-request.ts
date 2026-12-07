@@ -127,7 +127,7 @@ assert.equal(kola[0].transportDate, '2026-12-01');
 assert.equal(kola[0].eta, '2026-11-22');
 assert.equal(kola[0].customer, 'AE TRADING');                   // SHIPPER ไม่ใช่ CUSTOMER
 assert.equal(kola[0].sheetCustomer, 'X');                       // คอลัมน์ CUSTOMER เก็บแยก (ส่งเป็น PIC ให้ ERP TTN)
-assert.equal(kola[0].weightKg, null);                           // ชีตนี้ไม่มีคอลัมน์ WEIGHT
+assert.equal(kola[0].weightKg, undefined);                      // ชีตนี้ไม่มีคอลัมน์ WEIGHT = ไม่รู้ค่า (ไม่นับเป็นการแก้ ไม่ทับค่าที่ส่งไปแล้ว)
 assert.deepEqual(kola[0].containers, ['CMAU5662684', 'CMAU6409264']);
 assert.equal(kola[0].vessel, 'CNC');
 assert.equal(kola[1].transportDate, '2026-12-02');              // " kola " ไม่สนช่องว่าง/ตัวพิมพ์

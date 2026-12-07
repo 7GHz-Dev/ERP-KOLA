@@ -711,9 +711,34 @@ export const shipmeTransportSent = pgTable('shipme_transport_sent', {
   vesselName: text('vessel_name').default('').notNull(),
   port: text('port').default('').notNull(),
   jobId: text('job_id'),
+  /** คอลัมน์ CUSTOMER / WEIGHT ของชีต (ไป ERP TTN) — null = สำเนาก่อนมีคอลัมน์นี้ (ยังไม่เคยจำค่า) */
+  sheetCustomer: text('sheet_customer'),
+  weightKg: text('weight_kg'),
   sentAt: timestamp('sent_at', { withTimezone: true }).defaultNow().notNull(),
   sentBy: text('sent_by').default('').notNull(),
 }, (t) => ({ dateIdx: index('shipme_transport_sent_date_idx').on(t.transportDate) }));
+
+/**
+ * รอบการส่งแพลนลากตู้ (1 แถวต่อการกดส่ง 1 ครั้ง · batch_id เดียวกับ shipme_transport_changes)
+ * เก็บรายการที่ส่งให้แต่ละปลายทาง + สถานะ: ส่งถึงหรือยัง · ปลายทางกดรับทราบแล้วหรือยัง (transport-request/rounds.ts)
+ */
+export const transportRounds = pgTable('transport_rounds', {
+  batchId: text('batch_id').primaryKey(),
+  at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+  by: text('by').default('').notNull(),
+  /** JSON array ของรายการ (ShipmeOp[] / TtnOp[]) */
+  shipmeOps: text('shipme_ops').default('[]').notNull(),
+  ttnOps: text('ttn_ops').default('[]').notNull(),
+  /** none | queued | failed | pending | acked */
+  shipmeState: text('shipme_state').default('none').notNull(),
+  shipmeDetail: text('shipme_detail').default('').notNull(),
+  shipmeAckedAt: timestamp('shipme_acked_at', { withTimezone: true }),
+  shipmeAckedBy: text('shipme_acked_by').default('').notNull(),
+  ttnState: text('ttn_state').default('none').notNull(),
+  ttnDetail: text('ttn_detail').default('').notNull(),
+  ttnAckedAt: timestamp('ttn_acked_at', { withTimezone: true }),
+  ttnAckedBy: text('ttn_acked_by').default('').notNull(),
+}, (t) => ({ atIdx: index('transport_rounds_at_idx').on(t.at) }));
 
 /** ประวัติการส่ง / แก้ไข — 1 แถวต่อ BL ต่อครั้งที่ส่ง (batch_id เดียวกัน = กดส่งครั้งเดียวกัน) */
 export const shipmeTransportChanges = pgTable('shipme_transport_changes', {

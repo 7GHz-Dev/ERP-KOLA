@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import {
-  changeLineText, compareRow, confirmedChanges, duplicateBlDates, goneRows, planChanges, sentDrift, type Outcome, type SentRow,
+  changeLineText, compareRow, duplicateBlDates, fieldText, goneRows, markDuplicates, planChanges, sentDrift, sheetCustomerText, weightText,
+  type SentRow,
 } from '../src/lib/transport-request/sent';
 
 /**
- * สถานะ "ส่ง SHIPME แล้ว" + แก้ไขหลังส่ง — เทียบแถวในหน้ากับสำเนาที่ KOLA ส่งไปล่าสุด
+ * สถานะ "ส่งแล้ว" + แก้ไขหลังส่ง — เทียบแถวในหน้ากับสำเนาแพลนที่ KOLA ส่งไปล่าสุด
  * ตัวตนของงาน = BL · BL เดิมต่างวัน = ย้ายวัน · ตู้สลับลำดับไม่ใช่การแก้
  */
 
@@ -73,14 +74,30 @@ assert.deepEqual(planned.changes.map((c) => c.action), ['add', 'edit', 'move', '
 const dup = planChanges([preview({ bl: 'AMP0000003' }), preview({ line: 2, bl: 'AMP0000003', transportDate: '2026-12-03' })], sentMap, []);
 assert.equal(dup.moves.length, 0, 'BL หลายวันในรอบเดียว — ไม่ย้ายวันเอง');
 
-// ---- บันทึกเฉพาะที่ SHIPME ยืนยัน ----
-const outcome: Outcome = {
-  pushedOk: new Set(['AMP0000001', 'AMP0000003']), movedOk: new Set(['AMP0000003']), movedMissing: new Set(),
-  removedOk: new Set(), removedMissing: new Set(['AMP0000005']),
-};
-assert.deepEqual(confirmedChanges(planned, outcome).map((c) => `${c.action}:${c.bl}`),
-  ['add:AMP0000001', 'move:AMP0000003', 'remove:AMP0000005'], 'แก้ที่ส่งไม่สำเร็จไม่บันทึก · ลบที่ไม่พบนับว่าลบแล้ว');
-assert.deepEqual(confirmedChanges(planned, { ...outcome, movedOk: new Set() }).map((c) => c.action), ['add', 'remove'], 'ย้ายไม่สำเร็จไม่บันทึก');
+// ---- BL + วันเดียวกันซ้ำในรอบเดียว = แถวหลังเป็นข้อผิดพลาด ----
+{
+  const marked = markDuplicates([preview({ line: 1 }), preview({ line: 2 }), preview({ line: 3, transportDate: '2026-12-03' }), preview({ line: 4, bl: '' }, 'ไม่มีเลข BL')]);
+  assert.deepEqual(marked.map((r) => r.error), ['', 'BL ซ้ำในรอบนี้ (วันเดียวกัน)', '', 'ไม่มีเลข BL'], 'ต่างวัน (แบ่งลาก) ไม่นับซ้ำ · ข้อผิดพลาดเดิมคงไว้');
+}
+
+// ---- CUSTOMER / WEIGHT ของชีต (ไป ERP TTN) ----
+{
+  assert.equal(sheetCustomerText(undefined), undefined);
+  assert.equal(sheetCustomerText('  AE   TRADING '), 'AE TRADING');
+  assert.equal(weightText(undefined), undefined, 'ที่มาไม่มีคอลัมน์ = ไม่รู้ค่า');
+  assert.equal(weightText(null), '', 'มีคอลัมน์แต่ว่าง = รู้ว่าว่าง');
+  assert.equal(weightText('25,400'), '25400');
+  const known = sent({ sheetCustomer: 'MR. A', weightKg: '25400' });
+  assert.equal(compareRow(row({ sheetCustomer: 'MR. A', weightKg: 25400 }), known).kind, 'same');
+  assert.equal(compareRow(row(), known).kind, 'same', 'แถวจากรูป / ข้อความที่ไม่มีคอลัมน์ = ไม่ใช่การแก้');
+  assert.equal(compareRow(row({ sheetCustomer: 'MR. A', weightKg: 25400 }), sent()).kind, 'same', 'สำเนาเก่าที่ยังไม่เคยจำค่า = ไม่ใช่การแก้');
+  const kg = compareRow(row({ sheetCustomer: 'MR. B', weightKg: 26000 }), known);
+  assert.equal(kg.kind, 'edit');
+  assert.deepEqual(kg.kind === 'edit' && kg.fields, { sheetCustomer: ['MR. A', 'MR. B'], weightKg: ['25400', '26000'] });
+  assert.equal(fieldText('weightKg', ['25400', '26000']), 'WEIGHT 25,400 → 26,000');
+  const filled = compareRow(row({ sheetCustomer: '', weightKg: 25400 }), sent({ sheetCustomer: '', weightKg: '' }));
+  assert.deepEqual(filled.kind === 'edit' && filled.fields, { weightKg: ['', '25400'] }, 'เติมน้ำหนักภายหลัง = แก้');
+}
 
 // ---- ข้อความ LINE ----
 const LINK = 'https://erp-kola.vercel.app/tr/TRB-ABC';
@@ -106,6 +123,9 @@ assert.equal(changeLineText([], { at: new Date(), by: 'MAY' }), '', 'ไม่�
 const test = changeLineText(planned.changes, { at: new Date(), by: 'ADMIN', link: LINK, test: true });
 assert.ok(test.startsWith('🧪 ทดสอบส่งข้อความ — ไม่ใช่แพลนจริง ไม่ต้องดำเนินการ\n🚚 แพลนลากตู้ KOLA — อัปเดต'), `ข้อความทดสอบมีหัวบอกชัด\n${test}`);
 assert.ok(!text.includes('🧪'), 'ข้อความจริงไม่มีหัวทดสอบ');
+const waitingText = changeLineText(planned.changes, { at: new Date(), by: 'MAY', link: LINK, waiting: ['ERP SHIPME', 'ERP TTN'] });
+assert.ok(waitingText.includes('⏳ รอกด "รับทราบ" ที่ ERP SHIPME · ERP TTN เพื่อปรับแพลนตามนี้'), `บอกว่ารอปลายทางรับทราบ\n${waitingText}`);
+assert.ok(!text.includes('⏳'), 'ไม่มีปลายทางรอรับทราบ = ไม่มีบรรทัดนี้');
 const BOARD = 'https://erp-kola.vercel.app/tr/plan/abc';
 const withBoard = changeLineText(planned.changes, { at: new Date(), by: 'MAY', link: LINK, board: BOARD });
 assert.ok(withBoard.endsWith(`📋 แพลนรวมล่าสุด แยกรายวัน (กดรีเฟรชแล้วคัดลอก):\n${BOARD}\n📄 เฉพาะรายการชุดนี้:\n${LINK}`), `ลิงก์แพลนรวมก่อนลิงก์ชุดนี้\n${withBoard}`);
