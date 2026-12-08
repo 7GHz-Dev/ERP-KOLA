@@ -28,20 +28,21 @@
 | WEIGHT (น้ำหนักรวมของ BL) | `weight_doc_kg` ใส่ซ้ำทุกตู้ของ BL | Cargo Weight (KG) — ใช้น้ำหนักรวมไปก่อนที่หน้า Sale น้ำหนักรายตู้แก้ที่ฝั่ง Fleet |
 
 ชีตไม่มีน้ำหนัก: แถวจากงาน KOLA ใช้น้ำหนักของตู้ใน KOLA (ถ้ามี) · การสั่งลากจริง (`/nam/haul`) ยังไม่ส่ง `pic` และยังส่งน้ำหนักของตู้ตามเดิม
-ฝั่ง TTN ใส่ Service Type = Import Cons · Description = Used car · Customer Name = KOLA SHIPPING · Origin = LCH ให้งานจาก KOLA เองทุกงาน
+ฝั่ง TTN ใส่ Service Type = Import Cons · Customer Name = KOLA SHIPPING ให้งานจาก KOLA เองทุกงาน · Description / Origin = ชนิดสินค้า / PORT OF DISCHARGE ที่รอบของหน้ากลางส่งมา (ไม่ส่งมา = Used car / LCH ตามเดิม)
 
 ## สองทางที่งานทดสอบไป ERP TTN (ตั้งแต่ 7 ธ.ค. 69)
 
-| | เมนูนี้ `/nam/ttn-test` | เมนู ส่ง Transport Request `/nam/transport-request` |
+| | เมนูนี้ `/nam/ttn-test` | เมนู ส่ง Transport Request `/nam/transport-request` → หน้ากลาง `/tr/plan/<key>` |
 |---|---|---|
-| ใช้เมื่อ | ลองส่ง / ส่งซ้ำเฉพาะแถวที่ติ๊ก | ส่งแพลนประจำวัน — กดครั้งเดียวไปทั้ง SHIPME และ TTN |
-| มีผลที่ TTN | **ทันที** (`kola_receive_plan`) | เมื่อ Sale KOLA กด **รับทราบ** (`kola_receive_round` → `kola_round_ack`) |
-| เพิ่ม / ลดแพลนภายหลัง | ไม่ตาม — เมนูนี้ไม่จำว่าเคยส่งอะไร ลดงานต้องยกเลิกที่ TTN เอง | ตามให้เอง: BL / ตู้ที่ลดออก = ยกเลิกงานที่ TTN เมื่อรับทราบ |
-| KOLA บันทึก | ไม่บันทึก | รอบการส่ง (`transport_rounds`) + สถานะรับทราบ |
-| LINE | ไม่แจ้ง | แจ้งกลุ่มแพลนลากตู้ |
+| ใช้เมื่อ | ลองส่ง / ส่งซ้ำเฉพาะแถวที่ติ๊ก | แพลนประจำวัน — เมนูส่งเข้าหน้ากลางเป็น Waiting แล้ว Head Officer กด **Confirm** ที่หน้ากลาง ไปทั้ง SHIPME และ TTN |
+| มีผลที่ TTN | **ทันที** (`kola_receive_plan`) | เมื่อ **Confirm ที่หน้ากลาง** แล้ว Sale KOLA กด **รับทราบ** (`kola_receive_round` → `kola_round_ack`) — Waiting ยังไม่ไป TTN |
+| เพิ่ม / ลดแพลนภายหลัง | ไม่ตาม — เมนูนี้ไม่จำว่าเคยส่งอะไร ลดงานต้องยกเลิกที่ TTN เอง | แก้ = "แก้ไขรอคอนเฟิร์ม" ที่หน้ากลาง กด Confirm จึงไป · ลด = Request Cancellation → ยกเลิกงานที่ TTN เมื่อรับทราบ · TTN สะกิด KOLA หลังรับทราบ (`KOLA_POKE_URL`) |
+| KOLA บันทึก | ไม่บันทึก | สถานะของ BL ที่หน้ากลาง + รอบการส่ง (`transport_rounds`) + สถานะรับทราบ |
+| แจ้งเตือน | ไม่แจ้ง | Web push ของหน้ากลาง (เลิกแจ้งกลุ่ม LINE ตั้งแต่ 8 ธ.ค. 69) |
+| ข้อมูลที่ TTN ได้เพิ่ม | – | ชนิดสินค้า (`product`) · PORT OF DISCHARGE (`pod`) · ปลายทาง (`destination`) — ไม่ได้สถานะ DO / E-OFFICE |
 
 ทั้งสองทางสร้างแถวด้วยตัวเดียวกัน (`src/lib/ttn-plan-rows.ts`) จึงได้ `source_ref` `KTEST-…` ตัวเดียวกัน — ส่งจากทางไหนก็เป็นงานทดสอบงานเดิมที่ TTN ไม่เกิดงานซ้ำ
-รายละเอียดรอบการส่ง: [`SHIPME-TRANSPORT-REQUEST.md`](SHIPME-TRANSPORT-REQUEST.md) หัวข้อ "รอบการส่ง + ปลายทางรับทราบ"
+รายละเอียด: [`SHIPME-TRANSPORT-REQUEST.md`](SHIPME-TRANSPORT-REQUEST.md) หัวข้อ "หน้ากลางแพลนลากตู้" และ "รอบการส่ง + ปลายทางรับทราบ"
 
 ## ไม่รบกวนระบบหลัก
 
