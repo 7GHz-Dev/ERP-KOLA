@@ -147,6 +147,7 @@ function cleanRows(input: unknown): TrRow[] {
       source: SOURCES.includes(String(r?.source)) ? String(r?.source) : sourceOf(String(r?.kind ?? '')),
       ...(typeof r?.sheetCustomer === 'string' ? { sheetCustomer: r.sheetCustomer.replace(/\s+/g, ' ').trim().slice(0, 200) } : {}),
       ...(r?.weightKg !== undefined ? { weightKg: Number.isFinite(kg) && kg > 0 && kg < 1e7 ? kg : null } : {}),
+      ...(typeof r?.destination === 'string' ? { destination: r.destination.replace(/\s+/g, ' ').trim().slice(0, 80) } : {}),
     };
   });
   return new Set(rows.map((r) => r.line)).size === rows.length ? rows : rows.map((r, i) => ({ ...r, line: i + 1 }));

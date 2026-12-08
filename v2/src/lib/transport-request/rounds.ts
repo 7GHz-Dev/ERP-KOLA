@@ -13,7 +13,7 @@ import type { Change, FieldDiff } from './sent';
 
 /** ช่องที่ปลายทางใช้ — "แก้" ที่ไม่มีช่องเหล่านี้เปลี่ยนไม่ต้องส่งให้ปลายทางนั้น */
 export const SHIPME_FIELDS = ['bl', 'transportDate', 'source', 'containers', 'quantity', 'eta', 'port', 'customer', 'vessel', 'vesselName'];
-export const TTN_FIELDS = ['bl', 'transportDate', 'containers', 'eta', 'port', 'customer', 'vessel', 'vesselName', 'sheetCustomer', 'weightKg'];
+export const TTN_FIELDS = ['bl', 'transportDate', 'containers', 'eta', 'port', 'customer', 'vessel', 'vesselName', 'sheetCustomer', 'weightKg', 'destination'];
 
 export const concerns = (c: Change, fields: string[]) => c.action !== 'edit' || Object.keys(c.fields).some((k) => fields.includes(k));
 

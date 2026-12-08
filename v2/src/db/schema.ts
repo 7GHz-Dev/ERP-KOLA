@@ -716,7 +716,39 @@ export const shipmeTransportSent = pgTable('shipme_transport_sent', {
   weightKg: text('weight_kg'),
   sentAt: timestamp('sent_at', { withTimezone: true }).defaultNow().notNull(),
   sentBy: text('sent_by').default('').notNull(),
+  /*
+   * หน้ากลางแพลนลากตู้ (/tr/plan/<key> · transport-request/hub.ts · สเปก 2026-12-08-plan-hub-design.md)
+   * waiting = รอ KOLA คอนเฟิร์ม ยังไม่ส่งปลายทาง · confirmed = ส่งปลายทางแล้ว (ค่าของแถว = ค่าที่ปลายทางถือ)
+   * cancel_requested = ขอยกเลิก รอปลายทางรับทราบครบแล้วลบแถว
+   */
+  status: text('status').default('confirmed').notNull(),
+  /** คอลัมน์ ท่าส่งออก ของชีต TRANSIT (ปลายทาง) — null = ยังไม่เคยจำค่า */
+  destination: text('destination'),
+  /** JSON PendingEdit — การแก้ไขของ BL ที่ confirmed แล้ว รอกด Confirm ที่หน้ากลาง · null = ไม่มี */
+  pending: text('pending'),
+  /** ติ๊ก "ลดออกจากแพลน" ที่เมนูส่ง — ไม่อยู่ในชีตแล้ว (ยังไม่ได้ขอยกเลิก) */
+  missing: boolean('missing').default(false).notNull(),
+  cancelReason: text('cancel_reason').default('').notNull(),
+  /** รอบการส่งของคำขอยกเลิก — ปลายทางของรอบนี้รับทราบครบ = ลบแถว */
+  cancelBatchId: text('cancel_batch_id'),
+  statusAt: timestamp('status_at', { withTimezone: true }),
+  statusBy: text('status_by').default('').notNull(),
 }, (t) => ({ dateIdx: index('shipme_transport_sent_date_idx').on(t.transportDate) }));
+
+/** เครื่องที่กด "เปิดการแจ้งเตือน" ที่หน้ากลางแพลนลากตู้ (Web push · lib/push/plan-push.ts) */
+export const planPushSubscriptions = pgTable('plan_push_subscriptions', {
+  endpoint: text('endpoint').primaryKey(),
+  p256dh: text('p256dh').notNull(),
+  auth: text('auth').notNull(),
+  ua: text('ua').default('').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** แถวเดียว (id = 1) — เวลาที่ถามสถานะรอบการส่งจากปลายทางล่าสุด ใช้กันถี่ (transport-request/hub-sync.ts) */
+export const planHubState = pgTable('plan_hub_state', {
+  id: integer('id').primaryKey(),
+  syncedAt: timestamp('synced_at', { withTimezone: true }).notNull(),
+});
 
 /**
  * รอบการส่งแพลนลากตู้ (1 แถวต่อการกดส่ง 1 ครั้ง · batch_id เดียวกับ shipme_transport_changes)

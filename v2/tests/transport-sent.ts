@@ -38,6 +38,13 @@ const moved = compareRow(row({ transportDate: '2026-12-03' }), sent());
 assert.equal(moved.kind, 'move');
 assert.deepEqual(moved.kind === 'move' && moved.fields.transportDate, ['2026-12-02', '2026-12-03']);
 
+// ---- ปลายทาง (ท่าส่งออก): เทียบเฉพาะเมื่อรู้ค่าทั้งสองฝั่ง — กติกาเดียวกับ CUSTOMER / WEIGHT ----
+const destEdit = compareRow(row({ destination: 'ท่า 18 แม่สอด' }), sent({ destination: 'แม่สาย' }));
+assert.equal(destEdit.kind, 'edit');
+assert.deepEqual(destEdit.kind === 'edit' && destEdit.fields.destination, ['แม่สาย', 'ท่า 18 แม่สอด']);
+assert.equal(compareRow(row(), sent({ destination: 'แม่สาย' })).kind, 'same', 'แถวจากรูป: ไม่รู้ปลายทาง ไม่ใช่การแก้');
+assert.equal(compareRow(row({ destination: 'แม่สาย' }), sent({ destination: null })).kind, 'same', 'สำเนาเก่ายังไม่เคยจำปลายทาง');
+
 // ---- BL เดียวกันหลายวันในรอบเดียว ----
 assert.ok(duplicateBlDates([row(), row({ line: 2, transportDate: '2026-12-03' })]).has('AMP0571774'));
 assert.equal(duplicateBlDates([row(), row({ line: 2 })]).size, 0, 'วันเดียวกันซ้ำไม่นับ');

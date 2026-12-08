@@ -15,6 +15,8 @@ export type SentRow = {
   containers: string[]; quantity: number; vessel: string; vesselName: string; port: string; jobId: string | null;
   /** คอลัมน์ CUSTOMER / WEIGHT ของชีต (ไป ERP TTN) — null / ไม่มี = สำเนาเก่าที่ยังไม่เคยจำค่านี้ (ไม่นับเป็นการแก้) */
   sheetCustomer?: string | null; weightKg?: string | null;
+  /** คอลัมน์ ท่าส่งออก ของชีต TRANSIT (ปลายทาง) — null / ไม่มี = ยังไม่เคยจำค่านี้ (ไม่นับเป็นการแก้) */
+  destination?: string | null;
   sentAt: string; sentBy: string;
 };
 export type FieldDiff = Record<string, [before: string, after: string]>;
@@ -30,7 +32,7 @@ export const FIELD_LABEL: Record<string, string> = {
   bl: 'เลข BL',
   transportDate: 'วันที่ TRANSPORT', source: 'ไฟล์งาน', containers: 'ตู้', quantity: 'จำนวนตู้', eta: 'ETA',
   port: 'ท่า', customer: 'ชิปเปอร์', vessel: 'สายเรือ', vesselName: 'เรือ',
-  sheetCustomer: 'CUSTOMER', weightKg: 'WEIGHT',
+  sheetCustomer: 'CUSTOMER', weightKg: 'WEIGHT', destination: 'ปลายทาง',
 };
 
 const boxesText = (list: string[]) => [...new Set(list.map(keyOf).filter(Boolean))].sort().join(', ');
@@ -56,10 +58,11 @@ function valuesOf(r: { source?: string; transportDate: string; eta: string; cust
 export function compareRow(row: TrRow, sent: SentRow | undefined): RowState {
   if (!sent) return { kind: 'new' };
   const now = valuesOf(row), was = valuesOf(sent);
-  // CUSTOMER / WEIGHT เทียบเฉพาะเมื่อรู้ค่าทั้งสองฝั่ง (แถวจากรูป / สำเนาเก่าไม่มีค่านี้ — ไม่ใช่การแก้)
+  // CUSTOMER / WEIGHT / ปลายทาง เทียบเฉพาะเมื่อรู้ค่าทั้งสองฝั่ง (แถวจากรูป / สำเนาเก่าไม่มีค่านี้ — ไม่ใช่การแก้)
   const extra: [string, string | undefined, string | null | undefined][] = [
     ['sheetCustomer', sheetCustomerText(row.sheetCustomer), sent.sheetCustomer],
     ['weightKg', weightText(row.weightKg), sent.weightKg],
+    ['destination', sheetCustomerText(row.destination), sent.destination],
   ];
   for (const [k, a, b] of extra) if (a !== undefined && b != null) { now[k] = a; was[k] = b; }
   const fields: FieldDiff = {};

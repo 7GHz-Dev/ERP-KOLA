@@ -152,6 +152,10 @@ assert.equal(ts[0].sheetCustomer, 'MEHRAN');                    // คอลั�
 assert.equal(ts[0].weightKg, 57250);                            // คอลัมน์ WEIGHT "57,250" = น้ำหนักรวมของ BL (3 ตู้)
 assert.equal(ts[1].weightKg, 5550);
 assert.equal(parseSheetCsv(tsCsv.replace('"57,250"', '-'), null, 'TRANSIT')[0].weightKg, null);   // ไม่ใช่ตัวเลข = ไม่มีน้ำหนัก
+// ปลายทาง = คอลัมน์ ท่าส่งออก ของแท็บ TRANSIT (หน้ากลางแพลนลากตู้) · แท็บที่ไม่มีคอลัมน์ = ไม่รู้ค่า
+assert.equal(ts[0].destination, 'ท่า 18 แม่สอด');
+assert.equal(ts[0].port, 'SIAM COMMERCIAL');
+assert.equal('destination' in kola[0], false);
 assert.equal(ts[0].port, 'SIAM COMMERCIAL');                    // PORT ไม่ใช่ ท่าส่งออก
 assert.equal(ts[0].transportDate, '2026-12-02');
 assert.equal(ts[0].eta, '2026-11-29');

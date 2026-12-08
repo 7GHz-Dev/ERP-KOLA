@@ -20,6 +20,8 @@ export type TrRow = {
   sheetCustomer?: string;
   /** คอลัมน์ WEIGHT ของชีต = น้ำหนักรวมของ BL (กก.) — ส่งเป็น Cargo Weight ให้ ERP TTN · SHIPME ไม่ใช้ · undefined = ที่มาไม่มีคอลัมน์นี้ */
   weightKg?: number | null;
+  /** คอลัมน์ ท่าส่งออก ของชีต TRANSIT = ปลายทาง (หน้ากลางแพลนลากตู้ · ไป ERP TTN) — undefined = ที่มาไม่มีคอลัมน์นี้ */
+  destination?: string;
 };
 export type JobLite = {
   id: string; jobNo: string; blNo: string; containers: string[]; shipline: string; vessel: string;
@@ -97,6 +99,8 @@ const HEADERS: [keyof Omit<TrRow, 'line'> | 'bl', RegExp][] = [
   // ใช้เฉพาะเมนูทดสอบส่งแพลน → ERP TTN (CUSTOMER → PIC · WEIGHT → Cargo Weight)
   ['sheetCustomer', /^CUSTOMER/i],
   ['weightKg', /^WEIGHT/i],
+  // ปลายทางของงาน TRANSIT (เช่น "ท่า 18 แม่สอด") — คนละคอลัมน์กับ PORT
+  ['destination', /^ท่าส่งออก/],
 ];
 
 /** ข้อความที่ Copy จาก Google Sheet / Excel (คั่นด้วยแท็บ) — หาคอลัมน์จากแถวหัวตาราง ไม่สนลำดับ */
@@ -172,6 +176,7 @@ function rowsFromTable(raw: string[][], notify?: string): TrRow[] {
       // ไม่มีคอลัมน์ในตาราง = ไม่รู้ค่า (undefined) — ต่างจากช่องว่าง: ไม่นับเป็นการแก้ และไม่ทับค่าที่ส่งไปแล้ว
       ...(map.has('sheetCustomer') ? { sheetCustomer: str(get('sheetCustomer')) } : {}),
       ...(map.has('weightKg') ? { weightKg: kgOf(get('weightKg')) } : {}),
+      ...(map.has('destination') ? { destination: str(get('destination'), 80) } : {}),
     });
   }
   return out;

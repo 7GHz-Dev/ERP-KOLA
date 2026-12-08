@@ -88,4 +88,14 @@ assert.equal(concerns({ ...edit({}), action: 'remove' }, TTN_FIELDS), true, 'เ
 const st = (state: 'none' | 'queued' | 'failed' | 'pending' | 'acked') => destText({ state, detail: '', ackedAt: null, ackedBy: '' });
 assert.deepEqual([st('none'), st('queued'), st('failed'), st('pending'), st('acked')], ['—', 'รอส่ง', 'ส่งไม่ถึง', 'รอรับทราบ', 'รับทราบแล้ว']);
 
+// ---- ปลายทาง (ท่าส่งออก) เปลี่ยน = เรื่องของ TTN เท่านั้น ----
+{
+  const destOnly: Change = {
+    action: 'edit', blKey: 'AMP0000001', bl: 'AMP0000001', source: 'TRANSIT', transportDate: '2026-12-08', fromDate: '',
+    fields: { destination: ['แม่สาย', 'แม่สอด'] }, boxes: 2,
+  };
+  assert.equal(concerns(destOnly, TTN_FIELDS), true);
+  assert.equal(concerns(destOnly, SHIPME_FIELDS), false);
+}
+
 console.log('transport-rounds: PASS');
