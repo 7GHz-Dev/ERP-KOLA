@@ -1,9 +1,11 @@
-import { and, eq, gte, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { shipmeTransportSent } from '@/db/schema';
+import { jobs, masterRecords, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
 import { cancelSettled, hubCurrent, type HubMark, type HubRow, type HubStatus, type Intake, type PendingEdit } from './hub';
+import { hubDays, type HubDay, type JobInfo } from './hub-board';
 import { keyOf } from './parse';
 import { roundStatuses } from './round-store';
+import type { RoundStatus } from './rounds';
 import type { SentRow } from './sent';
 import { toSent } from './sent-store';
 
@@ -161,4 +163,39 @@ export async function settleCancels(): Promise<HubRow[]> {
     done.push(...hit.map(toHub));
   }
   return done;
+}
+
+const isoOf = (d: Date | null) => (d ? d.toISOString() : null);
+
+/**
+ * ข้อมูลของหน้ากลาง (/tr/plan/<key>) ตั้งแต่วันลาก from — แถวของหน้ากลาง + ข้อมูลงาน KOLA (ชนิดสินค้า · POD · น้ำหนักรวม · DO · E-Office)
+ * + รอบการส่งล่าสุดของแต่ละ BL (สถานะรับทราบของปลายทาง: BL ที่ขอยกเลิก = รอบที่ขอยกเลิก นอกนั้น = รอบล่าสุดในประวัติ)
+ */
+export async function hubBoard(from: string): Promise<HubDay[]> {
+  const rows = await hubFrom(from);
+  if (!rows.length) return [];
+  const jobIds = [...new Set(rows.map((r) => r.jobId).filter((v): v is string => Boolean(v)))];
+  const jobRows = jobIds.length ? await db.select({
+    id: jobs.id, product: jobs.product, pod: masterRecords.name, w: jobs.grossWeight,
+    ex: jobs.doExchangedAt, done: jobs.doCompletedAt, eo: jobs.eofficeSentAt,
+  }).from(jobs).leftJoin(masterRecords, eq(masterRecords.id, jobs.portId)).where(inArray(jobs.id, jobIds)) : [];
+  const info = new Map<string, JobInfo>(jobRows.map((j) => [j.id, {
+    product: (j.product ?? '').trim(), pod: (j.pod ?? '').trim(),
+    grossWeight: j.w != null && Number.isFinite(Number(j.w)) && Number(j.w) > 0 ? Number(j.w) : null,
+    doExchangedAt: isoOf(j.ex), doCompletedAt: isoOf(j.done), eofficeSentAt: isoOf(j.eo),
+  }]));
+
+  const sentKeys = rows.filter((r) => r.status !== 'waiting').map((r) => r.blKey);
+  const batchOf = new Map<string, string>();
+  if (sentKeys.length) {
+    const C = shipmeTransportChanges;
+    const key = sql<string>`upper(regexp_replace(${C.bl}, '[^A-Za-z0-9]', '', 'g'))`;
+    const last = await db.select({ key, batchId: C.batchId }).from(C).where(inArray(key, sentKeys)).orderBy(desc(C.at));
+    for (const c of last) if (!batchOf.has(c.key)) batchOf.set(c.key, c.batchId);
+  }
+  for (const r of rows) if (r.status === 'cancel_requested' && r.cancelBatchId) batchOf.set(r.blKey, r.cancelBatchId);
+  const statuses = await roundStatuses([...batchOf.values()]);
+  const rounds = new Map<string, RoundStatus>();
+  for (const [k, id] of batchOf) { const st = statuses.get(id); if (st) rounds.set(k, st); }
+  return hubDays(rows, info, rounds, from);
 }

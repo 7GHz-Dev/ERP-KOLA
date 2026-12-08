@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { rowValues, type HubRow, type HubStatus, type PendingEdit } from '../src/lib/transport-request/hub';
+import { hubDays, statusText, type JobInfo } from '../src/lib/transport-request/hub-board';
+import { HUB_HEADERS, hubCells, hubHtml, hubTsv, perBoxKg } from '../src/lib/transport-request/hub-copy';
+import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
+import type { DestState, RoundStatus } from '../src/lib/transport-request/rounds';
+
+/**
+ * หน้ากลางแพลนลากตู้ — ข้อมูลรายวัน (hub-board.ts) + แถวคัดลอก รายชุด BL / รายตู้ (hub-copy.ts)
+ * คอลัมน์ตามที่ผู้ใช้กำหนด 8 ธ.ค. 69: ชนิดงาน · PIC · ETA · SHIPPER · BL NO. · ชนิดสินค้า · จำนวนตู้ · เลขตู้ · น้ำหนักรวมตามเอกสาร
+ *   (รายตู้ = เฉลี่ยตามจำนวนตู้) · SHIPLINE · Port · PORT OF DISCHARGE · ปลายทาง (งาน MSFZ = MSFZ เสมอ) · สถานะ DO , E-OFFICE
+ */
+
+const hub = (status: HubStatus, over: Partial<HubRow> = {}): HubRow => ({
+  blKey: 'AMP1', bl: 'AMP1', source: 'MAESOT FREEZONE', transportDate: '2026-12-10', eta: '2026-12-08', customer: 'ABC CO.',
+  containers: ['AAAU1000001', 'AAAU1000002', 'AAAU1000003'], quantity: 3, vessel: 'CNC', vesselName: 'CNC SATURN', port: 'A0', jobId: 'J1',
+  sheetCustomer: 'AOM', weightKg: '40180', destination: null, sentAt: '2026-12-09T03:00:00.000Z', sentBy: 'NAMKANG',
+  status, pending: null, missing: false, cancelReason: '', cancelBatchId: null, ...over,
+});
+const preview = (h: HubRow, over: Partial<TrRow>): TrPreviewRow => ({
+  line: 1, eta: h.eta, kind: '', transportDate: h.transportDate, customer: h.customer, quantity: h.quantity, bl: h.bl, containers: h.containers,
+  vessel: h.vessel, vesselName: h.vesselName, port: h.port, source: h.source, jobId: h.jobId, jobNo: null, doComplete: null, warnings: [], error: '', ...over,
+});
+const pend = (h: HubRow, over: Partial<TrRow>, fields: PendingEdit['fields']): HubRow =>
+  ({ ...h, pending: { values: rowValues(preview(h, over), h), fields, at: '2026-12-09T05:00:00.000Z', by: 'MAY' } });
+const dest = (state: DestState, ackedAt: string | null = null) => ({ state, detail: '', ackedAt, ackedBy: state === 'acked' ? 'สมชาย' : '' });
+const round = (shipme: DestState, ttn: DestState, at: string | null = '2026-12-09T07:05:00.000Z'): RoundStatus =>
+  ({ batchId: 'TRB-1', shipme: dest(shipme, shipme === 'acked' ? at : null), ttn: dest(ttn, ttn === 'acked' ? at : null) });
+
+const jobs = new Map<string, JobInfo>([['J1', {
+  product: 'รถยนต์เก่า', pod: 'LCH', grossWeight: 39000, doExchangedAt: '2026-12-05T02:00:00.000Z', doCompletedAt: '2026-12-06T02:00:00.000Z',
+  eofficeSentAt: '2026-12-07T02:00:00.000Z',
+}]]);
+
+// ---- น้ำหนักรายตู้ = น้ำหนักรวมตามเอกสารเฉลี่ยตามจำนวนตู้ ----
+assert.equal(perBoxKg(40180, 3), 13393);
+assert.equal(perBoxKg(21000, 2), 10500);
+assert.equal(perBoxKg(5550, 0), 5550);
+assert.equal(perBoxKg(null, 2), null);
+
+// ---- คอลัมน์ของแต่ละ BL ----
+const msfz3 = hub('confirmed');
+const transit2 = hub('waiting', {
+  blKey: 'TRN2', bl: 'TRN2', source: 'TRANSIT', customer: 'ZED CO.', containers: ['BBBU2000001', 'BBBU2000002'], quantity: 2, jobId: null,
+  sheetCustomer: null, weightKg: null, destination: 'ท่า 18 แม่สอด', sentAt: '2026-12-09T04:00:00.000Z', sentBy: 'MAY',
+});
+const days = hubDays([transit2, msfz3], jobs, new Map(), '2026-12-09');
+assert.deepEqual(days.map((d) => [d.date, d.bls, d.boxes, d.lastBy]), [['2026-12-10', 2, 5, 'MAY']]);
+const [a, b] = days[0].items;
+assert.deepEqual([a.blKey, b.blKey], ['AMP1', 'TRN2'], 'เรียงตามชิปเปอร์แล้ว BL');
+assert.deepEqual([a.kind, a.pic, a.product, a.pod, a.destination, a.doText, a.eoffice], ['MSFZ', 'AOM', 'รถยนต์เก่า', 'LCH', 'MSFZ', '✓', true]);
+assert.deepEqual([b.kind, b.product, b.pod, b.destination, b.status], ['TRANSIT', '', '', 'ท่า 18 แม่สอด', 'waiting']);
+assert.deepEqual([a.weightKg, b.weightKg, a.shipline, a.shipper, a.quantity], [40180, null, 'CNC', 'ABC CO.', 3], 'น้ำหนักจากชีตก่อน');
+assert.deepEqual([a.hot, b.hot], [false, true], 'แถวที่อัปเดตล่าสุดของวัน');
+assert.deepEqual(days[0].counts, { waiting: 1, confirmed: 1, cancel_requested: 0 });
+
+// ---- ไม่มีน้ำหนักในชีต → น้ำหนักรวมของงาน KOLA · DO: ส่งแลกแล้ว / ยัง ----
+{
+  const noKg = hubDays([hub('waiting', { weightKg: null })], new Map([['J1', { ...jobs.get('J1')!, doCompletedAt: null, eofficeSentAt: null }]]), new Map(), '2026-12-09')[0].items[0];
+  assert.deepEqual([noKg.weightKg, noKg.doText, noKg.eoffice], [39000, 'ส่งแลกแล้ว', false]);
+  const none = hubDays([hub('waiting', { weightKg: '' })], new Map([['J1', { ...jobs.get('J1')!, grossWeight: null, doExchangedAt: null, doCompletedAt: null }]]), new Map(), '2026-12-09')[0].items[0];
+  assert.deepEqual([none.weightKg, none.doText], [null, '']);
+}
+
+// ---- วันก่อน from ไม่แสดง ----
+assert.equal(hubDays([msfz3], jobs, new Map(), '2026-12-11').length, 0);
+
+// ---- แก้ไขรอคอนเฟิร์ม: ช่องแสดงค่าใหม่ + บอกช่องที่เปลี่ยน ----
+{
+  const p = hubDays([pend(msfz3, { port: 'B4', sheetCustomer: 'BEE' }, { port: ['A0', 'B4'], sheetCustomer: ['AOM', 'BEE'] })], jobs, new Map(), '2026-12-09')[0].items[0];
+  assert.deepEqual([p.port, p.pic, p.status], ['B4', 'BEE', 'confirmed']);
+  assert.deepEqual(p.pending, ['ท่า A0 → B4', 'CUSTOMER AOM → BEE']);
+  assert.deepEqual([...p.changed].sort(), ['pic', 'port']);
+  assert.equal(statusText(p), 'Confirmed · ✏️ แก้ไขรอคอนเฟิร์ม: ท่า A0 → B4, CUSTOMER AOM → BEE');
+}
+
+// ---- แก้ไขรอคอนเฟิร์มที่ย้ายวัน: แถวยังอยู่วันเดิม (ปลายทางถืออยู่) · วันใหม่มีหมายเหตุ ----
+{
+  const moved = hubDays([pend(msfz3, { transportDate: '2026-12-12' }, { transportDate: ['2026-12-10', '2026-12-12'] })], jobs, new Map(), '2026-12-09');
+  assert.deepEqual(moved.map((d) => [d.date, d.items.length, d.notes]), [['2026-12-10', 1, []], ['2026-12-12', 0, ['AMP1 ขอเลื่อนมาจาก 10/12 · รอคอนเฟิร์ม']]]);
+  assert.equal(moved[0].items[0].moveTo, '2026-12-12');
+  // วันเดิมพ้นช่วงที่แสดงแล้ว → แถวไปอยู่ที่วันใหม่ (ไม่งั้นไม่มีที่ให้กด Confirm)
+  const late = hubDays([pend(msfz3, { transportDate: '2026-12-12' }, { transportDate: ['2026-12-10', '2026-12-12'] })], jobs, new Map(), '2026-12-11');
+  assert.deepEqual(late.map((d) => [d.date, d.items.length, d.items[0]?.moveTo]), [['2026-12-12', 1, '2026-12-12']]);
+}
+
+// ---- เลข BL เปลี่ยน (รอคอนเฟิร์ม): แสดงเลขใหม่ · คีย์ของแถวคงเดิม (ปุ่มใช้คีย์นี้) ----
+{
+  const r = hubDays([pend(msfz3, { bl: 'AMP1A' }, { bl: ['AMP1', 'AMP1A'] })], jobs, new Map(), '2026-12-09')[0].items[0];
+  assert.deepEqual([r.blKey, r.bl, r.changed], ['AMP1', 'AMP1A', ['bl']]);
+}
+
+// ---- สถานะที่ปลายทาง (รอบล่าสุดของ BL) ----
+{
+  const one = (h: HubRow, r?: RoundStatus) => hubDays([h], jobs, new Map(r ? [[h.blKey, r]] : []), '2026-12-09')[0].items[0];
+  assert.deepEqual(one(msfz3, round('acked', 'pending')).dests, ['SHIPME ✓ 9/12 14:05', 'TTN ⏳']);
+  assert.equal(statusText(one(msfz3, round('acked', 'pending'))), 'Confirmed · SHIPME ✓ 9/12 14:05 · TTN ⏳');
+  assert.deepEqual(one(msfz3, round('failed', 'queued')).dests, ['SHIPME ❗ ส่งไม่ถึง', 'TTN รอส่ง']);
+  assert.deepEqual(one(hub('confirmed', { containers: [], quantity: 2 }), round('pending', 'none')).dests, ['SHIPME ⏳', 'TTN: รอเลขตู้']);
+  assert.deepEqual(one(msfz3, round('pending', 'none')).dests, ['SHIPME ⏳'], 'มีเลขตู้แล้ว ไม่ขึ้นรอเลขตู้');
+  assert.deepEqual(one(hub('waiting'), round('acked', 'acked')).dests, [], 'Waiting = ยังไม่ส่งปลายทาง (รอบเก่าของ BL นี้ไม่เกี่ยว)');
+  const cancel = one(hub('cancel_requested', { cancelReason: 'ลูกค้าเลื่อน' }), round('acked', 'pending'));
+  assert.equal(statusText(cancel), 'Request Cancellation · SHIPME ✓ 9/12 14:05 · TTN ⏳ · เหตุผล: ลูกค้าเลื่อน');
+  assert.equal(statusText(one(hub('confirmed', { missing: true }))), 'Confirmed · ไม่อยู่ในชีตแล้ว');
+  assert.equal(statusText(one(hub('waiting'))), 'Waiting');
+}
+
+// ---- แถวคัดลอก: รายชุด BL = BL ละแถว · รายตู้ = ตู้ละแถว น้ำหนักเฉลี่ย ช่องของ BL ซ้ำทุกแถว ----
+assert.deepEqual(HUB_HEADERS, ['ชนิดงาน', 'PIC', 'ETA', 'SHIPPER', 'BL NO.', 'ชนิดสินค้า', 'จำนวนตู้', 'เลขตู้', 'น้ำหนักรวมตามเอกสาร (Kg.)',
+  'SHIPLINE', 'Port', 'PORT OF DISCHARGE', 'ปลายทาง', 'DO', 'E-OFFICE', 'สถานะ']);
+assert.equal(hubCells([a], 'bl').length, 1);
+assert.deepEqual(hubCells([a], 'bl')[0], ['MSFZ', 'AOM', '08/12/2026', 'ABC CO.', 'AMP1', 'รถยนต์เก่า', '3', 'AAAU1000001, AAAU1000002, AAAU1000003', '40180',
+  'CNC', 'A0', 'LCH', 'MSFZ', '✓', '✓', 'Confirmed']);
+assert.equal(hubCells([a], 'box').length, 3);
+assert.equal(hubCells([a], 'box')[1][7], 'AAAU1000002');
+assert.equal(hubCells([a], 'box')[1][8], '13393');
+assert.equal(hubCells([a], 'box')[1][4], a.bl);
+assert.equal(hubCells([a], 'box')[1][6], '3');
+assert.equal(hubCells([a, b], 'box').length, 5);
+assert.equal(hubTsv([a], 'box', true).split('\n')[0], HUB_HEADERS.join('\t'));
+assert.equal(hubTsv([a], 'box', false).split('\n').length, 3);
+{
+  // ไม่มีเลขตู้ = 1 แถว เลขตู้ว่าง น้ำหนักรวมทั้ง BL
+  const noBox = hubDays([hub('waiting', { containers: [], quantity: 2 })], jobs, new Map(), '2026-12-09')[0].items[0];
+  const cells = hubCells([noBox], 'box');
+  assert.deepEqual([cells.length, cells[0][6], cells[0][7], cells[0][8]], [1, '2', '', '40180']);
+  // ค่าที่ขึ้นต้นด้วย = + @ ชีตจะถือเป็นสูตร · tab / ขึ้นบรรทัดทำให้คอลัมน์เลื่อน
+  const evil = hubDays([hub('waiting', { customer: '=HYPERLINK("x")', sheetCustomer: 'A\tB\nC' })], jobs, new Map(), '2026-12-09')[0].items[0];
+  const line = hubTsv([evil], 'bl', false);
+  assert.equal(line.split('\t').length, HUB_HEADERS.length);
+  assert.deepEqual([line.split('\t')[1], line.split('\t')[3]], ['A B C', "'=HYPERLINK(\"x\")"]);
+  const html = hubHtml([hub2html()], 'bl', true);
+  assert.ok(html.startsWith('<table><tr><th>ชนิดงาน</th>'), html.slice(0, 80));
+  assert.ok(html.includes('<td>A &amp; B &lt;CO&gt;</td>'), html);
+}
+function hub2html() {
+  return hubDays([hub('waiting', { customer: 'A & B <CO>' })], jobs, new Map(), '2026-12-09')[0].items[0];
+}
+
+console.log('transport-hub-board: PASS');

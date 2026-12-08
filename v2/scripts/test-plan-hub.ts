@@ -143,6 +143,20 @@ async function main() {
       assert.deepEqual(await on('2026-12-10'), ['ZZHUBDX'], 'ติดป้ายไม่อยู่ในชีตแล้ว = ไม่เสนอให้ลดซ้ำ');
     }
 
+    // ---- ข้อมูลของหน้ากลาง: แถว + รอบล่าสุดของ BL (สถานะที่ปลายทาง) ----
+    {
+      const mine = (await store.hubBoard('2026-12-09')).map((d) => ({ date: d.date, items: d.items.filter((i) => i.blKey.startsWith('ZZHUB')), notes: d.notes.filter((n) => n.startsWith('ZZHUB')) }));
+      const d10 = mine.find((d) => d.date === '2026-12-10')!, d12 = mine.find((d) => d.date === '2026-12-12')!;
+      assert.deepEqual(d10.items.map((i) => [i.blKey, i.status, i.moveTo, i.missing]), [
+        ['ZZHUBB', 'confirmed', '2026-12-12', false], ['ZZHUBDX', 'waiting', '', false], ['ZZHUBF', 'confirmed', '', true]]);
+      assert.deepEqual(d12.notes, ['ZZHUBB ขอเลื่อนมาจาก 10/12 · รอคอนเฟิร์ม']);
+      // ปลายทางรับรอบของ ZZHUBF แล้ว (SHIPME รอรับทราบ) → ป้ายสถานะที่ปลายทางขึ้นตามรอบล่าสุดของ BL นั้น
+      const [{ batchId }] = await db.select({ batchId: shipmeTransportChanges.batchId }).from(shipmeTransportChanges).where(eq(shipmeTransportChanges.bl, 'ZZHUBF'));
+      await db.update(transportRounds).set({ shipmeState: 'pending' }).where(eq(transportRounds.batchId, batchId));
+      const f = (await store.hubBoard('2026-12-09')).flatMap((d) => d.items).find((i) => i.blKey === 'ZZHUBF')!;
+      assert.deepEqual([f.dests, f.destination, f.pic, f.weightKg], [['SHIPME ⏳'], 'ท่า 18 แม่สอด', 'AOM', 40180]);
+    }
+
     // ---- syncRounds: ในช่วงเว้นระยะไม่ทำอะไร · พ้นช่วง = BL ที่ขอยกเลิกและปลายทางไม่มีรายการค้างถูกลบออก ----
     {
       const { syncRounds } = await import('../src/lib/transport-request/hub-sync');
