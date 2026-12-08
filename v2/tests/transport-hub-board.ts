@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { rowValues, type HubRow, type HubStatus, type PendingEdit } from '../src/lib/transport-request/hub';
-import { hubActionKeys, hubDays, hubMatch, statusText, type JobInfo } from '../src/lib/transport-request/hub-board';
-import { HUB_HEADERS, hubCells, hubHtml, hubTsv, perBoxKg } from '../src/lib/transport-request/hub-copy';
+import { hashDay, hubActionKeys, hubDayTabs, hubDays, hubMatch, podShort, statusText, type JobInfo } from '../src/lib/transport-request/hub-board';
+import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, hubHtml, hubTsv, perBoxKg } from '../src/lib/transport-request/hub-copy';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import type { DestState, RoundStatus } from '../src/lib/transport-request/rounds';
 
@@ -152,6 +152,60 @@ assert.equal(hubMatch(a, 'waiting', 'amp1'), false, 'ต้องผ่านท
   ], jobs, new Map(), '2026-12-09')[0].items;
   assert.deepEqual(hubActionKeys(items), { confirm: ['C2', 'W1'], remove: ['W1'], cancel: ['C1', 'C2'] });
   assert.deepEqual(hubActionKeys([]), { confirm: [], remove: [], cancel: [] });
+}
+
+// ---- PORT OF DISCHARGE แสดงแบบย่อ (ผู้ใช้กำหนด 8 ธ.ค. 69: "ให้แสดงเป็น LCH พอ") ----
+assert.equal(podShort({ code: 'THLCH', name: 'Laem Chabang Port', shortName: null }), 'LCH');       // UN/LOCODE → ตัดรหัสประเทศ
+assert.equal(podShort({ code: ' thbkk ', name: 'Bangkok Port', shortName: '' }), 'BKK');
+assert.equal(podShort({ code: 'THLCH', name: 'Laem Chabang Port', shortName: ' LCB ' }), 'LCB');    // ชื่อย่อที่ตั้งเองมาก่อน
+assert.equal(podShort({ code: null, name: 'LAEM CHABANG PORT', shortName: null }), 'LCH');          // ไม่มีรหัส — ชื่อแหลมฉบัง
+assert.equal(podShort({ code: 'A0', name: 'Somewhere', shortName: null }), 'A0');                   // รหัสแบบอื่นใช้ตามนั้น
+assert.equal(podShort({ code: null, name: ' Songkhla Port ', shortName: null }), 'Songkhla Port');  // ไม่รู้จัก = ชื่อเต็ม
+assert.equal(podShort({ code: null, name: null, shortName: null }), '');
+
+// ---- ปุ่มเลือกวัน: วันนี้ / พรุ่งนี้ / 2 วันหน้า เสมอ (ไม่มีแพลนก็ขึ้น 0) · วันอื่นที่มีแพลน = รายการ "วันอื่น" ----
+{
+  const days = hubDays([
+    hub('waiting', { blKey: 'Y1', bl: 'Y1', transportDate: '2026-12-07', containers: ['A'], quantity: 1 }),
+    hub('confirmed', { blKey: 'T1', bl: 'T1', transportDate: '2026-12-09' }),
+    hub('waiting', { blKey: 'T2', bl: 'T2', transportDate: '2026-12-09', containers: [], quantity: 2 }),
+    hub('waiting', { blKey: 'F1', bl: 'F1', transportDate: '2026-12-12', containers: ['A', 'B'], quantity: 2 }),
+  ], jobs, new Map(), '2026-12-01');
+  const tabs = hubDayTabs(days, '2026-12-08');
+  assert.deepEqual(tabs.main, [
+    { date: '2026-12-08', label: 'วันนี้', bls: 0, boxes: 0 },
+    { date: '2026-12-09', label: 'พรุ่งนี้', bls: 2, boxes: 5 },
+    { date: '2026-12-10', label: '2 วันหน้า', bls: 0, boxes: 0 },
+  ]);
+  assert.deepEqual(tabs.others, [{ date: '2026-12-07', label: '', bls: 1, boxes: 1 }, { date: '2026-12-12', label: '', bls: 1, boxes: 2 }]);
+  assert.equal(tabs.first, '2026-12-09');                                    // เปิดครั้งแรก = พรุ่งนี้เสมอ
+  assert.equal(hubDayTabs([], '2026-12-31').first, '2027-01-01');            // ข้ามปี
+  assert.deepEqual(hubDayTabs([], '2026-12-31').main.map((t) => t.date), ['2026-12-31', '2027-01-01', '2027-01-02']);
+}
+// ลิงก์จากการแจ้งเตือน / เมนูส่ง (#d-YYYY-MM-DD) เปิดที่วันนั้น · อย่างอื่นไม่รับ
+assert.equal(hashDay('#d-2026-12-09'), '2026-12-09');
+for (const bad of ['', '#', '#d-2026-13-40', '#d-20261209', '#x-2026-12-09', '#d-2026-12-09x', 'd-2026-12-09']) assert.equal(hashDay(bad), '', bad);
+
+// ---- คัดลอก (ต่อท้ายชีต): 6 คอลัมน์ของชีต SHIPME ตู้ละแถว (แบบเดียวกับหน้า /tr/<ชุดที่ส่ง>) ----
+{
+  const items = hubDays([
+    hub('confirmed', { blKey: 'C1', bl: 'C1' }),
+    hub('waiting', { blKey: 'W1', bl: 'W1', customer: '=EVIL', containers: [], quantity: 2, weightKg: null, jobId: null }),
+    hub('cancel_requested', { blKey: 'X1', bl: 'X1' }),
+  ], jobs, new Map(), '2026-12-09')[0].items;
+  const rows = hubAppendRows(items);
+  // BL ที่ขอยกเลิกอยู่ไม่ต่อท้ายชีต · น้ำหนักตามเอกสาร = น้ำหนักรวมของ BL ใส่ซ้ำทุกตู้ · BL ที่ยังไม่มีเลขตู้ = 1 แถว
+  assert.deepEqual(rows.map((r) => [r.bl, r.container, r.docWeight, r.port, r.customer]), [
+    ['W1', '', null, 'A0', '=EVIL'],
+    ['C1', 'AAAU1000001', 40180, 'A0', 'ABC CO.'], ['C1', 'AAAU1000002', 40180, 'A0', 'ABC CO.'], ['C1', 'AAAU1000003', 40180, 'A0', 'ABC CO.'],
+  ]);
+  assert.equal(hubAppendTsv(items).split('\n').length, 4);
+  assert.equal(hubAppendTsv(items).split('\n')[1], 'ABC CO.\tC1\tAAAU1000001\t40180\t\tA0');
+  assert.equal(hubAppendTsv(items).split('\n')[0].split('\t')[0], "'=EVIL");   // กันสูตรในชีต
+  assert.equal(hubAppendTsv(items).split('\n').every((l) => l.split('\t').length === 6), true);
+  assert.equal(hubAppendHtml(items).match(/<tr>/g)?.length, 4);
+  assert.ok(!hubAppendHtml(items).includes('<th>'));                           // ต่อท้ายชีต = ไม่มีหัวตาราง
+  assert.equal(hubAppendTsv([]), '');
 }
 
 console.log('transport-hub-board: PASS');

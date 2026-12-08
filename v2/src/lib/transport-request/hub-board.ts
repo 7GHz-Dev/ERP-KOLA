@@ -156,3 +156,41 @@ export function hubActionKeys(items: HubItem[]): { confirm: string[]; remove: st
     cancel: items.filter((i) => i.status === 'confirmed').map((i) => i.blKey),
   };
 }
+
+/**
+ * PORT OF DISCHARGE แบบย่อ (ผู้ใช้กำหนด 8 ธ.ค. 69: แสดง "LCH" พอ ไม่ใช่ "LAEM CHABANG PORT")
+ * ชื่อย่อที่ตั้งในทะเบียนท่าเรือ → รหัส UN/LOCODE ตัดรหัสประเทศ (THLCH → LCH) → รหัสอื่นตามที่ตั้ง → ชื่อแหลมฉบัง = LCH → ชื่อเต็ม
+ */
+export function podShort(port: { code?: string | null; name?: string | null; shortName?: string | null }): string {
+  const short = (port.shortName ?? '').trim();
+  if (short) return short;
+  const code = (port.code ?? '').trim().toUpperCase();
+  if (/^[A-Z]{2}[A-Z0-9]{3}$/.test(code)) return code.slice(2);
+  if (code) return code;
+  const name = (port.name ?? '').trim();
+  return /laem\s*chabang|แหลมฉบัง/i.test(name) ? 'LCH' : name;
+}
+
+export type HubDayTab = { date: string; label: string; bls: number; boxes: number };
+
+const plusDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+
+/**
+ * ปุ่มเลือกวันของหน้ากลาง (แสดงทีละวัน — ผู้ใช้กำหนด 8 ธ.ค. 69): วันนี้ / พรุ่งนี้ / 2 วันหน้า มีเสมอ แม้ยังไม่มีแพลน
+ * others = วันอื่นที่มีแพลนในช่วงที่โหลดมา (เมื่อวาน · เกิน 2 วันหน้า) · first = วันที่แสดงเมื่อเปิดหน้า = พรุ่งนี้เสมอ
+ */
+export function hubDayTabs(days: HubDay[], today: string): { main: HubDayTab[]; others: HubDayTab[]; first: string } {
+  const by = new Map(days.map((d) => [d.date, d]));
+  const tab = (date: string, label: string): HubDayTab => ({ date, label, bls: by.get(date)?.bls ?? 0, boxes: by.get(date)?.boxes ?? 0 });
+  const main = [tab(today, 'วันนี้'), tab(plusDays(today, 1), 'พรุ่งนี้'), tab(plusDays(today, 2), '2 วันหน้า')];
+  const fixed = new Set(main.map((t) => t.date));
+  return { main, others: days.filter((d) => !fixed.has(d.date) && d.bls > 0).map((d) => tab(d.date, '')), first: main[1].date };
+}
+
+/** #d-YYYY-MM-DD (ลิงก์จากการแจ้งเตือน / เมนูส่ง) → วันนั้น · รูปแบบอื่น / วันที่ไม่มีจริง = '' */
+export function hashDay(hash: string): string {
+  const m = /^#d-(\d{4}-\d{2}-\d{2})$/.exec(String(hash ?? ''));
+  if (!m) return '';
+  const t = Date.parse(`${m[1]}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === m[1] ? m[1] : '';
+}

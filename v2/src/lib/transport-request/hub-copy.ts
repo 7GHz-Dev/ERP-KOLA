@@ -1,10 +1,11 @@
+import { toTsv, type CopyRow } from './copy-table';
 import { statusText, type HubItem } from './hub-board';
 
 /**
  * แถวคัดลอกของหน้ากลางแพลนลากตู้ — ฟังก์ชันล้วน ใช้ได้ทั้งเบราว์เซอร์และเซิร์ฟเวอร์
  *   รายชุด BL  = BL ละแถว (เลขตู้คั่นด้วย ", " · น้ำหนักรวมตามเอกสารของ BL)
  *   รายตู้      = ตู้ละแถว (ช่องของ BL ซ้ำทุกแถว · น้ำหนัก = น้ำหนักรวมเฉลี่ยตามจำนวนตู้ — ผู้ใช้กำหนด 8 ธ.ค. 69)
- * (รูปแบบ 6 คอลัมน์เดิมของ SHIPME ยังอยู่ที่หน้า /tr/<ชุดที่ส่ง> — copy-table.ts)
+ *   ต่อท้ายชีต  = รูปแบบ 6 คอลัมน์ของชีต SHIPME ตู้ละแถว (hubAppend* — ปุ่มเดียวกับหน้า /tr/<ชุดที่ส่ง> · copy-table.ts)
  */
 export type HubView = 'bl' | 'box';
 
@@ -51,4 +52,24 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 export function hubHtml(items: HubItem[], view: HubView, withHeader: boolean): string {
   const tr = (cells: string[], tag: 'td' | 'th') => `<tr>${cells.map((c) => `<${tag}>${esc(c)}</${tag}>`).join('')}</tr>`;
   return `<table>${withHeader ? tr(HUB_HEADERS, 'th') : ''}${hubCells(items, view).map((c) => tr(c, 'td')).join('')}</table>`;
+}
+
+/**
+ * "คัดลอก (ต่อท้ายชีต)" ของแต่ละวัน — 6 คอลัมน์ของชีต SHIPME (Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสาร · น้ำหนักจริง · เลขท่าเรือ)
+ * ตู้ละแถว ไม่มีหัวตาราง · น้ำหนักตามเอกสาร = น้ำหนักรวมของ BL ใส่ซ้ำทุกตู้ (แบบเดียวกับหน้า /tr/<ชุดที่ส่ง>) · น้ำหนักจริงเว้นว่าง
+ * BL ที่ขอยกเลิกอยู่ไม่ต่อท้ายชีต (กำลังจะถูกเอาออกจากแพลน)
+ */
+export function hubAppendRows(items: HubItem[]): CopyRow[] {
+  return items.filter((i) => i.status !== 'cancel_requested').flatMap((i) => {
+    const base = { customer: i.shipper, bl: i.bl, docWeight: i.weightKg, port: i.port };
+    return (i.containers.length ? i.containers : ['']).map((container) => ({ ...base, container }));
+  });
+}
+
+export const hubAppendTsv = (items: HubItem[]): string => toTsv(hubAppendRows(items));
+
+export function hubAppendHtml(items: HubItem[]): string {
+  const lines = hubAppendTsv(items);
+  if (!lines) return '<table></table>';
+  return `<table>${lines.split('\n').map((l) => `<tr>${l.split('\t').map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
 }

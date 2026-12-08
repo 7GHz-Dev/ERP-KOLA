@@ -4,12 +4,14 @@ import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { hubCancel, hubConfirm, hubDelete } from '@/lib/actions/plan-hub';
 import { STATUS_LABEL } from '@/lib/transport-request/hub';
-import { hubActionKeys, hubMatch, statusText, type HubDay, type HubFilter, type HubItem } from '@/lib/transport-request/hub-board';
-import { HUB_HEADERS, hubCells, hubHtml, hubTsv, perBoxKg, type HubView } from '@/lib/transport-request/hub-copy';
+import { hashDay, hubActionKeys, hubDayTabs, hubMatch, statusText, type HubDay, type HubFilter, type HubItem } from '@/lib/transport-request/hub-board';
+import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, hubHtml, hubTsv, perBoxKg, type HubView } from '@/lib/transport-request/hub-copy';
 
 /**
  * หน้ากลางแพลนลากตู้ KOLA — ERP KOLA / ERP SHIPME / ERP TTN ดูร่วมกัน (ผู้ใช้กำหนด 8 ธ.ค. 69)
+ *   แสดงทีละวัน: ปุ่ม วันนี้ / พรุ่งนี้ / 2 วันหน้า (เปิดหน้า = พรุ่งนี้เสมอ · ลิงก์ #d-YYYY-MM-DD จากการแจ้งเตือน / เมนูส่ง เปิดที่วันนั้น) — ผู้ใช้กำหนด 8 ธ.ค. 69
  *   ดูได้ 2 แบบ: รายชุด BL (หุบ / ขยายตามจำนวนตู้ แบบแพลนงานของ SHIPME) · รายตู้ (น้ำหนักรวมเฉลี่ยตามจำนวนตู้) — คัดลอกได้ทั้งสองแบบ
+ *   หัวตารางของวัน: 📋 คัดลอก (ต่อท้ายชีต) = 6 คอลัมน์ของชีต SHIPME ตู้ละแถว (ปุ่มเดียวกับหน้า /tr/<ชุดที่ส่ง>) · คัดลอกตาราง = 16 คอลัมน์ตามที่เห็น
  *   สถานะ: Waiting (ให้เตรียมล่วงหน้า ยังไม่ส่งปลายทาง) · Confirmed (ส่งแพลนไป SHIPME + TTN แล้ว) · Request Cancellation (ขอให้ทั้งสองระบบยกเลิก)
  *   ปุ่ม Confirm / ลบ / ขอยกเลิก มีเฉพาะ Head Officer ของ KOLA ที่ล็อกอิน (canAct) — คนอื่นดูและคัดลอกอย่างเดียว
  * ค่าในตารางแก้ที่นี่ไม่ได้: มาจากชีต Transport Request / งาน KOLA ผ่านเมนูส่ง (การแก้ไขของ BL ที่ Confirmed แล้วขึ้นเป็น "แก้ไขรอคอนเฟิร์ม")
@@ -61,6 +63,11 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
   const [busy, setBusy] = useState<'' | Kind>('');
   const [result, setResult] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
   const [copied, setCopied] = useState<{ date: string; text: string } | null>(null);
+  /** คัดลอกอัตโนมัติไม่ได้ (เช่นเปิดในแอป LINE) — แสดงข้อความ "ต่อท้ายชีต" ให้คัดลอกเอง */
+  const [manual, setManual] = useState('');
+  const tabs = useMemo(() => hubDayTabs(days, today), [days, today]);
+  /** วันที่กำลังแสดง — เปิดหน้า = พรุ่งนี้เสมอ */
+  const [day, setDay] = useState(tabs.first);
   const [reason, setReason] = useState('');
   const cancelDialog = useRef<HTMLDialogElement>(null);
 
@@ -72,8 +79,25 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
     try { window.localStorage.setItem(VIEW_KEY, v); } catch { /* จำไม่ได้ก็ไม่เป็นไร */ }
   }
 
+  function chooseDay(date: string) {
+    setDay(date); setPicked(new Set()); setCopied(null); setManual('');
+  }
+  // ลิงก์ #d-YYYY-MM-DD (การแจ้งเตือน / เมนูส่ง) → เปิดที่วันนั้น แล้วเอา # ออก (รีโหลดครั้งถัดไปกลับไปเปิดที่พรุ่งนี้)
+  useEffect(() => {
+    const fromHash = () => {
+      const d = hashDay(window.location.hash);
+      if (!d) return;
+      setDay(d); setPicked(new Set()); setCopied(null); setManual('');
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    };
+    fromHash();
+    window.addEventListener('hashchange', fromHash);
+    return () => window.removeEventListener('hashchange', fromHash);
+  }, []);
+
   const all = useMemo(() => days.flatMap((d) => d.items), [days]);
-  const counts = useMemo(() => Object.fromEntries(FILTERS.map(([f]) => [f, all.filter((i) => hubMatch(i, f, '')).length])) as Record<HubFilter, number>, [all]);
+  const cur = useMemo(() => days.find((d) => d.date === day), [days, day]);
+  const counts = useMemo(() => Object.fromEntries(FILTERS.map(([f]) => [f, (cur?.items ?? []).filter((i) => hubMatch(i, f, '')).length])) as Record<HubFilter, number>, [cur]);
   // แถวที่ติ๊กไว้แต่ไม่อยู่แล้ว (ถูกลบ / ยกเลิกครบ หลังโหลดใหม่) ไม่นับ
   const chosen = useMemo(() => all.filter((i) => picked.has(i.blKey)), [all, picked]);
   const can = useMemo(() => hubActionKeys(chosen), [chosen]);
@@ -128,7 +152,8 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
           'text/html': new Blob([hubHtml(items, view, withHeader)], { type: 'text/html' }),
         })]);
       } else await navigator.clipboard.writeText(text);
-      setCopied({ date, text: `คัดลอก ${n} แถว (${view === 'bl' ? 'รายชุด BL' : 'รายตู้'})${withHeader ? ' พร้อมหัวตาราง' : ''}แล้ว — ไปวางในชีตได้เลย` });
+      setManual('');
+      setCopied({ date, text: `คัดลอกตาราง ${n} แถว (${view === 'bl' ? 'รายชุด BL' : 'รายตู้'} · 16 คอลัมน์)${withHeader ? ' พร้อมหัวตาราง' : ''}แล้ว — ไปวางในชีตได้เลย` });
     } catch {
       // เบราว์เซอร์ไม่ให้เขียนคลิปบอร์ด (เช่นเปิดในแอป LINE) — เลือกตารางให้ กดคัดลอกเองได้
       const body = (document.getElementById(`t-${date}`) as HTMLTableElement | null)?.tBodies[0];
@@ -142,11 +167,52 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
     }
   }
 
+  /** 6 คอลัมน์ของชีต SHIPME ตู้ละแถว ไม่มีหัวตาราง — วางต่อท้ายชีตได้เลย */
+  async function copyAppend(date: string, items: HubItem[]) {
+    const text = hubAppendTsv(items);
+    const n = hubAppendRows(items).length;
+    const skipped = items.filter((i) => i.status === 'cancel_requested').length;
+    const tail = skipped ? ` · ไม่รวมที่ขอยกเลิกอยู่ ${skipped} BL` : '';
+    setManual('');
+    if (!n) { setCopied({ date, text: `ไม่มีแถวให้คัดลอก${tail}` }); return; }
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+          'text/html': new Blob([hubAppendHtml(items)], { type: 'text/html' }),
+        })]);
+      } else await navigator.clipboard.writeText(text);
+      setCopied({ date, text: `คัดลอก ${n} แถว (ต่อท้ายชีต: Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสาร · น้ำหนักจริง · เลขท่าเรือ) แล้ว — ไปวางต่อท้ายชีตได้เลย${tail}` });
+    } catch {
+      setManual(text);
+      setCopied({ date, text: `คัดลอกอัตโนมัติไม่ได้ — เลือกข้อความในกล่องด้านล่างแล้วคัดลอกเอง (${n} แถว)${tail}` });
+    }
+  }
+
   const filtering = filter !== 'all' || q.trim() !== '';
-  const shown = days.map((d) => ({ d, items: d.items.filter((i) => hubMatch(i, filter, q)) })).filter((x) => x.items.length || (!filtering && x.d.notes.length));
+  const items = (cur?.items ?? []).filter((i) => hubMatch(i, filter, q));
+  // ค้นหาแล้วเจอในวันอื่น — บอกให้กดไปดูได้ (หน้านี้แสดงทีละวัน)
+  const elsewhere = q.trim() ? days.filter((d) => d.date !== day).map((d) => ({ date: d.date, n: d.items.filter((i) => hubMatch(i, 'all', q)).length })).filter((x) => x.n) : [];
+  const mainDates = new Set(tabs.main.map((t) => t.date));
+  const others = mainDates.has(day) || tabs.others.some((t) => t.date === day)
+    ? tabs.others : [...tabs.others, { date: day, label: '', bls: 0, boxes: 0 }].sort((a, b) => a.date.localeCompare(b.date));
+  const dayName = tabs.main.find((t) => t.date === day)?.label ?? '';
 
   return (
     <>
+      <div className="hub-days" role="group" aria-label="เลือกวันลากตู้">
+        {tabs.main.map((t) => (
+          <button key={t.date} type="button" className="hub-day" aria-pressed={day === t.date} onClick={() => chooseDay(t.date)}>
+            <b>{t.label}</b> {dm(t.date)}<small>{t.bls} BL · {t.boxes} ตู้</small>
+          </button>
+        ))}
+        {others.length ? (
+          <select className="hub-day-more" aria-label="วันอื่น" value={mainDates.has(day) ? '' : day} onChange={(e) => { if (e.target.value) chooseDay(e.target.value); }}>
+            <option value="">วันอื่น…</option>
+            {others.map((t) => <option key={t.date} value={t.date}>{dayLabel(t.date)} · {t.bls} BL · {t.boxes} ตู้</option>)}
+          </select>
+        ) : null}
+      </div>
       <div className="hub-tools">
         <div className="hub-seg" role="group" aria-label="รูปแบบการแสดง">
           <button type="button" aria-pressed={view === 'bl'} onClick={() => chooseView('bl')}>รายชุด BL</button>
@@ -179,22 +245,20 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
       )}
       {result ? <p className={`hub-result${result.tone === 'warn' ? ' warn' : ''}`} role="status">{result.text}</p> : null}
 
-      {!shown.length ? <p className="trc-sub">{filtering ? 'ไม่พบรายการตามตัวกรอง / คำค้น' : 'ยังไม่มีแพลนในช่วงนี้'}</p> : (
-        <nav className="trc-days">
-          {shown.map(({ d }) => (
-            <a key={d.date} href={`#d-${d.date}`} className={d.date === today ? 'today' : undefined}>{dayLabel(d.date)} · {d.bls} BL · {d.boxes} ตู้</a>
-          ))}
-        </nav>
-      )}
+      {elsewhere.length ? (
+        <p className="trc-note">พบคำค้นในวันอื่น:{' '}
+          {elsewhere.map((x) => <button key={x.date} type="button" className="hub-chip" onClick={() => chooseDay(x.date)}>{dayLabel(x.date)} · {x.n} BL</button>)}
+        </p>
+      ) : null}
 
-      {shown.map(({ d, items }) => {
+      {[cur ?? { date: day, items: [], bls: 0, boxes: 0, counts: { waiting: 0, confirmed: 0, cancel_requested: 0 }, lastAt: '', lastBy: '', notes: [] }].map((d) => {
         const keys = items.map((i) => i.blKey);
         const allPicked = keys.length > 0 && keys.every((k) => picked.has(k));
         const withBoxes = items.filter((i) => i.containers.length).map((i) => i.blKey);
         return (
           <section key={d.date} id={`d-${d.date}`} className="trc-day">
             <h2>
-              📅 {dayLabel(d.date)}{d.date === today ? ' (วันนี้)' : ''}{' '}
+              📅 {dayLabel(d.date)}{dayName ? ` (${dayName})` : ''}{' '}
               <span>{d.bls} BL · {d.boxes} ตู้ · Waiting {d.counts.waiting} · Confirmed {d.counts.confirmed}
                 {d.counts.cancel_requested ? ` · ขอยกเลิก ${d.counts.cancel_requested}` : ''}
                 {d.lastAt ? ` · อัปเดตล่าสุด ${hm(d.lastAt)}${d.lastBy ? ` โดย ${d.lastBy}` : ''}` : ''}</span>
@@ -208,10 +272,13 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
                     <button type="button" className="trc-btn" onClick={() => setOpen((cur) => toggle(cur, withBoxes, true))}>ขยายทั้งหมด</button>
                     <button type="button" className="trc-btn" onClick={() => setOpen((cur) => toggle(cur, withBoxes, false))}>หุบทั้งหมด</button>
                   </> : null}
-                  <button type="button" className="trc-btn primary" onClick={() => void copy(d.date, items, false)}>📋 คัดลอก</button>
-                  <button type="button" className="trc-btn" onClick={() => void copy(d.date, items, true)}>คัดลอกพร้อมหัวตาราง</button>
+                  <button type="button" className="trc-btn primary" onClick={() => void copyAppend(d.date, items)}
+                    title="6 คอลัมน์ของชีต SHIPME ตู้ละแถว ไม่มีหัวตาราง: Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสาร · น้ำหนักจริง · เลขท่าเรือ">📋 คัดลอก (ต่อท้ายชีต)</button>
+                  <button type="button" className="trc-btn" onClick={() => void copy(d.date, items, false)} title="ทั้ง 16 คอลัมน์ตามที่เห็นในตาราง">คัดลอกตาราง</button>
+                  <button type="button" className="trc-btn" onClick={() => void copy(d.date, items, true)}>คัดลอกตารางพร้อมหัว</button>
                 </div>
                 {copied?.date === d.date ? <p className="trc-done" role="status">{copied.text}</p> : null}
+                {manual && copied?.date === d.date ? <textarea className="hub-manual" readOnly rows={6} value={manual} onFocus={(e) => e.currentTarget.select()} aria-label="ข้อความสำหรับวางต่อท้ายชีต" /> : null}
                 <div className="trc-scroll">
                   <table id={`t-${d.date}`} className="trc-table hub-table">
                     <thead>
@@ -280,7 +347,7 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
                   </table>
                 </div>
               </div>
-            ) : null}
+            ) : <p className="trc-sub">{filtering && d.items.length ? 'ไม่พบรายการตามตัวกรอง / คำค้นในวันนี้' : 'ยังไม่มีแพลนของวันนี้'}</p>}
           </section>
         );
       })}

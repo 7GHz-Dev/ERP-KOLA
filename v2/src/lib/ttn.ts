@@ -3,6 +3,7 @@ import { db } from '@/db';
 import { haulPlans } from '@/db/schema';
 import { demUntil, detUntil, doStage, DO_TEXT } from '@/lib/haul-risk';
 import { ttnTestRow } from '@/lib/ttn-test-row';
+import { podShort } from '@/lib/transport-request/hub-board';
 
 /**
  * ส่งแพลนลากตู้เข้า ERP TTN (ทีมจัดรถ) — เรียกตอน NAMKANG กด "สั่งลาก" ที่หน้า Transport Request
@@ -26,6 +27,7 @@ type Row = {
   eta_official: boolean; dem_days: number; det_days: number; combined: boolean; terminal: string | null;
   job_type: string | null; job_type_short: string | null; do_exchanged_at: string | null; do_pay_amount: string | null;
   do_claimed_at: string | null; bl_containers: number; haul_date: string; product: string | null; pod: string | null;
+  pod_code: string | null; pod_short: string | null;
 };
 
 export type TtnRow = Record<string, string | number | boolean | null>;
@@ -51,7 +53,7 @@ export async function ttnRows(containerIds: string[], testDate?: string): Promis
            j.do_exchanged_at::text as do_exchanged_at, j.do_pay_amount::text as do_pay_amount,
            j.do_claimed_at::text as do_claimed_at,
            (select count(*)::int from containers x where x.job_id = j.id) as bl_containers,
-           j.product, pod.name as pod,
+           j.product, pod.name as pod, pod.code as pod_code, pod.short_name as pod_short,
            ${haulDate} as haul_date
       from ${from}
       left join master_records shipper on shipper.id = j.shipper_id
@@ -88,7 +90,8 @@ export async function ttnRows(containerIds: string[], testDate?: string): Promis
       bl_containers: Number(r.bl_containers) || null,
       // ชนิดสินค้า / PORT OF DISCHARGE ของงาน KOLA (หน้ากลางแพลนลากตู้ 8 ธ.ค. 69) — TTN ใช้แทนค่าคงที่ Used car / LCH เมื่อมีค่า
       product: r.product?.trim() || null,
-      pod: r.pod?.trim() || null,
+      // pod แบบย่อ (LCH) — ตรงกับรหัสสถานที่ของ TTN จึงจับคู่ Origin ได้เอง
+      pod: podShort({ code: r.pod_code, name: r.pod, shortName: r.pod_short }) || null,
     };
   }).filter((r) => r.container_no);
 }

@@ -2,7 +2,7 @@ import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle
 import { db } from '@/db';
 import { jobs, masterRecords, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
 import { cancelSettled, hubCurrent, type HubMark, type HubRow, type HubStatus, type Intake, type PendingEdit } from './hub';
-import { hubDays, type HubDay, type JobInfo } from './hub-board';
+import { hubDays, podShort, type HubDay, type JobInfo } from './hub-board';
 import { keyOf } from './parse';
 import { roundStatuses } from './round-store';
 import type { RoundStatus } from './rounds';
@@ -176,11 +176,11 @@ export async function hubBoard(from: string): Promise<HubDay[]> {
   if (!rows.length) return [];
   const jobIds = [...new Set(rows.map((r) => r.jobId).filter((v): v is string => Boolean(v)))];
   const jobRows = jobIds.length ? await db.select({
-    id: jobs.id, product: jobs.product, pod: masterRecords.name, w: jobs.grossWeight,
+    id: jobs.id, product: jobs.product, pod: masterRecords.name, podCode: masterRecords.code, podShort: masterRecords.shortName, w: jobs.grossWeight,
     ex: jobs.doExchangedAt, done: jobs.doCompletedAt, eo: jobs.eofficeSentAt,
   }).from(jobs).leftJoin(masterRecords, eq(masterRecords.id, jobs.portId)).where(inArray(jobs.id, jobIds)) : [];
   const info = new Map<string, JobInfo>(jobRows.map((j) => [j.id, {
-    product: (j.product ?? '').trim(), pod: (j.pod ?? '').trim(),
+    product: (j.product ?? '').trim(), pod: podShort({ code: j.podCode, name: j.pod, shortName: j.podShort }),
     grossWeight: j.w != null && Number.isFinite(Number(j.w)) && Number(j.w) > 0 ? Number(j.w) : null,
     doExchangedAt: isoOf(j.ex), doCompletedAt: isoOf(j.done), eofficeSentAt: isoOf(j.eo),
   }]));

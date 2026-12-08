@@ -32,7 +32,14 @@ body{background:#f4f6fb;color:#1c2333;margin:0}
 
 /** สไตล์เพิ่มของหน้ากลางแพลนลากตู้ (/tr/plan/<key>) — ใช้ต่อจาก TR_CSS */
 export const HUB_CSS = `
-.trc.hub{max-width:1560px}
+.trc.hub{max-width:none}
+.hub-days{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin:0 0 12px}
+.hub-day{border:1px solid #c7cddb;background:#fff;border-radius:10px;padding:8px 16px;font:inherit;cursor:pointer;color:#1c2333;text-align:left;min-width:128px}
+.hub-day small{display:block;color:#5b6478;font-size:12px;margin-top:2px}
+.hub-day[aria-pressed=true]{background:#2f3d6b;border-color:#2f3d6b;color:#fff}
+.hub-day[aria-pressed=true] small{color:#d5dbf0}
+.hub-day-more{border:1px solid #c7cddb;background:#fff;border-radius:10px;padding:8px 10px;font:inherit;color:#1c2333;max-width:260px}
+.hub-manual{display:block;width:100%;box-sizing:border-box;border:1px solid #c7cddb;border-radius:8px;padding:8px;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;margin:0 0 10px;white-space:pre}
 .hub-tools{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:0 0 12px}
 .hub-seg{display:inline-flex;border:1px solid #c7cddb;border-radius:8px;overflow:hidden}
 .hub-seg button{border:0;background:#fff;padding:8px 14px;font:inherit;cursor:pointer;color:#1c2333}
