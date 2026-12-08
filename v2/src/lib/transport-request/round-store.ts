@@ -60,6 +60,9 @@ export async function waitingByBl(): Promise<Record<string, Dest[]>> {
   return out;
 }
 
+/** รอบที่ปลายทางเพิ่งรับทราบ (refreshAcks ครั้งนี้เป็นคนเปลี่ยนสถานะ) — ใช้แจ้งเตือน Web push */
+export type Acked = { batchId: string; dest: Dest; by: string; detail: string; ops: { action: string; bl: string; transportDate: string }[] };
+
 type Sent = { ok: true; status: string } | { ok: false; error: string };
 
 async function sendShipme(r: RoundDb): Promise<Sent> {

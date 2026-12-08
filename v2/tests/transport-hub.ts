@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import type { DestState, RoundStatus } from '../src/lib/transport-request/rounds';
+import type { Change } from '../src/lib/transport-request/sent';
+import { ackMsg, cancelMsg, confirmMsg, deleteMsg, failedMsg, intakeMsg } from '../src/lib/transport-request/hub-text';
+import { cleanSubscription, pushPayload } from '../src/lib/push/plan-push-shape';
 import {
   cancelChanges, cancelSettled, confirmChanges, planIntake, planJobDrift, rowValues, STATUS_LABEL,
   type HubRow, type HubStatus, type PendingEdit,
@@ -218,6 +221,61 @@ assert.deepEqual(
   assert.equal(cancelSettled(st('failed', 'acked')), false);
   assert.equal(cancelSettled(st('queued', 'none')), false);
   assert.equal(cancelSettled(undefined), false, 'ไม่พบรอบ = ยังไม่ลบ');
+}
+
+// ================= ข้อความ Web push (hub-text.ts) — 1 เหตุการณ์ = 1 แจ้งเตือน =================
+{
+  const ch = (action: Change['action'], over: Partial<Change> = {}): Change => ({
+    action, blKey: 'AMP0572751A', bl: 'AMP0572751A', source: 'MAESOT FREEZONE', transportDate: '2026-12-10', fromDate: '', fields: {},
+    boxes: 1, customer: 'ABC CO.', port: 'A0', ...over,
+  });
+  // กดส่งที่เมนู
+  const intake = intakeMsg({ added: 5, edited: 0, pending: 2, missing: 1, removed: 0, dates: ['2026-12-10'] });
+  assert.deepEqual(intake, { title: 'แพลนลากตู้ KOLA', body: 'แพลน 10/12 — งานใหม่ 5 BL (Waiting) · แก้ไขรอคอนเฟิร์ม 2 · ไม่อยู่ในชีตแล้ว 1', date: '2026-12-10' });
+  assert.equal(intakeMsg({ added: 0, edited: 0, pending: 0, missing: 0, removed: 0, dates: [] }), null, 'ไม่มีอะไรเปลี่ยน = ไม่แจ้ง');
+  assert.deepEqual((({ body, date }) => [body, date])(intakeMsg({ added: 1, edited: 2, pending: 0, missing: 0, removed: 3, dates: ['2026-12-10', '2026-12-11'] })!),
+    ['แพลนลากตู้ — งานใหม่ 1 BL (Waiting) · แก้ไข 2 BL · ลดออก 3 BL', ''], 'หลายวันลาก = ไม่ระบุวัน');
+  // ลบ Waiting
+  assert.equal(deleteMsg([{ bl: 'A', transportDate: '2026-12-10' }, { bl: 'B', transportDate: '2026-12-10' }]).body, '🗑 ลบออกจากแพลน 10/12: 2 BL (ยังไม่ได้ Confirm)');
+  // Confirm
+  const fourAdds = [ch('add', { bl: 'A1', boxes: 3 }), ch('add', { bl: 'A2', boxes: 2 }), ch('add', { bl: 'A3', boxes: 2 }), ch('add', { bl: 'A4', boxes: 2 })];
+  assert.equal(confirmMsg(fourAdds, ['shipme', 'ttn']).body, '✅ Confirmed 4 BL · 9 ตู้ วันลาก 10/12 — รอ SHIPME · TTN รับทราบ');
+  assert.equal(confirmMsg(fourAdds, ['shipme', 'ttn']).date, '2026-12-10');
+  assert.equal(confirmMsg(fourAdds, []).body, '✅ Confirmed 4 BL · 9 ตู้ วันลาก 10/12');
+  // Confirm การแก้ไข
+  const editChange = ch('edit', { fields: { port: ['A0', 'B4'] } });
+  const moveChange = ch('move', { bl: 'MV1', fromDate: '2026-12-09', fields: { transportDate: ['2026-12-09', '2026-12-10'] } });
+  assert.equal(confirmMsg([editChange, moveChange], []).body, '✏️ แก้ไขแพลน 10/12: ABC CO. — AMP0572751A ท่า A0 → B4 · เลื่อนวัน 1 BL');
+  assert.equal(confirmMsg([editChange, { ...editChange, bl: 'E2' }], ['ttn']).body, '✏️ แก้ไขแพลน 10/12: แก้ไข 2 BL — รอ TTN รับทราบ');
+  assert.equal(confirmMsg([fourAdds[0], moveChange], []).body, '✅ Confirmed 1 BL · 3 ตู้ วันลาก 10/12\n✏️ แก้ไขแพลน 10/12: เลื่อนวัน 1 BL');
+  // Request Cancellation
+  assert.equal(cancelMsg([ch('remove')], 'ลูกค้าเลื่อน').body, '⚠️ ขอยกเลิก 1 BL วันลาก 10/12: ABC CO. — AMP0572751A (ลูกค้าเลื่อน)');
+  assert.equal(cancelMsg([ch('remove'), ch('remove', { bl: 'R2', customer: '' })], '').body, '⚠️ ขอยกเลิก 2 BL วันลาก 10/12: ABC CO. — AMP0572751A · R2');
+  // ปลายทางรับทราบ
+  const ops = [{ action: 'add', bl: 'A1', transportDate: '2026-12-10' }, { action: 'edit', bl: 'A2', transportDate: '2026-12-10' }];
+  assert.equal(ackMsg({ batchId: 'X', dest: 'shipme', by: 'PIM', detail: '', ops }).body, 'SHIPME รับทราบแล้ว 2 BL วันลาก 10/12');
+  assert.equal(ackMsg({ batchId: 'X', dest: 'ttn', by: '', detail: 'คงไว้ 1 แถว', ops: [{ action: 'remove', bl: 'A1', transportDate: '2026-12-10' }] }).body,
+    'TTN ยืนยันยกเลิกแล้ว 1 BL วันลาก 10/12 · คงไว้ 1 แถว');
+  assert.deepEqual((({ body, date }) => [body, date])(ackMsg({ batchId: 'X', dest: 'shipme', by: '', detail: '', ops: [...ops, { action: 'add', bl: 'A3', transportDate: '2026-12-11' }] })),
+    ['SHIPME รับทราบแล้ว 3 BL', '']);
+  // ส่งไม่ถึง
+  assert.equal(failedMsg('ttn').body, '❗ ส่งไม่ถึง ERP TTN — รอส่งใหม่');
+}
+
+// ================= Web push: รูปแบบที่รับ / ส่ง (plan-push-shape.ts) =================
+{
+  const good = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'BPk', auth: 'xyz' } };
+  assert.deepEqual(cleanSubscription(good), { endpoint: good.endpoint, p256dh: 'BPk', auth: 'xyz' });
+  assert.equal(cleanSubscription({ ...good, endpoint: 'http://insecure.example/x' }), null, 'ต้องเป็น https');
+  assert.equal(cleanSubscription({ ...good, endpoint: `https://x.example/${'a'.repeat(1000)}` }), null, 'ยาวเกิน');
+  assert.equal(cleanSubscription({ endpoint: good.endpoint, keys: { p256dh: 'BPk' } }), null, 'ไม่มี auth');
+  assert.equal(cleanSubscription({ endpoint: good.endpoint, keys: { p256dh: 'x'.repeat(201), auth: 'a' } }), null);
+  assert.equal(cleanSubscription(null), null);
+  assert.equal(cleanSubscription('https://x'), null);
+  // payload ที่ service worker ได้ — กดแล้วเปิดหน้ากลางที่วันลากนั้น
+  assert.deepEqual(pushPayload({ title: 'แพลนลากตู้ KOLA', body: 'x', date: '2026-12-10' }, 'k'.repeat(24)),
+    { title: 'แพลนลากตู้ KOLA', body: 'x', url: `/tr/plan/${'k'.repeat(24)}#d-2026-12-10` });
+  assert.equal(pushPayload({ title: 't', body: 'x', date: '' }, 'abc').url, '/tr/plan/abc');
 }
 
 console.log('transport-hub: PASS');
