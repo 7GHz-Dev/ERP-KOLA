@@ -1,4 +1,4 @@
-import { desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { jobs, shipmeTransportChanges, shipmeTransportSent, transportRounds } from '@/db/schema';
 import { newId } from '@/lib/actions/common';
@@ -14,13 +14,13 @@ import { sheetCustomerText, weightText, type Change, type FieldDiff, type SentRo
 
 type SentDb = typeof shipmeTransportSent.$inferSelect;
 
-function toSent(r: SentDb): SentRow {
+export function toSent(r: SentDb): SentRow {
   let containers: string[] = [];
   try { containers = JSON.parse(r.containers); } catch { containers = []; }
   return {
     blKey: r.blKey, bl: r.bl, source: r.source, transportDate: r.transportDate, eta: r.eta, customer: r.customer,
     containers, quantity: r.quantity, vessel: r.vessel, vesselName: r.vesselName, port: r.port, jobId: r.jobId,
-    sheetCustomer: r.sheetCustomer, weightKg: r.weightKg,
+    sheetCustomer: r.sheetCustomer, weightKg: r.weightKg, destination: r.destination,
     sentAt: r.sentAt.toISOString(), sentBy: r.sentBy,
   };
 }
@@ -39,40 +39,61 @@ export async function sentOnDate(date: string): Promise<SentRow[]> {
   return rows.map(toSent);
 }
 
+/** แถวไม่อยู่ในสถานะที่ปุ่มนั้นต้องการแล้ว (มีคนกดไปก่อน / ข้อมูลในหน้าเก่า) — ทั้งรอบถูกย้อน ไม่มีอะไรถูกส่ง */
+export class StaleStatusError extends Error {
+  constructor() { super('สถานะเปลี่ยนไปแล้ว — รีเฟรชแล้วลองใหม่'); this.name = 'StaleStatusError'; }
+}
+
 /**
- * บันทึกรอบการส่ง 1 รอบใน transaction เดียว — อัปเดตสำเนาแพลนของ KOLA + ประวัติ + รายการที่ส่งให้ปลายทาง (transport_rounds)
+ * บันทึกรอบการส่ง 1 รอบใน transaction เดียว — เปลี่ยนสถานะของแถวในหน้ากลาง + ประวัติ + รายการที่ส่งให้ปลายทาง (transport_rounds)
+ * รอบเกิดจากปุ่มที่หน้ากลางเท่านั้น (hub.confirmChanges / cancelChanges):
+ *   add          Waiting → Confirmed
+ *   edit / move  Confirmed ที่มีการแก้ไขรอ → ค่าใหม่เป็นค่าปัจจุบัน (เลข BL เปลี่ยน = ย้ายคีย์)
+ *   remove       Confirmed → Request Cancellation — ไม่ลบแถว (ลบเมื่อปลายทางรับทราบครบ · hub-store.settleCancels)
+ * ทุกคำสั่งมีเงื่อนไขสถานะ: แถวที่ไม่อยู่ในสถานะนั้นแล้ว = StaleStatusError (กันสองคนกดพร้อมกันเกิด 2 รอบ)
  * คืน batchId (ไม่มีรายการ = '') · round.shipme / round.ttn ว่าง = รอบนี้ไม่มีอะไรให้ปลายทางนั้น (สถานะ none)
  * KOLA เป็นหลัก: บันทึกก่อนแล้วจึงส่ง (round-store.ts deliverQueued) — ส่งไม่ถึงยังส่งใหม่ได้จากสิ่งที่บันทึกไว้
  */
 export async function recordChanges(changes: Change[], merged: TrPreviewRow[], by: string,
-  round: { shipme: ShipmeOp[]; ttn: TtnOp[] } = { shipme: [], ttn: [] }): Promise<string> {
+  round: { shipme: ShipmeOp[]; ttn: TtnOp[] } = { shipme: [], ttn: [] }, opts: { reason?: string } = {}): Promise<string> {
   if (!changes.length) return '';
   const batchId = newId('TRB');
   const byKey = new Map(merged.map((r) => [keyOf(r.bl), r]));
   const at = new Date();
+  const T = shipmeTransportSent;
   await db.transaction(async (tx) => {
     for (const c of changes) {
+      const stamp = { statusAt: at, statusBy: by, sentAt: at, sentBy: by };
       if (c.action === 'remove') {
-        await tx.delete(shipmeTransportSent).where(eq(shipmeTransportSent.blKey, c.blKey));
+        const hit = await tx.update(T)
+          .set({ status: 'cancel_requested', pending: null, cancelReason: (opts.reason ?? '').slice(0, 200), cancelBatchId: batchId, ...stamp })
+          .where(and(eq(T.blKey, c.blKey), eq(T.status, 'confirmed'))).returning({ k: T.blKey });
+        if (!hit.length) throw new StaleStatusError();
       } else {
         const r = byKey.get(c.blKey);
-        if (!r) continue;
-        if (c.prevBlKey && c.prevBlKey !== c.blKey) {
-          await tx.delete(shipmeTransportSent).where(eq(shipmeTransportSent.blKey, c.prevBlKey));
+        if (!r) throw new Error(`ไม่พบแถวล่าสุดของ BL ${c.bl}`);
+        const renamed = Boolean(c.prevBlKey && c.prevBlKey !== c.blKey);
+        if (renamed) {
+          // BL ใหม่ที่เข้ามาเป็น Waiting ซ้ำไว้ก่อน (ยังไม่เคยส่งปลายทาง) หลีกทางให้แถวที่ปลายทางถืออยู่
+          await tx.delete(T).where(and(eq(T.blKey, c.blKey), eq(T.status, 'waiting')));
           // ประวัติเดิมของ BL นี้ = BL ใหม่ ลิงก์ตารางคัดลอกที่ส่งไปแล้ว (/tr/<batch>) จะแสดงเลขที่ถูก ไม่ขึ้นเป็นยกเลิก
           await tx.update(shipmeTransportChanges).set({ bl: r.bl })
             .where(sql`upper(regexp_replace(${shipmeTransportChanges.bl}, '[^A-Za-z0-9]', '', 'g')) = ${c.prevBlKey}`);
         }
-        // CUSTOMER / WEIGHT: ที่มาไม่มีคอลัมน์ (undefined) = คงค่าที่จำไว้
-        const sc = sheetCustomerText(r.sheetCustomer), kg = weightText(r.weightKg);
+        // CUSTOMER / WEIGHT / ปลายทาง: ที่มาไม่มีคอลัมน์ (undefined) = คงค่าที่จำไว้
+        const sc = sheetCustomerText(r.sheetCustomer), kg = weightText(r.weightKg), dest = sheetCustomerText(r.destination);
         const values = {
-          bl: r.bl, source: r.source ?? '', transportDate: r.transportDate, eta: r.eta ?? '', customer: r.customer ?? '',
+          blKey: c.blKey, bl: r.bl, source: r.source ?? '', transportDate: r.transportDate, eta: r.eta ?? '', customer: r.customer ?? '',
           containers: JSON.stringify(r.containers.map(keyOf).filter(Boolean)), quantity: r.quantity || 0,
-          vessel: r.vessel ?? '', vesselName: r.vesselName ?? '', port: r.port ?? '', jobId: r.jobId, sentAt: at, sentBy: by,
+          vessel: r.vessel ?? '', vesselName: r.vesselName ?? '', port: r.port ?? '', jobId: r.jobId,
           ...(sc !== undefined ? { sheetCustomer: sc } : {}), ...(kg !== undefined ? { weightKg: kg } : {}),
+          ...(dest !== undefined ? { destination: dest } : {}),
+          status: 'confirmed', pending: null, missing: false, ...stamp,
         };
-        await tx.insert(shipmeTransportSent).values({ blKey: c.blKey, ...values })
-          .onConflictDoUpdate({ target: shipmeTransportSent.blKey, set: values });
+        const fromKey = c.action !== 'add' && renamed ? c.prevBlKey! : c.blKey;
+        const hit = await tx.update(T).set(values)
+          .where(and(eq(T.blKey, fromKey), eq(T.status, c.action === 'add' ? 'waiting' : 'confirmed'))).returning({ k: T.blKey });
+        if (!hit.length) throw new StaleStatusError();
       }
       await tx.insert(shipmeTransportChanges).values({
         id: newId('TRC'), batchId, at, by, action: c.action, bl: c.bl, source: c.source,

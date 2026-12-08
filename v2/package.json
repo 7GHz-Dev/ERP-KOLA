@@ -67,6 +67,7 @@
     "migrate:transport-sent": "tsx scripts/migrate-transport-sent.ts",
     "migrate:transport-rounds": "tsx scripts/migrate-transport-rounds.ts",
     "migrate:plan-hub": "tsx scripts/migrate-plan-hub.ts",
+    "test:plan-hub-db": "tsx --tsconfig tsconfig.json scripts/test-plan-hub.ts",
     "backfill:transport-sent": "tsx scripts/backfill-transport-sent.ts",
     "migrate:do-charges": "tsx scripts/migrate-do-charges.ts",
     "test:total-cost": "tsx --tsconfig tsconfig.json tests/total-cost.ts",

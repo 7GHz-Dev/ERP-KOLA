@@ -1,0 +1,144 @@
+import { and, eq, gte, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { db } from '@/db';
+import { shipmeTransportSent } from '@/db/schema';
+import { cancelSettled, type HubRow, type HubStatus, type Intake, type PendingEdit } from './hub';
+import { keyOf } from './parse';
+import { roundStatuses } from './round-store';
+import { toSent } from './sent-store';
+
+/**
+ * หน้ากลางแพลนลากตู้ — อ่าน / เขียนสำเนาแพลน (shipme_transport_sent) ตามกติกาสถานะใน hub.ts
+ * ที่นี่ไม่ส่งอะไรไปปลายทาง: การเปลี่ยนสถานะที่ไปปลายทาง (Confirm / ขอยกเลิก) อยู่ที่ sent-store.recordChanges ใน transaction ของรอบการส่ง
+ */
+
+type SentDb = typeof shipmeTransportSent.$inferSelect;
+const T = shipmeTransportSent;
+
+function parsePending(v: string | null): PendingEdit | null {
+  if (!v) return null;
+  try {
+    const p = JSON.parse(v) as PendingEdit;
+    return p && typeof p === 'object' && p.values && typeof p.values.bl === 'string' && Array.isArray(p.values.containers) && p.fields
+      ? { values: p.values, fields: p.fields, at: String(p.at ?? ''), by: String(p.by ?? '') } : null;
+  } catch { return null; }
+}
+
+const STATUSES: HubStatus[] = ['waiting', 'confirmed', 'cancel_requested'];
+
+export function toHub(r: SentDb): HubRow {
+  return {
+    ...toSent(r),
+    // ค่าที่ไม่รู้จัก = ถือว่าส่งปลายทางแล้ว (ปลอดภัยกว่า: ลบไม่ได้ ต้องขอยกเลิก)
+    status: STATUSES.includes(r.status as HubStatus) ? (r.status as HubStatus) : 'confirmed',
+    pending: parsePending(r.pending), missing: r.missing, cancelReason: r.cancelReason, cancelBatchId: r.cancelBatchId,
+  };
+}
+
+const keysOf = (keys: string[]) => [...new Set(keys.map(keyOf).filter(Boolean))];
+const mapOf = (rows: SentDb[]) => new Map(rows.map((r) => [r.blKey, toHub(r)]));
+
+/** blKey → แถวในหน้ากลาง */
+export async function hubByKeys(keys: string[]): Promise<Map<string, HubRow>> {
+  const want = keysOf(keys);
+  return want.length ? mapOf(await db.select().from(T).where(inArray(T.blKey, want))) : new Map();
+}
+
+/**
+ * แถวของ BL ในรอบนี้ + แถวของงาน KOLA เดียวกัน — ใช้กับ hub.planIntake
+ * (BL ที่งาน KOLA เปลี่ยนเลขแล้วแต่การแก้ไขยังรอคอนเฟิร์ม อยู่ใต้เลขเดิม ต้องหาเจอจากงาน)
+ */
+export async function hubForRows(rows: { bl: string; jobId: string | null }[]): Promise<Map<string, HubRow>> {
+  const keys = keysOf(rows.map((r) => r.bl));
+  const jobIds = [...new Set(rows.map((r) => r.jobId).filter((v): v is string => Boolean(v)))];
+  if (!keys.length && !jobIds.length) return new Map();
+  const where = [keys.length ? inArray(T.blKey, keys) : undefined, jobIds.length ? inArray(T.jobId, jobIds) : undefined].filter(Boolean);
+  return mapOf(await db.select().from(T).where(or(...where)));
+}
+
+export async function hubByJobIds(jobIds: string[]): Promise<HubRow[]> {
+  const want = [...new Set(jobIds.filter(Boolean))];
+  return want.length ? (await db.select().from(T).where(inArray(T.jobId, want))).map(toHub) : [];
+}
+
+/** แถวของวันลากนี้ (วันที่ปลายทางถือ / วันของ Waiting) */
+export async function hubOnDate(date: string): Promise<HubRow[]> {
+  return (await db.select().from(T).where(eq(T.transportDate, date))).map(toHub);
+}
+
+/** หน้ากลาง: แถวที่วันลาก ≥ from + แถวที่การแก้ไขที่รอย้ายเข้ามาในช่วง */
+export async function hubFrom(from: string): Promise<HubRow[]> {
+  const rows = (await db.select().from(T).where(or(gte(T.transportDate, from), isNotNull(T.pending)))).map(toHub);
+  return rows.filter((r) => r.transportDate >= from || (r.pending?.values.transportDate ?? '') >= from);
+}
+
+const dbValues = (v: Intake['upserts'][number]['values']) => ({
+  bl: v.bl, source: v.source, transportDate: v.transportDate, eta: v.eta, customer: v.customer,
+  containers: JSON.stringify(v.containers), quantity: v.quantity, vessel: v.vessel, vesselName: v.vesselName, port: v.port, jobId: v.jobId,
+  sheetCustomer: v.sheetCustomer ?? null, weightKg: v.weightKg ?? null, destination: v.destination ?? null,
+});
+
+/**
+ * เขียนสิ่งที่เมนูส่ง / งาน KOLA ป้อนเข้าหน้ากลาง ใน transaction เดียว — ทุกคำสั่งมีเงื่อนไขสถานะ
+ * (แถวที่เพิ่ง Confirm / ขอยกเลิกไประหว่างนั้นไม่ถูกทับ) · sent_at / sent_by = การอัปเดตล่าสุดของแถว
+ */
+export async function applyIntake(intake: Intake, by: string): Promise<void> {
+  const at = new Date();
+  const touch = { sentAt: at, sentBy: by };
+  await db.transaction(async (tx) => {
+    for (const u of intake.upserts) {
+      const values = { ...dbValues(u.values), ...touch };
+      const fromKey = u.prevKey && u.prevKey !== u.blKey ? u.prevKey : u.blKey;
+      const hit = await tx.update(T).set({ blKey: u.blKey, ...values }).where(and(eq(T.blKey, fromKey), eq(T.status, 'waiting')))
+        .returning({ k: T.blKey });
+      if (!hit.length && u.isNew) {
+        await tx.insert(T).values({ blKey: u.blKey, ...values, status: 'waiting', statusAt: at, statusBy: by }).onConflictDoNothing();
+      }
+    }
+    for (const p of intake.pendings) {
+      const pending = p.pending ? JSON.stringify({ ...p.pending, at: at.toISOString(), by } satisfies PendingEdit) : null;
+      await tx.update(T).set({ pending, ...touch }).where(and(eq(T.blKey, p.blKey), eq(T.status, 'confirmed')));
+    }
+    for (const f of intake.fills) {
+      const v = f.values;
+      const on = (col: typeof T.sheetCustomer | typeof T.weightKg | typeof T.destination | typeof T.jobId) =>
+        and(eq(T.blKey, f.blKey), eq(T.status, 'confirmed'), isNull(col));
+      if (v.sheetCustomer != null) await tx.update(T).set({ sheetCustomer: v.sheetCustomer }).where(on(T.sheetCustomer));
+      if (v.weightKg != null) await tx.update(T).set({ weightKg: v.weightKg }).where(on(T.weightKg));
+      if (v.destination != null) await tx.update(T).set({ destination: v.destination }).where(on(T.destination));
+      if (v.jobId != null) await tx.update(T).set({ jobId: v.jobId }).where(on(T.jobId));
+    }
+    if (intake.present.length) {
+      await tx.update(T).set({ missing: false }).where(and(inArray(T.blKey, intake.present), eq(T.missing, true)));
+    }
+    if (intake.missing.length) {
+      await tx.update(T).set({ missing: true, ...touch }).where(and(inArray(T.blKey, intake.missing), eq(T.status, 'confirmed')));
+    }
+    if (intake.deletes.length) {
+      await tx.delete(T).where(and(inArray(T.blKey, intake.deletes), eq(T.status, 'waiting')));
+    }
+  });
+}
+
+/** ลบ BL ที่ยัง Waiting (ยังไม่เคยส่งปลายทาง ไม่ต้องขอยกเลิก) — คืนแถวที่ลบจริง · แถวสถานะอื่นไม่แตะ */
+export async function deleteWaiting(blKeys: string[]): Promise<HubRow[]> {
+  const want = keysOf(blKeys);
+  if (!want.length) return [];
+  return (await db.delete(T).where(and(inArray(T.blKey, want), eq(T.status, 'waiting'))).returning()).map(toHub);
+}
+
+/**
+ * BL ที่ขอยกเลิกและปลายทางรับทราบครบแล้ว (hub.cancelSettled) → ลบออกจากหน้ากลาง · คืนแถวที่ลบ
+ * เรียกหลังถามสถานะรับทราบ (hub-sync.syncRounds) — หลังจากนี้เมนูส่งจึงรับ BL นั้นเข้ามาใหม่ได้ (เริ่มที่ Waiting)
+ */
+export async function settleCancels(): Promise<HubRow[]> {
+  const rows = await db.select().from(T).where(and(eq(T.status, 'cancel_requested'), isNotNull(T.cancelBatchId)));
+  if (!rows.length) return [];
+  const rounds = await roundStatuses(rows.map((r) => r.cancelBatchId!));
+  const done: HubRow[] = [];
+  for (const r of rows) {
+    if (!cancelSettled(rounds.get(r.cancelBatchId!))) continue;
+    const hit = await db.delete(T).where(and(eq(T.blKey, r.blKey), eq(T.status, 'cancel_requested'))).returning();
+    done.push(...hit.map(toHub));
+  }
+  return done;
+}

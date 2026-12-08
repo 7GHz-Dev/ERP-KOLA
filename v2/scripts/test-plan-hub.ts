@@ -1,0 +1,136 @@
+/**
+ * หน้ากลางแพลนลากตู้ — ทดสอบชั้นฐานข้อมูล (hub-store.ts + sent-store.recordChanges) กับฐานข้อมูลจริง
+ * สร้างแถวทดสอบของตัวเอง (BL ขึ้นต้น ZZHUB) แล้วลบทิ้งตอนจบ · ไม่เรียก SHIPME / TTN / Web push
+ *
+ * เขียนฐานข้อมูลจริง จึงต้องตั้ง PLAN_HUB_TEST_DB=1 และชี้ DATABASE_URL ไปฐานทดสอบเอง (ไม่อยู่ใน test:transport):
+ *   DATABASE_URL=<ฐานทดสอบ> PLAN_HUB_TEST_DB=1 npx tsx --tsconfig tsconfig.json scripts/test-plan-hub.ts
+ */
+import assert from 'node:assert/strict';
+import { like, eq } from 'drizzle-orm';
+
+if (process.env.PLAN_HUB_TEST_DB !== '1') {
+  console.error('ข้าม: ตั้ง PLAN_HUB_TEST_DB=1 และ DATABASE_URL ของฐานทดสอบก่อน (สคริปต์นี้เขียนฐานข้อมูล)');
+  process.exit(1);
+}
+
+const BY = 'ZZHUB-TEST';
+
+async function main() {
+  const { db } = await import('../src/db');
+  const { shipmeTransportChanges, shipmeTransportSent, transportRounds } = await import('../src/db/schema');
+  const { cancelChanges, confirmChanges, planIntake, planJobDrift } = await import('../src/lib/transport-request/hub');
+  const store = await import('../src/lib/transport-request/hub-store');
+  const { recordChanges, StaleStatusError } = await import('../src/lib/transport-request/sent-store');
+  type Row = import('../src/lib/transport-request/parse').TrPreviewRow;
+
+  const row = (bl: string, over: Partial<Row> = {}): Row => ({
+    line: 1, eta: '2026-12-08', kind: '', transportDate: '2026-12-10', customer: 'ZZHUB CO.', quantity: 1, bl,
+    containers: [`${bl.slice(0, 4)}1111111`], vessel: 'CNC', vesselName: 'CNC SATURN', port: 'A0', source: 'TRANSIT',
+    destination: 'ท่า 18 แม่สอด', sheetCustomer: 'AOM', weightKg: 40180,
+    jobId: null, jobNo: null, doComplete: null, warnings: [], error: '', ...over,
+  });
+  const clean = async () => {
+    await db.delete(shipmeTransportSent).where(like(shipmeTransportSent.blKey, 'ZZHUB%'));
+    await db.delete(shipmeTransportChanges).where(like(shipmeTransportChanges.bl, 'ZZHUB%'));
+    await db.delete(transportRounds).where(eq(transportRounds.by, BY));
+  };
+  const get = async (key: string) => (await store.hubByKeys([key])).get(key);
+  const rounds = async () => (await db.select({ id: transportRounds.batchId }).from(transportRounds).where(eq(transportRounds.by, BY))).length;
+  const confirm = async (...keys: string[]) => {
+    const c = confirmChanges([...(await store.hubByKeys(keys)).values()]);
+    return recordChanges(c.changes, c.merged, BY);
+  };
+
+  await clean();
+  try {
+    // ---- เมนูส่ง → Waiting (จำ CUSTOMER / WEIGHT / ปลายทาง) ----
+    await store.applyIntake(planIntake([row('ZZHUBA'), row('ZZHUBB', { line: 2 }), row('ZZHUBC', { line: 3 })], new Map(), []), BY);
+    const a0 = await get('ZZHUBA');
+    assert.deepEqual([a0?.status, a0?.destination, a0?.sheetCustomer, a0?.weightKg, a0?.sentBy], ['waiting', 'ท่า 18 แม่สอด', 'AOM', '40180', BY]);
+    assert.equal((await store.hubOnDate('2026-12-10')).filter((r) => r.blKey.startsWith('ZZHUB')).length, 3);
+
+    // ---- Waiting: ชีตเปลี่ยน = แก้ค่าทันที ----
+    await store.applyIntake(planIntake([row('ZZHUBC', { port: 'KERRY' })], await store.hubByKeys(['ZZHUBC']), []), BY);
+    assert.deepEqual([(await get('ZZHUBC'))?.port, (await get('ZZHUBC'))?.status], ['KERRY', 'waiting']);
+
+    // ---- Confirm → Confirmed + 1 รอบ ----
+    const batch1 = await confirm('ZZHUBA');
+    assert.match(batch1, /^TRB-/);
+    assert.equal((await get('ZZHUBA'))?.status, 'confirmed');
+    assert.equal(await rounds(), 1);
+
+    // ---- Review Focus 1: กด Confirm ซ้ำด้วยข้อมูลเก่า → ปฏิเสธ ไม่เกิดรอบที่สอง ----
+    const stale = confirmChanges([a0!]);
+    await assert.rejects(() => recordChanges(stale.changes, stale.merged, BY), StaleStatusError);
+    assert.equal(await rounds(), 1);
+    // สองคนกดพร้อมกัน → สำเร็จคนเดียว
+    const b0 = confirmChanges([(await get('ZZHUBB'))!]);
+    const both = await Promise.allSettled([recordChanges(b0.changes, b0.merged, BY), recordChanges(b0.changes, b0.merged, BY)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal(await rounds(), 2);
+
+    // ---- Confirmed: ชีตเปลี่ยน = แก้ไขรอคอนเฟิร์ม (ค่าของแถวคงเดิม) ----
+    await store.applyIntake(planIntake([row('ZZHUBA', { port: 'B4' })], await store.hubByKeys(['ZZHUBA']), []), BY);
+    const a1 = await get('ZZHUBA');
+    assert.deepEqual([a1?.port, a1?.pending?.fields, a1?.pending?.by], ['A0', { port: ['A0', 'B4'] }, BY]);
+    // ชีตกลับมาเท่าเดิม → ล้าง
+    await store.applyIntake(planIntake([row('ZZHUBA')], await store.hubByKeys(['ZZHUBA']), []), BY);
+    assert.equal((await get('ZZHUBA'))?.pending, null);
+
+    // ---- งาน KOLA เปลี่ยนเลข BL ของ Confirmed → รอคอนเฟิร์ม · Confirm แล้วแถวย้ายไปเลขใหม่ ----
+    await db.update(shipmeTransportSent).set({ jobId: 'ZZHUB-JOB' }).where(eq(shipmeTransportSent.blKey, 'ZZHUBA'));
+    await store.applyIntake(planJobDrift(await store.hubByJobIds(['ZZHUB-JOB']), new Map([['ZZHUB-JOB', { blNo: 'ZZHUBAX', containers: ['ZZHU1111111'] }]])), BY);
+    assert.deepEqual((await get('ZZHUBA'))?.pending?.fields, { bl: ['ZZHUBA', 'ZZHUBAX'] });
+    // เมนูส่งมาด้วยเลขใหม่ (เลขของงาน KOLA) → ต้องเจอแถวเดิมจากงานเดียวกัน
+    const found = await store.hubForRows([{ bl: 'ZZHUBAX', jobId: 'ZZHUB-JOB' }]);
+    assert.deepEqual([...found.keys()], ['ZZHUBA']);
+    await confirm('ZZHUBA');
+    assert.equal(await get('ZZHUBA'), undefined);
+    const ax = await get('ZZHUBAX');
+    assert.deepEqual([ax?.status, ax?.bl, ax?.pending], ['confirmed', 'ZZHUBAX', null]);
+
+    // ---- ติ๊กลดออก: Confirmed ติดป้าย · กลับมาในชีต = เอาป้ายออก ----
+    await store.applyIntake(planIntake([], await store.hubByKeys(['ZZHUBAX']), ['ZZHUBAX']), BY);
+    assert.equal((await get('ZZHUBAX'))?.missing, true);
+    await store.applyIntake(planIntake([row('ZZHUBAX')], await store.hubByKeys(['ZZHUBAX']), []), BY);
+    assert.equal((await get('ZZHUBAX'))?.missing, false);
+
+    // ---- ขอยกเลิก: แถวยังอยู่ (Request Cancellation) + เหตุผล + รอบ ----
+    const cancel = cancelChanges([(await get('ZZHUBAX'))!]);
+    const cancelBatch = await recordChanges(cancel.changes, [], BY, { shipme: [], ttn: [] }, { reason: 'ลูกค้าเลื่อน' });
+    const cx = await get('ZZHUBAX');
+    assert.deepEqual([cx?.status, cx?.cancelReason, cx?.cancelBatchId], ['cancel_requested', 'ลูกค้าเลื่อน', cancelBatch]);
+    // ขอยกเลิกซ้ำ → ปฏิเสธ
+    await assert.rejects(() => recordChanges(cancel.changes, [], BY, { shipme: [], ttn: [] }), StaleStatusError);
+    // ปลายทางยังไม่รับทราบ → ยังไม่ลบ
+    await db.update(transportRounds).set({ shipmeState: 'pending' }).where(eq(transportRounds.batchId, cancelBatch));
+    assert.equal((await store.settleCancels()).some((r) => r.blKey === 'ZZHUBAX'), false);
+    assert.equal((await get('ZZHUBAX'))?.status, 'cancel_requested');
+    // รับทราบครบ (TTN ไม่เคยได้ = none) → ลบ
+    await db.update(transportRounds).set({ shipmeState: 'acked' }).where(eq(transportRounds.batchId, cancelBatch));
+    assert.deepEqual((await store.settleCancels()).filter((r) => r.blKey.startsWith('ZZHUB')).map((r) => r.blKey), ['ZZHUBAX']);
+    assert.equal(await get('ZZHUBAX'), undefined);
+
+    // ---- ลบ: ได้เฉพาะ Waiting ----
+    const gone = await store.deleteWaiting(['ZZHUBC', 'ZZHUBB']);
+    assert.deepEqual(gone.map((r) => r.blKey), ['ZZHUBC']);
+    assert.equal((await get('ZZHUBB'))?.status, 'confirmed');
+
+    // ---- Waiting ที่งาน KOLA เปลี่ยนเลข BL → ย้ายคีย์ทันที ----
+    await store.applyIntake(planIntake([row('ZZHUBD', { jobId: 'ZZHUB-JOB2' })], new Map(), []), BY);
+    await store.applyIntake(planJobDrift(await store.hubByJobIds(['ZZHUB-JOB2']), new Map([['ZZHUB-JOB2', { blNo: 'ZZHUBDX', containers: ['ZZHU1111111'] }]])), BY);
+    assert.equal(await get('ZZHUBD'), undefined);
+    assert.equal((await get('ZZHUBDX'))?.status, 'waiting');
+
+    // ---- หน้ากลาง: วันก่อน from ไม่มา · แถวที่มีการแก้ไขรอย้ายเข้าช่วงยังมา ----
+    assert.equal((await store.hubFrom('2026-12-11')).some((r) => r.blKey.startsWith('ZZHUB')), false);
+    await store.applyIntake(planIntake([row('ZZHUBB', { transportDate: '2026-12-12' })], await store.hubByKeys(['ZZHUBB']), []), BY);
+    assert.deepEqual((await store.hubFrom('2026-12-11')).filter((r) => r.blKey.startsWith('ZZHUB')).map((r) => r.blKey), ['ZZHUBB']);
+
+    console.log('plan-hub (db): PASS');
+  } finally {
+    await clean();
+  }
+}
+
+main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });
