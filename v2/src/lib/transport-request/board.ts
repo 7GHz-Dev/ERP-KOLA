@@ -29,3 +29,15 @@ export function isBoardKey(key: string, secret = process.env.SESSION_SECRET ?? '
 export function planNextPath(next: unknown): string {
   return typeof next === 'string' && /^\/tr\/plan\/[0-9a-f]{24}$/.test(next) ? next : '';
 }
+
+/**
+ * รอ work ไม่เกิน ms — true = จบแล้ว (สำเร็จหรือล้มก็ตาม) · false = ยังไม่จบ ไม่รอต่อ (ไม่ throw ทั้งสองกรณี)
+ * หน้ากลางใช้กับการตามรอบการส่ง: ปลายทางค้าง (SHIPME / TTN ไม่ตอบ) หน้าต้องยังเปิดได้ งานที่เหลือทำต่อหลังตอบหน้า
+ */
+export function settledWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), Math.max(0, ms));
+    const done = () => { clearTimeout(timer); resolve(true); };
+    work.then(done, done);
+  });
+}

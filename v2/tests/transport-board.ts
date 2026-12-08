@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { boardKey, boardPath, isBoardKey, planNextPath } from '../src/lib/transport-request/board';
+import { boardKey, boardPath, isBoardKey, planNextPath, settledWithin } from '../src/lib/transport-request/board';
 
 /**
  * หน้ากลางแพลนลากตู้ (/tr/plan/<key>) — ลิงก์ลับคงที่ + ทางกลับหลังล็อกอิน (ข้อมูลของหน้า: tests/transport-hub-board.ts)
@@ -23,3 +23,15 @@ for (const bad of [`https://evil.example/tr/plan/${key}`, `//evil.example/tr/pla
 }
 
 console.log('transport-board: PASS');
+
+// settledWithin: หน้ากลางรอการตามรอบการส่งได้ไม่เกินเวลาที่กำหนด (ปลายทางค้าง หน้าต้องยังเปิดได้)
+void (async () => {
+  const t0 = Date.now();
+  assert.equal(await settledWithin(new Promise<void>(() => undefined), 60), false);   // ไม่จบ = ไม่รอต่อ
+  const took = Date.now() - t0;
+  assert.ok(took >= 50 && took < 1000, `รอ ${took}ms`);
+  assert.equal(await settledWithin(Promise.resolve(), 60), true);
+  assert.equal(await settledWithin(Promise.reject(new Error('x')), 60), true);         // ล้มก็ถือว่าจบ ไม่ throw
+  assert.equal(await settledWithin(new Promise<void>((r) => setTimeout(r, 20)), 500), true);
+  console.log('transport-board (settledWithin): PASS');
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
+import { after } from 'next/server';
 import { PlanHub } from '@/components/PlanHub';
 import { PlanPushButton } from '@/components/PlanPushButton';
 import { RefreshButton } from '@/components/RefreshButton';
 import { currentUser, roleAllows } from '@/lib/auth';
 import { todayBangkok } from '@/lib/haul-risk';
 import { pushConfigured } from '@/lib/push/plan-push';
-import { isBoardKey } from '@/lib/transport-request/board';
+import { isBoardKey, settledWithin } from '@/lib/transport-request/board';
 import { HUB_CSS, TR_CSS } from '@/lib/transport-request/copy-css';
 import { hubBoard } from '@/lib/transport-request/hub-store';
 import { syncRounds } from '@/lib/transport-request/hub-sync';
@@ -32,6 +33,8 @@ const hms = (iso: string) => {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${t.getUTCDate()}/${t.getUTCMonth() + 1} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}:${p(t.getUTCSeconds())}`;
 };
+/** หน้ากลางรอการตามรอบการส่งได้นานสุดเท่านี้ก่อนแสดงผล */
+const SYNC_WAIT_MS = 4000;
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 
 export default async function PlanHubPage({ params, searchParams }: {
@@ -44,7 +47,10 @@ export default async function PlanHubPage({ params, searchParams }: {
   const back = Math.min(31, Math.max(0, Number((await searchParams).back) || 1));
   const today = todayBangkok();
   // ตามรอบการส่งก่อนแสดง: ส่งรอบที่ค้าง · ถามปลายทางว่ารับทราบหรือยัง · BL ที่ยกเลิกครบหายจากรายการ (เว้นระยะ 10 วินาที — หน้านี้เปิดสาธารณะ)
-  await syncRounds({ minSeconds: 10 });
+  // รอไม่เกิน SYNC_WAIT_MS: ปลายทางค้าง (ไม่ตอบ ~20 วินาที) หน้ากลางต้องยังเปิดได้ — งานที่เหลือทำต่อหลังตอบหน้า ผลขึ้นตอนรีเฟรชครั้งถัดไป
+  const sync = syncRounds({ minSeconds: 10 });
+  after(() => sync);
+  await settledWithin(sync, SYNC_WAIT_MS);
   const days = await hubBoard(addDays(today, -back)).catch(() => null);
   const user = await currentUser().catch(() => null);
   const canAct = Boolean(user && roleAllows(user.role, ['NAMKANG']));
