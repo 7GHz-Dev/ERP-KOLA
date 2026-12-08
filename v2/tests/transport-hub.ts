@@ -5,7 +5,7 @@ import type { Change } from '../src/lib/transport-request/sent';
 import { ackMsg, cancelMsg, confirmMsg, deleteMsg, failedMsg, intakeMsg } from '../src/lib/transport-request/hub-text';
 import { cleanSubscription, pushPayload } from '../src/lib/push/plan-push-shape';
 import {
-  cancelChanges, cancelSettled, confirmChanges, planIntake, planJobDrift, rowValues, STATUS_LABEL,
+  cancelChanges, cancelSettled, confirmChanges, hubCurrent, hubFinder, menuStates, planIntake, planJobDrift, rowValues, STATUS_LABEL,
   type HubRow, type HubStatus, type PendingEdit,
 } from '../src/lib/transport-request/hub';
 
@@ -276,6 +276,45 @@ assert.deepEqual(
   assert.deepEqual(pushPayload({ title: 'แพลนลากตู้ KOLA', body: 'x', date: '2026-12-10' }, 'k'.repeat(24)),
     { title: 'แพลนลากตู้ KOLA', body: 'x', url: `/tr/plan/${'k'.repeat(24)}#d-2026-12-10` });
   assert.equal(pushPayload({ title: 't', body: 'x', date: '' }, 'abc').url, '/tr/plan/abc');
+}
+
+// ================= เมนูส่งเทียบกับหน้ากลาง (menuStates) =================
+
+// ---- ค่าปัจจุบันของแถว = การแก้ไขที่รอ (ถ้ามี) · เลข BL ใหม่ของการแก้ไขที่รอหาแถวเดิมเจอ ----
+{
+  const renamed = hub('confirmed', { pending: pend({ bl: 'AMP1A', transportDate: '2026-12-12' }, { bl: ['AMP1', 'AMP1A'], transportDate: ['2026-12-10', '2026-12-12'] }) });
+  const cur = hubCurrent(renamed);
+  assert.deepEqual([cur.blKey, cur.bl, cur.transportDate, cur.sentBy], ['AMP1A', 'AMP1A', '2026-12-12', 'NAMKANG']);
+  assert.equal(hubCurrent(hub('waiting')).blKey, 'AMP1');
+  const find = hubFinder(mapOf(renamed));
+  assert.equal(find('AMP1A')?.blKey, 'AMP1', 'เลขใหม่ → แถวเดิม');
+  assert.equal(find('AMP1')?.blKey, 'AMP1');
+  assert.equal(find('NOPE'), undefined);
+}
+
+// ---- สถานะของแถวเมนู: ยังไม่เข้า = new · เทียบกับค่าปัจจุบัน · ป้ายสถานะตามหน้ากลาง ----
+{
+  const pending = hub('confirmed', { blKey: 'AMP2', bl: 'AMP2', pending: pend({ bl: 'AMP2', port: 'KERRY' }, { port: ['A0', 'KERRY'] }) });
+  const all = mapOf(hub('waiting'), pending, hub('cancel_requested', { blKey: 'AMP3', bl: 'AMP3' }), hub('confirmed', { blKey: 'AMP4', bl: 'AMP4', missing: true }));
+  const m = menuStates([
+    row({ line: 1, bl: 'NEW1' }), row({ line: 2, bl: 'AMP1', port: 'C3' }), row({ line: 3, bl: 'AMP2', port: 'KERRY' }),
+    row({ line: 4, bl: 'AMP2', port: 'A0' }), row({ line: 5, bl: 'AMP3' }), row({ line: 6, bl: 'AMP4' }),
+  ], all, ['AMP4', 'ZZZ']);
+  assert.deepEqual(Object.fromEntries(Object.entries(m.states).map(([k, v]) => [k, v.kind])),
+    { 1: 'new', 2: 'edit', 3: 'same', 4: 'edit', 5: 'same', 6: 'same' });
+  assert.deepEqual(m.states[4].kind === 'edit' && m.states[4].fields, { port: ['KERRY', 'A0'] }, 'เทียบกับการแก้ไขที่รอ ไม่ใช่ค่าที่ปลายทางถือ');
+  assert.deepEqual(m.hub, {
+    AMP1: { status: 'waiting', pending: false, missing: false }, AMP2: { status: 'confirmed', pending: true, missing: false },
+    AMP3: { status: 'cancel_requested', pending: false, missing: false }, AMP4: { status: 'confirmed', pending: false, missing: true },
+  }, 'BL ที่ไม่มีในหน้ากลาง (NEW1 / ZZZ) ไม่มีป้าย');
+}
+
+// ---- เมนูส่งเลข BL ใหม่ของงานที่การแก้ไขยังรอ → ป้ายของแถวเดิมอยู่ใต้เลขที่เมนูใช้ ----
+{
+  const renamed = hub('confirmed', { pending: pend({ bl: 'AMP1A' }, { bl: ['AMP1', 'AMP1A'] }) });
+  const m = menuStates([row({ bl: 'AMP1A' })], mapOf(renamed), []);
+  assert.equal(m.states[1].kind, 'same');
+  assert.deepEqual(m.hub, { AMP1A: { status: 'confirmed', pending: true, missing: false } });
 }
 
 console.log('transport-hub: PASS');

@@ -1,9 +1,10 @@
 import { and, eq, gte, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import { db } from '@/db';
 import { shipmeTransportSent } from '@/db/schema';
-import { cancelSettled, type HubRow, type HubStatus, type Intake, type PendingEdit } from './hub';
+import { cancelSettled, hubCurrent, type HubMark, type HubRow, type HubStatus, type Intake, type PendingEdit } from './hub';
 import { keyOf } from './parse';
 import { roundStatuses } from './round-store';
+import type { SentRow } from './sent';
 import { toSent } from './sent-store';
 
 /**
@@ -48,11 +49,14 @@ export async function hubByKeys(keys: string[]): Promise<Map<string, HubRow>> {
  * (BL ที่งาน KOLA เปลี่ยนเลขแล้วแต่การแก้ไขยังรอคอนเฟิร์ม อยู่ใต้เลขเดิม ต้องหาเจอจากงาน)
  */
 export async function hubForRows(rows: { bl: string; jobId: string | null }[]): Promise<Map<string, HubRow>> {
-  const keys = keysOf(rows.map((r) => r.bl));
-  const jobIds = [...new Set(rows.map((r) => r.jobId).filter((v): v is string => Boolean(v)))];
-  if (!keys.length && !jobIds.length) return new Map();
-  const where = [keys.length ? inArray(T.blKey, keys) : undefined, jobIds.length ? inArray(T.jobId, jobIds) : undefined].filter(Boolean);
-  return mapOf(await db.select().from(T).where(or(...where)));
+  const keys = new Set(keysOf(rows.map((r) => r.bl)));
+  const jobIds = new Set(rows.map((r) => r.jobId).filter((v): v is string => Boolean(v)));
+  if (!keys.size && !jobIds.size) return new Map();
+  // แถวที่มีการแก้ไขรอมีไม่กี่แถว — ดึงมาทั้งหมดแล้วคัดด้วยเลข BL ใหม่ (BL ที่ติ๊กลดออกส่งมาแต่เลข ไม่รู้งาน)
+  const where = [keys.size ? inArray(T.blKey, [...keys]) : undefined, jobIds.size ? inArray(T.jobId, [...jobIds]) : undefined, isNotNull(T.pending)];
+  const found = (await db.select().from(T).where(or(...where.filter(Boolean)))).map(toHub);
+  return new Map(found.filter((h) => keys.has(h.blKey) || (h.jobId != null && jobIds.has(h.jobId))
+    || (h.pending != null && keys.has(keyOf(h.pending.values.bl)))).map((h) => [h.blKey, h]));
 }
 
 export async function hubByJobIds(jobIds: string[]): Promise<HubRow[]> {
@@ -63,6 +67,22 @@ export async function hubByJobIds(jobIds: string[]): Promise<HubRow[]> {
 /** แถวของวันลากนี้ (วันที่ปลายทางถือ / วันของ Waiting) */
 export async function hubOnDate(date: string): Promise<HubRow[]> {
   return (await db.select().from(T).where(eq(T.transportDate, date))).map(toHub);
+}
+
+/**
+ * BL ที่ยังนับว่าอยู่ในแพลนของวันลากนี้ ตามค่าปัจจุบัน (การแก้ไขที่รอย้ายวันแล้ว = อยู่วันใหม่)
+ * ไม่รวมที่ขอยกเลิกอยู่ / ติดป้าย "ไม่อยู่ในชีตแล้ว" — เมนูส่งใช้หา BL ที่หายจากชีต (sent.goneRows) · marks = ป้ายสถานะ (คีย์ = เลข BL ปัจจุบัน)
+ */
+export async function hubLiveOnDate(date: string): Promise<{ sent: SentRow[]; marks: Record<string, HubMark> }> {
+  const rows = (await db.select().from(T).where(or(eq(T.transportDate, date), isNotNull(T.pending)))).map(toHub);
+  const sent: SentRow[] = [], marks: Record<string, HubMark> = {};
+  for (const h of rows) {
+    const cur = hubCurrent(h);
+    if (h.status === 'cancel_requested' || h.missing || cur.transportDate !== date) continue;
+    sent.push(cur);
+    marks[cur.blKey] = { status: h.status, pending: Boolean(h.pending), missing: h.missing };
+  }
+  return { sent, marks };
 }
 
 /** หน้ากลาง: แถวที่วันลาก ≥ from + แถวที่การแก้ไขที่รอย้ายเข้ามาในช่วง */

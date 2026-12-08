@@ -1,17 +1,19 @@
 'use server';
 
 import { requireUser } from '@/lib/auth';
+import { pushAfter } from '@/lib/push/plan-push';
 import { shipmeCall } from '@/lib/shipme-client';
 import { aiConfigured, readTransportImage } from '@/lib/transport-request/ai-read';
-import { jobsByBlKeys, jobsByDeclarationNos } from '@/lib/transport-request/jobs';
+import { menuStates, planIntake, type HubMark, type HubRow, type Intake } from '@/lib/transport-request/hub';
+import { boardPath } from '@/lib/transport-request/board';
+import { applyIntake, hubForRows, hubLiveOnDate } from '@/lib/transport-request/hub-store';
 import { syncRounds } from '@/lib/transport-request/hub-sync';
-import { sendRound, type RoundSent } from '@/lib/transport-request/round-send';
+import { intakeMsg } from '@/lib/transport-request/hub-text';
+import { jobsByBlKeys, jobsByDeclarationNos } from '@/lib/transport-request/jobs';
 import { roundStatuses, waitingByBl } from '@/lib/transport-request/round-store';
 import type { Dest, RoundStatus } from '@/lib/transport-request/rounds';
-import {
-  compareRow, goneRows, markDuplicates, planChanges, type Gone, type RowState, type SentRow,
-} from '@/lib/transport-request/sent';
-import { historyBatches, sentByKeys, sentOnDate, type HistoryBatch } from '@/lib/transport-request/sent-store';
+import { goneRows, markDuplicates, type Gone, type RowState, type SentRow } from '@/lib/transport-request/sent';
+import { historyBatches, type HistoryBatch } from '@/lib/transport-request/sent-store';
 import { syncSentJobs } from '@/lib/transport-request/sync';
 import { bangkokDate, QUICK_DAYS, readSheetTab, SHEETS } from '@/lib/transport-request/sheet';
 import {
@@ -20,7 +22,8 @@ import {
 
 /**
  * เมนูชั่วคราวของ MAY — ส่ง Transport Request / ไฟล์ใบขน·E-Office ไป ERP SHIPME (docs/SHIPME-TRANSPORT-REQUEST.md)
- * แพลนลากตู้: KOLA เป็นหลัก — กดส่ง 1 ครั้ง = 1 รอบ เก็บที่ KOLA แล้วไปรอที่ ERP SHIPME + ERP TTN จนปลายทางกดรับทราบ (transport-request/rounds.ts)
+ * แพลนลากตู้ (ผู้ใช้กำหนด 8 ธ.ค. 69): เมนูนี้ "ป้อนเข้า" หน้ากลางแพลนลากตู้เท่านั้น (สถานะ Waiting / แก้ไขรอคอนเฟิร์ม) — ไม่ส่งปลายทาง
+ *   ของที่ไปถึง ERP SHIPME / ERP TTN เกิดจากปุ่ม Confirm / Request Cancellation ที่หน้ากลาง (actions/plan-hub.ts · transport-request/hub.ts)
  * ทุก action คืน { ok:false, detail } แทนการ throw หน้าเว็บจะได้แสดงเหตุผลได้
  */
 type Fail = { ok: false; detail: string };
@@ -74,17 +77,18 @@ export type SheetDay = { label: string; date: string; bl: number; boxes: number 
 
 /**
  * แถวของทั้งสองชีตที่วันที่ TRANSPORT = date (ค่าเริ่มต้นวันนี้) + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน
- * ชีตหนึ่งอ่านไม่ได้ยังคืนของอีกชีต พร้อมบอกใน notes · อ่านอย่างเดียว — ส่งต่อด้วย "ตรวจกับ SHIPME" / "ส่ง" ตามเดิม
- * waiting = BL ที่ปลายทางยังไม่รับทราบ (ป้าย "รอรับทราบ")
+ * ชีตหนึ่งอ่านไม่ได้ยังคืนของอีกชีต พร้อมบอกใน notes · อ่านอย่างเดียว — ส่งต่อด้วย "ตรวจกับ SHIPME" / "ส่งเข้าหน้าแพลนกลาง"
+ * states = เทียบกับค่าปัจจุบันของแถวในหน้ากลาง (การแก้ไขที่รอ = ค่าปัจจุบัน) · hub = ป้ายสถานะ (คีย์ = เลข BL)
+ * gone = BL ของวันนี้ในหน้ากลางที่ไม่อยู่ในชีตแล้ว (ไม่รวมที่ขอยกเลิกอยู่ / ติดป้ายไปแล้ว) · waiting = BL ที่ปลายทางยังไม่รับทราบ
  */
 export async function loadSheetTransport(date?: string): Promise<
   { ok: true; date: string; rows: TrRow[]; days: SheetDay[]; totalKola: number; notes: string[]; states: Record<number, RowState>; gone: Gone[];
-    waiting: Record<string, Dest[]> } | Fail
+    hub: Record<string, HubMark>; waiting: Record<string, Dest[]> } | Fail
 > {
   if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const want = date ? toIsoDate(date) : bangkokDate();
   if (!want) return fail('วันที่ไม่ถูกต้อง');
-  // ข้อมูล KOLA เป็นหลัก — BL ที่ส่งไปแล้วของวันนี้ ถ้างาน KOLA แก้ BL / ตู้ไปแล้ว ส่งรอบตามให้ปลายทางก่อนแสดง (กันตกหล่นจากหน้าที่ไม่ได้ผูก)
+  // ข้อมูล KOLA เป็นหลัก — BL ของวันนี้ในหน้ากลาง ถ้างาน KOLA แก้ BL / ตู้ไปแล้ว ตามให้ก่อนแสดง (กันตกหล่นจากหน้าที่ไม่ได้ผูก)
   await syncSentJobs({ date: want }, 'ERP KOLA (อัปเดตตามงาน)').catch(() => undefined);
   const tabs = await Promise.all(SHEETS.map(readSheetTab));
   const all = tabs.flatMap((t) => t.rows);
@@ -96,14 +100,17 @@ export async function loadSheetTransport(date?: string): Promise<
     return { label, date: d, bl: list.length, boxes: list.reduce((n, r) => n + (r.containers.length || r.quantity), 0) };
   });
   const rows = all.filter((r) => r.transportDate === want).slice(0, MAX_ROWS).map((r, i) => ({ ...r, line: i + 1 }));
-  // สถานะส่งแล้ว / ไม่อยู่ในชีตแล้ว — เฉพาะแท็บที่อ่านได้รอบนี้ (แท็บที่อ่านไม่ได้ไม่รู้ว่า BL ไหนหายไปจริง)
+  // ไม่อยู่ในชีตแล้ว — เฉพาะแท็บที่อ่านได้รอบนี้ (แท็บที่อ่านไม่ได้ไม่รู้ว่า BL ไหนหายไปจริง)
   const readTabs = tabs.map((t, i) => ({ t, source: SHEETS[i].source })).filter(({ t }) => !t.error);
   const merged = await mergeAll(rows);
-  const [sent, onDate, waiting] = await Promise.all([
-    safeSentByKeys(merged.map((r) => r.bl)), sentOnDate(want).catch(() => [] as SentRow[]), waitingByBl().catch(() => ({} as Record<string, Dest[]>)),
+  const [hub, live, waiting] = await Promise.all([
+    safeHub(merged), hubLiveOnDate(want).catch(() => ({ sent: [] as SentRow[], marks: {} as Record<string, HubMark> })),
+    waitingByBl().catch(() => ({} as Record<string, Dest[]>)),
   ]);
-  const gone = goneRows(want, readTabs.map((x) => x.source), merged, onDate, readTabs.flatMap((x) => x.t.rows));
-  return { ok: true, date: want, rows, days, totalKola: all.length, notes, states: statesOf(merged, sent), gone, waiting };
+  const gone = goneRows(want, readTabs.map((x) => x.source), merged, live.sent, readTabs.flatMap((x) => x.t.rows));
+  const menu = menuStates(merged, hub);
+  const goneMarks = Object.fromEntries(gone.flatMap((g) => (live.marks[g.sent.blKey] ? [[g.sent.blKey, live.marks[g.sent.blKey]]] : [])));
+  return { ok: true, date: want, rows, days, totalKola: all.length, notes, states: menu.states, gone, hub: { ...goneMarks, ...menu.hub }, waiting };
 }
 
 /** จับคู่งาน KOLA (BL / ตู้ของงานเป็นหลัก) */
@@ -112,13 +119,9 @@ async function mergeAll(rows: TrRow[]): Promise<TrPreviewRow[]> {
   return rows.map((r) => mergeWithJob(r, findJob(r.bl, jobs)));
 }
 
-/** สำเนาที่ส่งไป — อ่านไม่ได้ (เช่นยังไม่ได้ migrate) = ถือว่ายังไม่เคยส่ง หน้าเมนูยังใช้ได้ */
-async function safeSentByKeys(bls: string[]): Promise<Map<string, SentRow>> {
-  return sentByKeys(bls).catch(() => new Map<string, SentRow>());
-}
-
-function statesOf(merged: TrPreviewRow[], sent: Map<string, SentRow>): Record<number, RowState> {
-  return Object.fromEntries(merged.map((r) => [r.line, compareRow(r, sent.get(keyOf(r.bl)))]));
+/** แถวในหน้ากลางของ BL / งานในรอบนี้ — อ่านไม่ได้ (เช่นยังไม่ได้ migrate) = ถือว่ายังไม่เคยเข้า หน้าเมนูยังใช้ได้ */
+async function safeHub(rows: { bl: string; jobId: string | null }[]): Promise<Map<string, HubRow>> {
+  return hubForRows(rows).catch(() => new Map<string, HubRow>());
 }
 
 type ShipmePreview = {
@@ -156,7 +159,7 @@ const toShipme = (r: TrPreviewRow) => ({
   containers: r.containers.join(','), vessel: r.vessel, vesselName: r.vesselName, port: r.port,
 });
 
-/** ให้ SHIPME ตรวจแถว (kolaTransportPush แบบไม่บันทึก) แยกตามไฟล์งานแล้วรวมผล — การส่งจริงไปเป็นรอบ (sendRound) */
+/** ให้ SHIPME ตรวจแถว (kolaTransportPush แบบไม่บันทึก) แยกตามไฟล์งานแล้วรวมผล — การส่งจริงเกิดเมื่อกด Confirm ที่หน้ากลาง (รอบการส่ง) */
 async function checkBySource(rows: TrPreviewRow[], sentBy: string) {
   const commit = false;
   const groups = SOURCES.map((source) => ({ source, rows: rows.filter((r) => r.source === source) })).filter((g) => g.rows.length);
@@ -173,7 +176,7 @@ async function checkBySource(rows: TrPreviewRow[], sentBy: string) {
 }
 
 /**
- * ตรวจกับ SHIPME — จับคู่งาน KOLA ใหม่ที่เซิร์ฟเวอร์ (BL / ตู้ที่ส่งมาจากงาน KOLA ไม่ใช่จากหน้าเว็บ) + สถานะเทียบกับที่ส่งไปล่าสุด
+ * ตรวจกับ SHIPME — จับคู่งาน KOLA ใหม่ที่เซิร์ฟเวอร์ (BL / ตู้ที่ส่งมาจากงาน KOLA ไม่ใช่จากหน้าเว็บ) + สถานะเทียบกับหน้ากลาง
  * แถวของ MAESOT FREEZONE / TRANSIT ตรวจทีเดียว — แยกเรียก SHIPME ตามไฟล์งานแล้วรวมผล
  */
 export async function previewTransport(input: TrRow[]) {
@@ -182,21 +185,21 @@ export async function previewTransport(input: TrRow[]) {
   const rows = cleanRows(input);
   if (!rows.length) return fail('ไม่มีแถวให้ตรวจ');
   const merged = markDuplicates(await mergeAll(rows));
-  const states = statesOf(merged, await safeSentByKeys(merged.map((r) => r.bl)));
+  const menu = menuStates(merged, await safeHub(merged));
   const sendable = merged.filter((r) => !r.error);
-  if (!sendable.length) return { ok: true as const, rows: merged, states, shipme: null, shipmeError: 'ทุกแถวมีข้อผิดพลาด แก้ก่อนส่ง' };
+  if (!sendable.length) return { ok: true as const, rows: merged, ...menu, shipme: null, shipmeError: 'ทุกแถวมีข้อผิดพลาด แก้ก่อนส่ง' };
   const { shipme, errors } = await checkBySource(sendable, user.displayName);
-  return { ok: true as const, rows: merged, states, shipme, shipmeError: errors.join(' · ') };
+  return { ok: true as const, rows: merged, ...menu, shipme, shipmeError: errors.join(' · ') };
 }
 
-const MIGRATE_HINT = 'ถ้าเพิ่งอัปเดตระบบ ให้รัน npm run migrate:transport-rounds ก่อน';
+const MIGRATE_HINT = 'ถ้าเพิ่งอัปเดตระบบ ให้รัน npm run migrate:plan-hub ก่อน';
 
 /**
- * ส่งรอบการส่ง 1 รอบ (เพิ่ม · แก้ · ย้ายวัน · ลด) ไปทั้ง ERP SHIPME และ ERP TTN ในการกดครั้งเดียว — round-send.ts
- *   1) เทียบแถวกับสำเนาแพลนของ KOLA → รายการของรอบ (แถวที่เหมือนเดิม / ผิดพลาดไม่ส่ง) · remove = BL ที่ลดออกจากแพลน
- *   2) บันทึกรอบที่ KOLA (สำเนา + ประวัติ + รายการของแต่ละปลายทาง) — บันทึกไม่ได้ = ไม่มีอะไรถูกส่ง
- *   3) ส่งรอบไป "รอ" ที่ปลายทาง — แพลนปลายทางเปลี่ยนเมื่อคนปลายทางกด "รับทราบ" (งานที่ TTN ยังเป็นงานทดสอบ KTEST-)
- *      ส่งไม่ถึง = รอบค้างไว้ ระบบส่งใหม่ให้เองทุกครั้งที่เปิดหน้านี้ / ดูประวัติ
+ * ส่งเข้าหน้ากลางแพลนลากตู้ (ไม่ส่งปลายทาง — ERP SHIPME / ERP TTN ได้เมื่อกด Confirm ที่หน้ากลาง) · hub.planIntake
+ *   BL ใหม่ → Waiting · Waiting ที่ชีตเปลี่ยน → แก้ค่าทันที · Confirmed ที่ชีตเปลี่ยน → แก้ไขรอคอนเฟิร์ม
+ *   remove = BL ที่ลดออกจากแพลน: Waiting ลบเลย · Confirmed ติดป้าย "ไม่อยู่ในชีตแล้ว" (ขอยกเลิกที่หน้ากลาง)
+ *   BL ที่ขอยกเลิกอยู่ไม่รับ (blocked) · BL เดียวกันหลายแถวรับแถวแรก (dupes) · แถวที่ผิดพลาดไม่เข้า
+ * แจ้ง Web push 1 ครั้งเมื่อมีอะไรเปลี่ยน · removed = BL ที่ถูกลบออกจากหน้ากลาง (Waiting ที่ลดออก)
  */
 export async function pushTransport(input: TrRow[], opts: { remove?: string[] } = {}) {
   const user = await allowed();
@@ -205,29 +208,27 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[] } 
   const removeKeys = (Array.isArray(opts?.remove) ? opts.remove : []).map((k) => keyOf(k)).filter(Boolean).slice(0, MAX_ROWS);
   if (!rows.length && !removeKeys.length) return fail('ไม่มีแถวให้ส่ง');
   const merged = markDuplicates(await mergeAll(rows));
-  const allKeys = [...merged.map((r) => r.bl), ...removeKeys];
-  // อ่านสำเนาไม่ได้ = ไม่รู้ว่าอะไรส่งไปแล้ว — หยุด ไม่ส่งทุกแถวซ้ำเป็น "งานใหม่"
-  let sent: Map<string, SentRow>;
-  try { sent = await sentByKeys(allKeys); } catch { return fail(`อ่านสำเนาแพลนที่ส่งไปแล้วไม่ได้ — ยังไม่ได้ส่ง · ${MIGRATE_HINT}`); }
-  const planned = planChanges(merged, sent, removeKeys);
-  let done: RoundSent = { batchId: '', status: null, notes: [] };
-  if (planned.changes.length) {
-    try {
-      done = await sendRound(planned.changes, merged, user.displayName);
-    } catch (e) {
-      return fail(`บันทึกรอบการส่งไม่สำเร็จ — ยังไม่มีอะไรถูกส่ง (${e instanceof Error ? e.message.slice(0, 160) : 'ไม่ทราบสาเหตุ'}) · ${MIGRATE_HINT}`);
-    }
+  const lookup = [...merged, ...removeKeys.map((k) => ({ bl: k, jobId: null }))];
+  // อ่านหน้ากลางไม่ได้ = ไม่รู้ว่าอะไรเข้าไปแล้ว — หยุด ไม่ส่งทุกแถวซ้ำเป็น "งานใหม่"
+  let hub: Map<string, HubRow>;
+  try { hub = await hubForRows(lookup); } catch { return fail(`อ่านหน้าแพลนกลางไม่ได้ — ยังไม่ได้ส่ง · ${MIGRATE_HINT}`); }
+  const intake: Intake = planIntake(merged, hub, removeKeys);
+  try {
+    await applyIntake(intake, user.displayName);
+  } catch (e) {
+    return fail(`บันทึกเข้าหน้าแพลนกลางไม่สำเร็จ (${e instanceof Error ? e.message.slice(0, 160) : 'ไม่ทราบสาเหตุ'}) · ${MIGRATE_HINT}`);
   }
-  const [after, waiting] = await Promise.all([safeSentByKeys(allKeys), waitingByBl().catch(() => ({} as Record<string, Dest[]>))]);
+  pushAfter(intakeMsg(intake.summary));
+  const after = await hubForRows(lookup).catch(() => hub);
   return {
-    ok: true as const, rows: merged, states: statesOf(merged, after), applied: planned.changes,
-    removed: planned.removes.map((r) => r.blKey), batchId: done.batchId, round: done.status, notes: done.notes, waiting,
+    ok: true as const, rows: merged, ...menuStates(merged, after, removeKeys), intake: intake.summary, blocked: intake.blocked,
+    dupes: intake.dupes, removed: intake.deletes, boardUrl: boardPath(),
   };
 }
 
 /**
- * ประวัติรอบการส่ง — ล่าสุดก่อน 50 รอบ · date = เฉพาะรอบที่แตะวันนั้น
- * ก่อนอ่าน: ส่งรอบที่ยังไม่ถึงปลายทางอีกครั้ง + ถามปลายทางว่ารอบไหนรับทราบแล้ว (ใคร · เมื่อไร)
+ * ประวัติรอบการส่ง (รอบ = การกด Confirm / Request Cancellation ที่หน้ากลาง) — ล่าสุดก่อน 50 รอบ · date = เฉพาะรอบที่แตะวันนั้น
+ * ก่อนอ่าน: ส่งรอบที่ยังไม่ถึงปลายทางอีกครั้ง + ถามปลายทางว่ารอบไหนรับทราบแล้ว (ใคร · เมื่อไร) — hub-sync.syncRounds
  * rounds = สถานะที่ปลายทางของแต่ละรอบ · รอบเก่าก่อนมีระบบรอบไม่มีในนี้ (ตอนนั้นปลายทางเปลี่ยนทันที)
  */
 export async function transportHistory(date?: string): Promise<

@@ -3,13 +3,14 @@ import { aiConfigured } from '@/lib/read-ai';
 import { shipmeConfigured } from '@/lib/shipme-client';
 import { ttnConfigured } from '@/lib/ttn';
 import { TransportRequestImport } from '@/components/TransportRequestImport';
-import { boardKey } from '@/lib/transport-request/board';
+import { boardPath } from '@/lib/transport-request/board';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Head Officer — ส่งแพลนลากตู้จาก Transport Request ไป ERP SHIPME (ตารางขนส่ง / แพลนงาน) + ERP TTN (Sale KOLA) ในการกดครั้งเดียว
- * (ชั่วคราว ระหว่างที่ KOLA ยังส่งแพลนเองไม่ได้) · KOLA เก็บรอบการส่ง ปลายทางกดรับทราบแล้วแพลนจึงเปลี่ยน · สเปก: docs/SHIPME-TRANSPORT-REQUEST.md
+ * Head Officer — ส่งแพลนลากตู้จาก Transport Request เข้าหน้ากลางแพลนลากตู้ KOLA (/tr/plan/<key>) เป็น Waiting
+ * (ชั่วคราว ระหว่างที่ KOLA ยังส่งแพลนเองไม่ได้) · ERP SHIPME + ERP TTN ได้แพลนเมื่อกด Confirm ที่หน้ากลาง แล้วปลายทางกดรับทราบ
+ * สเปก: docs/SHIPME-TRANSPORT-REQUEST.md · docs/superpowers/specs/2026-12-08-plan-hub-design.md (root)
  */
 export default async function HeadTransportRequestPage() {
   await requireUserReady(['NAMKANG']);
@@ -18,17 +19,17 @@ export default async function HeadTransportRequestPage() {
       <div className="page-head">
         <h1>ส่ง Transport Request → SHIPME <span className="badge neutral">ชั่วคราว</span></h1>
         <p>
-          อ่านชีต / รูปตาราง / ข้อความ · จับคู่กับงานใน KOLA · ตรวจกับ SHIPME แล้ว<b>กดส่งครั้งเดียวไปทั้ง ERP SHIPME และ ERP TTN</b> ·
+          อ่านชีต / รูปตาราง / ข้อความ · จับคู่กับงานใน KOLA · ตรวจกับ SHIPME แล้ว<b>ส่งเข้าหน้าแพลนกลาง</b> (สถานะ Waiting) ·
           วันที่ของงาน = คอลัมน์ TRANSPORT
         </p>
         <p>
-          แพลนเพิ่ม / ลด / แก้ / เลื่อนวันหลังส่ง: KOLA เก็บเป็นรอบ แจ้งกลุ่ม LINE แล้วไปรอที่ปลายทาง —
+          ชุดที่พร้อมจริงกด <b>Confirm</b> ที่หน้าแพลนกลาง แพลนจึงไปรอที่ ERP SHIPME และ ERP TTN —
           ทีม SHIPME และ Sale KOLA (TTN) กด <b>รับทราบ</b> แพลนของปลายทางจึงปรับให้ตรงกับ KOLA · ดูว่าใครรับทราบแล้วในประวัติด้านล่าง
         </p>
-        {(process.env.SESSION_SECRET ?? '').length >= 32 ? (
+        {boardPath() ? (
           <p>
-            <a href={`/tr/plan/${boardKey()}`} target="_blank" rel="noreferrer">🗂 หน้าแพลนรวมรายวันสำหรับคัดลอกลงชีต</a>{' '}
-            — ลิงก์คงที่ เปิดได้ไม่ต้องล็อกอิน (อยู่ท้ายข้อความ LINE แจ้งเตือนทุกครั้ง)
+            <a href={boardPath()} target="_blank" rel="noreferrer">🗂 หน้าแพลนกลาง (Confirm · คัดลอกลงชีต · เปิดการแจ้งเตือน)</a>{' '}
+            — ลิงก์คงที่ เปิดดูได้ไม่ต้องล็อกอิน (SHIPME / TTN ใช้ลิงก์เดียวกัน)
           </p>
         ) : null}
       </div>

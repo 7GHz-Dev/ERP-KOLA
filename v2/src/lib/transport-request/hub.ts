@@ -1,6 +1,6 @@
 import { keyOf, type TrPreviewRow, type TrRow } from './parse';
 import type { RoundStatus } from './rounds';
-import { compareRow, sentDrift, sheetCustomerText, weightText, type Change, type FieldDiff, type SentRow } from './sent';
+import { compareRow, sentDrift, sheetCustomerText, weightText, type Change, type FieldDiff, type RowState, type SentRow } from './sent';
 
 /**
  * หน้ากลางแพลนลากตู้ KOLA (/tr/plan/<key>) — กติกาสถานะ · ฟังก์ชันล้วน (ไม่แตะฐานข้อมูล / เครือข่าย)
@@ -100,6 +100,46 @@ function diffFields(next: RowValues, base: SentRow): FieldDiff {
   return st.kind === 'edit' || st.kind === 'move' ? { ...fields, ...st.fields } : fields;
 }
 
+/**
+ * หาแถวในหน้ากลางจากเลข BL — ของแถวเอง หรือเลขใหม่ของการแก้ไขที่รอ
+ * (งาน KOLA เปลี่ยนเลข BL แล้วแต่ยังไม่ Confirm: แถวอยู่ใต้เลขเดิม เมนูส่งมาด้วยเลขใหม่ ต้องเจอแถวเดิม ไม่เข้าเป็น BL ใหม่ซ้ำ)
+ */
+export function hubFinder(hub: Map<string, HubRow>): (blKey: string) => HubRow | undefined {
+  const alias = new Map<string, HubRow>();
+  for (const h of hub.values()) if (h.pending && keyOf(h.pending.values.bl) !== h.blKey) alias.set(keyOf(h.pending.values.bl), h);
+  return (key) => hub.get(key) ?? alias.get(key);
+}
+
+/** ค่าปัจจุบันของแถว = การแก้ไขที่รอ (ถ้ามี) ทับค่าที่ปลายทางถือ — สิ่งที่เมนูส่งใช้เทียบว่าชีตเปลี่ยนอีกหรือยัง */
+export function hubCurrent(h: HubRow): SentRow {
+  const v = h.pending?.values;
+  const { status: _s, pending: _p, missing: _m, cancelReason: _r, cancelBatchId: _b, ...sent } = h;
+  return v ? { ...sent, ...v, blKey: keyOf(v.bl) } : sent;
+}
+
+/** ป้ายสถานะของ BL ที่เมนูส่งแสดง (คีย์ = เลข BL ที่เมนูใช้) */
+export type HubMark = { status: HubStatus; pending: boolean; missing: boolean };
+
+/**
+ * แถวของเมนูส่งเทียบกับหน้ากลาง — states: คีย์ = เลขแถว (new = ยังไม่เข้าหน้ากลาง · นอกนั้นเทียบกับค่าปัจจุบันของแถว)
+ * hub: ป้ายสถานะของ BL ในแถว + BL ใน extraKeys (ที่ติ๊กลดออก) ที่มีในหน้ากลาง
+ */
+export function menuStates(merged: TrPreviewRow[], hub: Map<string, HubRow>, extraKeys: string[] = []):
+  { states: Record<number, RowState>; hub: Record<string, HubMark> } {
+  const find = hubFinder(hub);
+  const states: Record<number, RowState> = {}, marks: Record<string, HubMark> = {};
+  const mark = (key: string, h: HubRow | undefined) => {
+    if (key && h) marks[key] = { status: h.status, pending: Boolean(h.pending), missing: h.missing };
+  };
+  for (const r of merged) {
+    const key = keyOf(r.bl), h = find(key);
+    states[r.line] = compareRow(r, h ? hubCurrent(h) : undefined);
+    mark(key, h);
+  }
+  for (const k of extraKeys.map(keyOf)) mark(k, find(k));
+  return { states, hub: marks };
+}
+
 const fieldsKey = (f: FieldDiff) => JSON.stringify(Object.keys(f).sort().map((k) => [k, f[k]]));
 const boxesOf = (v: { containers: string[]; quantity: number }) => v.containers.length || v.quantity;
 
@@ -123,9 +163,7 @@ function setPending(out: Intake, h: HubRow, next: RowValues): boolean {
  */
 export function planIntake(merged: TrPreviewRow[], hub: Map<string, HubRow>, removeKeys: string[]): Intake {
   const out = emptyIntake();
-  const alias = new Map<string, HubRow>();
-  for (const h of hub.values()) if (h.pending && keyOf(h.pending.values.bl) !== h.blKey) alias.set(keyOf(h.pending.values.bl), h);
-  const find = (key: string) => hub.get(key) ?? alias.get(key);
+  const find = hubFinder(hub);
   const dates = new Set<string>();
   const remove = new Set(removeKeys.map(keyOf).filter((k) => find(k)));
   const seen = new Set<string>();

@@ -84,6 +84,8 @@ async function main() {
     // เมนูส่งมาด้วยเลขใหม่ (เลขของงาน KOLA) → ต้องเจอแถวเดิมจากงานเดียวกัน
     const found = await store.hubForRows([{ bl: 'ZZHUBAX', jobId: 'ZZHUB-JOB' }]);
     assert.deepEqual([...found.keys()], ['ZZHUBA']);
+    // ไม่รู้งาน (BL ที่ติ๊กลดออก ส่งมาแต่เลข) ก็ต้องเจอจากเลขใหม่ของการแก้ไขที่รอ
+    assert.deepEqual([...(await store.hubForRows([{ bl: 'ZZHUBAX', jobId: null }])).keys()], ['ZZHUBA']);
     await confirm('ZZHUBA');
     assert.equal(await get('ZZHUBA'), undefined);
     const ax = await get('ZZHUBAX');
@@ -126,6 +128,20 @@ async function main() {
     assert.equal((await store.hubFrom('2026-12-11')).some((r) => r.blKey.startsWith('ZZHUB')), false);
     await store.applyIntake(planIntake([row('ZZHUBB', { transportDate: '2026-12-12' })], await store.hubByKeys(['ZZHUBB']), []), BY);
     assert.deepEqual((await store.hubFrom('2026-12-11')).filter((r) => r.blKey.startsWith('ZZHUB')).map((r) => r.blKey), ['ZZHUBB']);
+
+    // ---- เมนูส่งหา BL ที่หายจากชีต: ใช้วันของค่าปัจจุบัน (การแก้ไขที่รอย้ายวันแล้ว = อยู่วันใหม่) · ไม่รวมที่ติดป้ายไม่อยู่ในชีตแล้ว ----
+    {
+      const live = async (d: string) => store.hubLiveOnDate(d);
+      const on = async (d: string) => (await live(d)).sent.filter((r) => r.blKey.startsWith('ZZHUB')).map((r) => r.blKey).sort();
+      assert.deepEqual((await live('2026-12-12')).marks.ZZHUBB, { status: 'confirmed', pending: true, missing: false });
+      assert.deepEqual(await on('2026-12-12'), ['ZZHUBB']);
+      await store.applyIntake(planIntake([row('ZZHUBF')], new Map(), []), BY);
+      await confirm('ZZHUBF');
+      assert.deepEqual(await on('2026-12-10'), ['ZZHUBDX', 'ZZHUBF'], 'ZZHUBB ย้ายไป 12/12 แล้ว (รอคอนเฟิร์ม) ไม่นับเป็นของ 10/12');
+      await store.applyIntake(planIntake([], await store.hubByKeys(['ZZHUBF']), ['ZZHUBF']), BY);
+      assert.equal((await get('ZZHUBF'))?.missing, true);
+      assert.deepEqual(await on('2026-12-10'), ['ZZHUBDX'], 'ติดป้ายไม่อยู่ในชีตแล้ว = ไม่เสนอให้ลดซ้ำ');
+    }
 
     // ---- syncRounds: ในช่วงเว้นระยะไม่ทำอะไร · พ้นช่วง = BL ที่ขอยกเลิกและปลายทางไม่มีรายการค้างถูกลบออก ----
     {

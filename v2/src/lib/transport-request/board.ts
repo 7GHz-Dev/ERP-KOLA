@@ -81,6 +81,11 @@ export function boardKey(secret = process.env.SESSION_SECRET ?? ''): string {
   return createHmac('sha256', secret).update(PURPOSE).digest('hex').slice(0, 24);
 }
 
+/** ทางไปหน้ากลางในเว็บเดียวกัน (ไม่มีโดเมน) — secret สั้นเกิน = '' (ไม่มีลิงก์) */
+export function boardPath(secret = process.env.SESSION_SECRET ?? ''): string {
+  return secret.length >= 32 ? `/tr/plan/${boardKey(secret)}` : '';
+}
+
 export function isBoardKey(key: string, secret = process.env.SESSION_SECRET ?? ''): boolean {
   if (!secret || secret.length < 32 || !/^[0-9a-f]{24}$/.test(key)) return false;
   return timingSafeEqual(Buffer.from(key), Buffer.from(boardKey(secret)));

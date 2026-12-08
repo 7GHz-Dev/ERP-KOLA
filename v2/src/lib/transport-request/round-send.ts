@@ -1,10 +1,8 @@
-import { appOrigin } from '@/lib/app-origin';
 import { pushAfter } from '@/lib/push/plan-push';
 import { shipmeConfigured } from '@/lib/shipme-client';
 import { ttnConfigured } from '@/lib/ttn';
 import { ttnRowsForSheetRows } from '@/lib/ttn-plan-rows';
 import { ttnTestRow } from '@/lib/ttn-test-row';
-import { boardKey } from './board';
 import { failedMsg } from './hub-text';
 import type { TrPreviewRow } from './parse';
 import { deliverQueued, roundStatuses } from './round-store';
@@ -17,12 +15,6 @@ import { recordChanges } from './sent-store';
  * รอบเกิดจากปุ่มที่หน้ากลางแพลนลากตู้เท่านั้น: Confirm (เพิ่ม · แก้ · ย้ายวัน) / Request Cancellation (ลด) — actions/plan-hub.ts
  * แพลนปลายทางยังไม่เปลี่ยน — เปลี่ยนเมื่อคนปลายทางกด "รับทราบ" · งานที่ ERP TTN ยังเป็นงานทดสอบ (KTEST- · ป้าย "ทดสอบ")
  */
-
-/** หน้าแพลนรวมรายวันสำหรับคัดลอกลงชีต (เปิดได้ไม่ต้องล็อกอิน) — ไม่มี SESSION_SECRET = ไม่ใส่ลิงก์ */
-export function boardUrl(): string {
-  const s = process.env.SESSION_SECRET ?? '';
-  return s.length >= 32 ? `${appOrigin()}/tr/plan/${boardKey(s)}` : '';
-}
 
 export type RoundSent = { batchId: string; status: RoundStatus | null; notes: string[] };
 

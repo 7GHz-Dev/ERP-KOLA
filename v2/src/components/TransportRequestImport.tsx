@@ -3,20 +3,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, transportHistory, type SheetDay } from '@/lib/actions/transport-request';
 import { keyOf, parsePastedSheet, sourceOf, TR_SOURCES, type TrPreviewRow, type TrRow } from '@/lib/transport-request/parse';
+import { STATUS_LABEL, type HubMark } from '@/lib/transport-request/hub';
 import { DEST_LABEL, destText, type Dest, type RoundStatus } from '@/lib/transport-request/rounds';
 import { dm, fieldText, type Change, type Gone, type RowState } from '@/lib/transport-request/sent';
 import type { HistoryBatch } from '@/lib/transport-request/sent-store';
 
 /**
- * MAY — ส่งแพลนลากตู้จาก Transport Request ไป ERP SHIPME (ตารางขนส่ง / แพลนงาน) และ ERP TTN (Sale KOLA) ในการกดครั้งเดียว (เมนูชั่วคราว)
+ * MAY — ส่งแพลนลากตู้จาก Transport Request เข้า "หน้ากลางแพลนลากตู้ KOLA" (/tr/plan/<key> · เมนูชั่วคราว)
  *
- * ขั้นตอน: ชีต Transport Request (NOTIFY = KOLA · เลือกวันที่ TRANSPORT) / รูป / ข้อความ → แถว (แก้ได้) → "ตรวจกับ SHIPME" (จับคู่งาน KOLA + สถานะใหม่/อัปเดตใน SHIPME) → "ส่ง"
+ * ขั้นตอน: ชีต Transport Request (NOTIFY = KOLA · เลือกวันที่ TRANSPORT) / รูป / ข้อความ → แถว (แก้ได้) → "ตรวจกับ SHIPME" (จับคู่งาน KOLA + สถานะใหม่/อัปเดตใน SHIPME) → "ส่งเข้าหน้าแพลนกลาง"
  * แก้แถวหลังตรวจแล้ว ต้องกดตรวจใหม่ก่อนจึงส่งได้ — สิ่งที่ส่งต้องเป็นสิ่งที่เพิ่งเห็นในตัวอย่าง
  * วันที่ของงาน = TRANSPORT (วันลากตู้) ไม่ใช่ ETA
  *
- * KOLA เป็นหลัก: ทุกแถวเทียบกับแพลนที่ KOLA ส่งไปล่าสุด (ยังไม่ส่ง / ส่งแล้ว / มีแก้ / ย้ายวัน) · BL ที่หายจากชีต = ลดออกจากแพลนให้เอง
- * กดส่ง 1 ครั้ง = 1 รอบ (เพิ่ม · แก้ · ย้ายวัน · ลด) เก็บที่ KOLA → ไปรอที่ SHIPME + TTN → ปลายทางกด "รับทราบ" แพลนจึงเปลี่ยนตาม KOLA
- * แจ้งเตือนเป็น Web push ของหน้ากลางแพลนลากตู้ (ไม่แจ้ง LINE แล้ว) · สถานะรับทราบของแต่ละรอบดูได้ในประวัติ
+ * ผู้ใช้กำหนด 8 ธ.ค. 69: เมนูนี้ไม่ส่งปลายทางเอง — BL ใหม่เข้าเป็น Waiting · BL ที่ Confirmed แล้วชีตเปลี่ยน = "แก้ไขรอคอนเฟิร์ม"
+ *   ของที่ไปถึง ERP SHIPME + ERP TTN เกิดจากปุ่ม Confirm / Request Cancellation ที่หน้ากลาง (1 ครั้ง = 1 รอบ → ปลายทางกด "รับทราบ")
+ *   BL ที่หายจากชีต: Waiting ลบออกเลย · Confirmed ติดป้าย "ไม่อยู่ในชีตแล้ว" ให้ไปขอยกเลิกที่หน้ากลาง
+ * แจ้งเตือนเป็น Web push ของหน้ากลาง (ไม่แจ้ง LINE แล้ว) · สถานะรับทราบของแต่ละรอบดูได้ในประวัติ
  */
 type ShipmeLine = { line: number; status: 'new' | 'update' | 'error'; error: string; warning: string; shipping: string };
 type Checked = {
@@ -68,18 +70,24 @@ function RoundBadges({ round }: { round: RoundStatus | undefined }) {
 const changeDetail = (fields: Record<string, [string, string]>, skipDate = false) =>
   Object.entries(fields).filter(([k]) => !skipDate || k !== 'transportDate').map(([k, v]) => fieldText(k, v)).join(' · ');
 
-function StatusCell({ st, waiting }: { st: RowState | undefined; waiting?: Dest[] }) {
+/** สถานะของแถวในหน้ากลางแพลนลากตู้ + สิ่งที่ชีตต่างจากหน้ากลาง (ยังไม่ได้ส่งเข้า) */
+function StatusCell({ st, mark, waiting }: { st: RowState | undefined; mark: HubMark | undefined; waiting?: Dest[] }) {
   if (!st) return <span className="tr-muted">—</span>;
-  if (st.kind === 'new') return <span className="badge neutral">ยังไม่ส่ง</span>;
-  const who = <><small className="tr-sub">ส่งเมื่อ {sentWhen(st.sent.sentAt)} · {st.sent.sentBy}</small>
+  if (st.kind === 'new' || !mark) return <span className="badge neutral">ยังไม่เข้าหน้ากลาง</span>;
+  const who = <><small className="tr-sub">อัปเดต {sentWhen(st.sent.sentAt)} · {st.sent.sentBy}</small>
     {waiting?.length ? <small className="tr-sub" title="แพลนปลายทางเปลี่ยนเมื่อปลายทางกดรับทราบ">⏳ รอรับทราบ: {waiting.map((d) => DEST_SHORT[d]).join(' · ')}</small> : null}</>;
-  if (st.kind === 'same') return <><span className="badge approved">ส่งแล้ว</span>{who}</>;
-  if (st.kind === 'move') {
-    return <><span className="badge pending">ย้ายวัน {dm(st.sent.transportDate)} → {dm(st.fields.transportDate[1])}</span>
-      {changeDetail(st.fields, true) ? <small className="tr-sub">{changeDetail(st.fields, true)}</small> : null}{who}</>;
+  if (mark.status === 'cancel_requested') {
+    return <><span className="badge rejected">{STATUS_LABEL.cancel_requested}</span>
+      <small className="tr-sub">รอปลายทางยืนยันยกเลิก (ส่งไม่ได้)</small>{who}</>;
   }
-  return <><span className="badge pending" title={changeDetail(st.fields)}>ส่งแล้ว · มีแก้</span>
-    <small className="tr-sub">{changeDetail(st.fields)}</small>{who}</>;
+  const then = mark.status === 'waiting' ? 'ส่งแล้วแก้ในหน้ากลางทันที' : 'ส่งแล้วเป็นแก้ไขรอคอนเฟิร์ม';
+  return <>
+    <span className={`badge ${mark.status === 'waiting' ? 'pending' : 'approved'}`}>{STATUS_LABEL[mark.status]}{mark.pending ? ' · มีแก้ไขรอคอนเฟิร์ม' : ''}</span>
+    {mark.missing ? <span className="badge neutral" title="ติ๊กลดออกจากแพลนไว้ — ขอยกเลิกที่หน้ากลาง หรือส่งแถวนี้อีกครั้งเพื่อเอาป้ายออก">ไม่อยู่ในชีตแล้ว</span> : null}
+    {st.kind === 'move' ? <small className="tr-sub" title={then}>ชีตย้ายวัน {dm(st.sent.transportDate)} → {dm(st.fields.transportDate[1])}
+      {changeDetail(st.fields, true) ? ` · ${changeDetail(st.fields, true)}` : ''}</small> : null}
+    {st.kind === 'edit' ? <small className="tr-sub" title={then}>ชีตเปลี่ยน: {changeDetail(st.fields)}</small> : null}
+    {who}</>;
 }
 const renumber = (rows: TrRow[]) => rows.map((r, i) => ({ ...r, line: i + 1 }));
 
@@ -97,12 +105,14 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
   const [checked, setChecked] = useState<Checked | null>(null);
   const [busy, setBusy] = useState<'' | 'read' | 'check' | 'push'>('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'warn'; text: string; link?: string } | null>(null);
+  /** ป้ายสถานะในหน้ากลางแพลนลากตู้ของแต่ละ BL — คีย์ = BL (keyOf) */
+  const [hubMarks, setHubMarks] = useState<Record<string, HubMark>>({});
   /** วันที่ TRANSPORT ที่จะตั้งให้หลายแถวทีเดียว */
   const [bulkDate, setBulkDate] = useState('');
   const confirmDialog = useRef<HTMLDialogElement>(null);
-  /** สถานะเทียบกับที่ส่งไปล่าสุด — คีย์ = BL (keyOf) แก้แถวแล้วสถานะไม่หลุด */
+  /** สถานะเทียบกับค่าปัจจุบันในหน้ากลาง — คีย์ = BL (keyOf) แก้แถวแล้วสถานะไม่หลุด */
   const [states, setStates] = useState<Record<string, RowState>>({});
-  /** BL ที่ส่งไปแล้วของวันนี้แต่ไม่อยู่ในชีตแล้ว (เฉพาะโหมดดึงจากชีต) */
+  /** BL ของวันนี้ในหน้ากลางที่ไม่อยู่ในชีตแล้ว (เฉพาะโหมดดึงจากชีต) */
   const [gone, setGone] = useState<Gone[]>([]);
   /** BL ที่จะลดออกจากแพลนตอนส่งรอบนี้ — BL ที่หายจากชีตติ๊กให้เอง */
   const [removeKeys, setRemoveKeys] = useState<Set<string>>(new Set());
@@ -133,7 +143,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
     setRows(renumber(next).map((r) => ({ ...r, source: srcOf(r) })));
     setReadNotes({});
     setChecked(null);
-    setStates({}); setGone([]); setRemoveKeys(new Set());
+    setStates({}); setHubMarks({}); setGone([]); setRemoveKeys(new Set());
     setMessage(next.length ? null : { tone: 'warn', text: 'ไม่พบแถวที่มีเลข BL' });
   }
 
@@ -145,7 +155,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
     if (!res.ok) { setMessage({ tone: 'warn', text: res.detail }); return; }
     setDays(res.days);
     setSheetDate(res.date);
-    // BL ที่ส่งไปแล้วแต่ชีตเลื่อนไปวันอื่น = ย้ายวันให้เอง · หายจากชีต = ลดออกจากแพลนให้เอง (ผู้ใช้ไม่ต้องติ๊กทีละรายการ ยกเลิกได้ก่อนส่ง)
+    // BL ในหน้ากลางที่ชีตเลื่อนไปวันอื่น = ย้ายวันให้เอง · หายจากชีต = ติ๊กลดออกจากแพลนให้เอง (ผู้ใช้ไม่ต้องติ๊กทีละรายการ ยกเลิกได้ก่อนส่ง)
     const moved = res.gone.filter((g) => g.movedTo);
     const dropped = res.gone.filter((g) => !g.movedTo);
     load([...res.rows, ...moved.map((g) => ({ ...g.movedTo!, source: g.movedTo!.source || g.sent.source }))]);
@@ -153,6 +163,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
       ...statesByKey(res.rows, res.states),
       ...Object.fromEntries(moved.map((g) => [g.sent.blKey, { kind: 'move', sent: g.sent, fields: { transportDate: [g.sent.transportDate, g.movedTo!.transportDate] } } as RowState])),
     });
+    setHubMarks(res.hub);
     setGone(dropped);
     setRemoveKeys(new Set(dropped.map((g) => g.sent.blKey)));
     setWaiting(res.waiting);
@@ -236,33 +247,45 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
       });
       // BL ที่ไม่อยู่ในตาราง (ลด) คงสถานะเดิมไว้
       setStates((cur) => ({ ...cur, ...statesByKey(res.rows, res.states) }));
+      setHubMarks((cur) => ({ ...cur, ...res.hub }));
       const shipme = res.shipme ? new Map(res.shipme.preview.map((p) => [p.line, p])) : null;
       setChecked({ merged, shipme, summary: res.shipme?.summary ?? null, shipmeError: res.shipmeError ?? '', committed: false });
       if (res.shipmeError) setMessage({ tone: 'warn', text: res.shipmeError });
       return;
     }
     // ส่งเฉพาะแถวที่ผ่านการตรวจ — แถวที่ SHIPME แจ้งผิดพลาดค้างในตารางให้แก้แล้วตรวจใหม่
-    const res = await pushTransport(sendableRows, { remove: [...removeKeys] }).catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้' }));
+    const sentRemove = new Set(plan.removeKeys);
+    const res = await pushTransport(sendableRows, { remove: plan.removeKeys }).catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้' }));
     setBusy('');
     if (!res.ok) { setMessage({ tone: 'warn', text: res.detail }); return; }
     const done: PushOk = res;
-    const removed = new Set(done.removed);
-    setRemoveKeys((cur) => new Set([...cur].filter((k) => !removed.has(k))));
-    setGone((cur) => cur.filter((g) => !removed.has(g.sent.blKey)));
-    // แถวในตารางที่ลดออกแล้ว = กลับเป็น "ยังไม่ส่ง" (ไม่ติ๊กลดค้าง)
-    setStates((cur) => ({ ...Object.fromEntries(Object.entries(cur).filter(([k]) => !removed.has(k))), ...statesByKey(done.rows, done.states) }));
+    // Waiting ที่ลดออก = ลบจากหน้ากลางแล้ว แถวในตารางกลับเป็น "ยังไม่เข้าหน้ากลาง" (ไม่ติ๊กค้าง)
+    // Confirmed ที่ลดออก = ติดป้าย "ไม่อยู่ในชีตแล้ว" คงติ๊กไว้ (ส่งซ้ำไม่ทำอะไร) จนกว่าจะเอาติ๊กออกเพื่อส่งกลับเข้าแพลน
+    const deleted = new Set(done.removed);
+    const inTable = new Set(rows.map((r) => keyOf(r.bl)));
+    const drop = <T,>(cur: Record<string, T>) => Object.fromEntries(Object.entries(cur).filter(([k]) => !deleted.has(k)));
+    setRemoveKeys((cur) => new Set([...cur].filter((k) => inTable.has(k) && !deleted.has(k))));
+    setGone((cur) => cur.filter((g) => !sentRemove.has(g.sent.blKey)));
+    setStates((cur) => ({ ...drop(cur), ...statesByKey(done.rows, done.states) }));
+    setHubMarks((cur) => ({ ...drop(cur), ...done.hub }));
     setChecked((cur) => (cur ? { ...cur, committed: true } : cur));
-    setWaiting(done.waiting);
-    const count = (a: Change['action']) => done.applied.filter((c) => c.action === a).length;
-    const summary = (['add', 'edit', 'move', 'remove'] as const).filter((a) => count(a)).map((a) => `${ACTION_ICON[a]} ${count(a)}`).join(' · ');
-    const dest = done.round ? DESTS.filter((d) => done.round![d].state !== 'none').map((d) => `${DEST_LABEL[d]}: ${destText(done.round![d])}`).join(' · ') : '';
-    const warn = done.notes.length ? ` · ⚠ ${done.notes.join(' · ')}` : '';
+    const s = done.intake;
+    const parts = [
+      s.added ? `งานใหม่ ${s.added} BL (Waiting)` : '', s.edited ? `แก้ไข ${s.edited} BL` : '', s.pending ? `แก้ไขรอคอนเฟิร์ม ${s.pending} BL` : '',
+      s.missing ? `ติดป้ายไม่อยู่ในชีตแล้ว ${s.missing} BL` : '', s.removed ? `ลบออก ${s.removed} BL` : '',
+    ].filter(Boolean);
+    const some = (list: { bl: string }[]) => `${list.slice(0, 5).map((x) => x.bl).join(', ')}${list.length > 5 ? ' …' : ''}`;
+    const warns = [
+      done.blocked.length ? `ไม่รับ ${done.blocked.length} BL ที่ขอยกเลิกอยู่ (รอปลายทางยืนยันก่อน): ${some(done.blocked)}` : '',
+      done.dupes.length ? `BL ซ้ำในรอบนี้ ${done.dupes.length} แถว (หน้ากลางรับแถวแรก): ${some(done.dupes)}` : '',
+    ].filter(Boolean);
+    const warn = warns.length ? ` · ⚠ ${warns.join(' · ')}` : '';
     setMessage({
       tone: warn ? 'warn' : 'ok',
-      text: done.applied.length
-        ? `บันทึกรอบการส่งแล้ว · ${summary}${dest ? ` · ${dest}` : ''} — แพลนปลายทางจะเปลี่ยนเมื่อปลายทางกด "รับทราบ"${warn}`
-        : `ไม่มีอะไรเปลี่ยนจากที่ส่งไปแล้ว${warn}`,
-      link: done.batchId ? `/tr/${done.batchId}` : undefined,
+      text: parts.length
+        ? `ส่งเข้าหน้าแพลนกลางแล้ว · ${parts.join(' · ')} — ยังไม่ส่ง SHIPME / TTN จนกว่าจะกด Confirm ที่หน้ากลาง${warn}`
+        : `ไม่มีอะไรเปลี่ยนจากที่อยู่ในหน้าแพลนกลาง${warn}`,
+      link: done.boardUrl ? `${done.boardUrl}${s.dates.length === 1 ? `#d-${s.dates[0]}` : ''}` : undefined,
     });
     void refreshHistory();
   }
@@ -278,30 +301,34 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
   const totals = useMemo(() => ({
     bl: rows.length, boxes: rows.reduce((n, r) => n + (r.containers.length || r.quantity), 0),
   }), [rows]);
-  // สิ่งที่จะเกิดเมื่อกดส่ง — แถวผิดพลาด / เหมือนเดิม / ที่ขอลบไม่ถูกส่ง
+  // สิ่งที่จะเกิดเมื่อกดส่ง — แถวผิดพลาด / เหมือนเดิม / ที่ขอลบ / ที่ขอยกเลิกอยู่ ไม่ถูกส่ง
   const plan = useMemo(() => {
-    const live = rows.filter((r) => !removeKeys.has(keyOf(r.bl)) && !checked?.merged.get(r.line)?.error
+    const blocked = (k: string) => hubMarks[k]?.status === 'cancel_requested';
+    const live = rows.filter((r) => !removeKeys.has(keyOf(r.bl)) && !blocked(keyOf(r.bl)) && !checked?.merged.get(r.line)?.error
       && checked?.shipme?.get(r.line)?.status !== 'error');
     const of = (kind: RowState['kind'] | 'none') => live.filter((r) => (states[keyOf(r.bl)]?.kind ?? 'none') === kind);
-    const removeBls = [...removeKeys].map((k) => states[k] && 'sent' in states[k] ? (states[k] as { sent: { bl: string } }).sent.bl
+    // Confirmed ที่ติดป้าย "ไม่อยู่ในชีตแล้ว" แต่กลับมาอยู่ในชีต (ค่าเหมือนเดิม) — ส่งเพื่อเอาป้ายออก
+    const back = of('same').filter((r) => hubMarks[keyOf(r.bl)]?.missing);
+    // ที่ติดป้ายไปแล้ว / ขอยกเลิกอยู่ ไม่ต้องส่งซ้ำ
+    const removing = [...removeKeys].filter((k) => !hubMarks[k]?.missing && !blocked(k));
+    const blOf = (k: string) => (states[k] && 'sent' in states[k] ? (states[k] as { sent: { bl: string } }).sent.bl
       : gone.find((g) => g.sent.blKey === k)?.sent.bl ?? k);
-    return { add: [...of('new'), ...of('none')], edit: of('edit'), move: of('move'), remove: removeBls };
-  }, [rows, states, removeKeys, gone, checked]);
-  const pushCount = plan.add.length + plan.edit.length + plan.move.length + plan.remove.length;
-  const isEdit = plan.edit.length + plan.move.length + plan.remove.length > 0;
-  const rowsToSend = plan.add.length + plan.edit.length + plan.move.length;
-  // แถวที่จะส่งต้องผ่าน "ตรวจกับ SHIPME" ก่อน · ลบอย่างเดียวไม่ต้องตรวจ
-  const canPush = shipmeReady && !busy && pushCount > 0 && (rowsToSend === 0 || (!!checked?.shipme && !checked.committed));
+    return { add: [...of('new'), ...of('none')], edit: of('edit'), move: of('move'), back, remove: removing.map(blOf), removeKeys: removing };
+  }, [rows, states, hubMarks, removeKeys, gone, checked]);
+  const rowsToSend = plan.add.length + plan.edit.length + plan.move.length + plan.back.length;
+  const pushCount = rowsToSend + plan.remove.length;
+  // แถวที่จะส่งต้องผ่าน "ตรวจกับ SHIPME" ก่อน · ลดออกอย่างเดียวไม่ต้องตรวจ · ส่งเข้าหน้ากลางได้แม้ยังไม่ได้ตั้งค่าการเชื่อมปลายทาง
+  const canPush = !busy && pushCount > 0 && (rowsToSend === 0 || (!!checked && !checked.committed && (!!checked.shipme || !shipmeReady)));
   const destNames = ttnReady ? 'SHIPME + TTN' : 'SHIPME';
-  const sendableRows = [...plan.add, ...plan.edit, ...plan.move];
+  const sendableRows = [...plan.add, ...plan.edit, ...plan.move, ...plan.back];
 
   return (
     <div className="tr-import">
       {shipmeReady ? null : (
-        <p className="drawer-note warn">ยังไม่ได้ตั้งค่าการเชื่อม SHIPME (SHIPME_API_URL / SHIPME_SYNC_TOKEN) — อ่านและตรวจกับงาน KOLA ได้ แต่ยังส่งไม่ได้</p>
+        <p className="drawer-note warn">ยังไม่ได้ตั้งค่าการเชื่อม SHIPME (SHIPME_API_URL / SHIPME_SYNC_TOKEN) — ส่งเข้าหน้าแพลนกลางได้ แต่กด Confirm แล้วจะยังไม่ถึง SHIPME</p>
       )}
       {shipmeReady && !ttnReady ? (
-        <p className="drawer-note warn">ยังไม่ได้ตั้งค่าการเชื่อม ERP TTN (TTN_SUPABASE_URL / TTN_SUPABASE_ANON_KEY / TTN_INBOUND_KEY) — รอบการส่งจะไปที่ SHIPME อย่างเดียว</p>
+        <p className="drawer-note warn">ยังไม่ได้ตั้งค่าการเชื่อม ERP TTN (TTN_SUPABASE_URL / TTN_SUPABASE_ANON_KEY / TTN_INBOUND_KEY) — กด Confirm ที่หน้ากลางแล้วรอบจะไปที่ SHIPME อย่างเดียว</p>
       ) : null}
 
       <div className="tr-toolbar">
@@ -369,10 +396,10 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
 
       {message ? <p className={`drawer-note${message.tone === 'warn' ? ' warn' : ''}`} role="status">
         {message.text}
-        {message.link ? <> · <a href={message.link} target="_blank" rel="noreferrer"><b>📋 เปิดตารางคัดลอกลงชีต</b></a></> : null}
+        {message.link ? <> · <a href={message.link} target="_blank" rel="noreferrer"><b>🗂 เปิดหน้าแพลนกลางเพื่อ Confirm</b></a></> : null}
       </p> : null}
 
-      {/* ไม่มีแถวในชีตวันนี้แต่มี BL ที่ส่งไปแล้ว (ถูกเอาออกจากชีตหมด) ยังต้องเห็นตารางเพื่อลดออกจากแพลนได้ */}
+      {/* ไม่มีแถวในชีตวันนี้แต่มี BL ในหน้ากลาง (ถูกเอาออกจากชีตหมด) ยังต้องเห็นตารางเพื่อลดออกจากแพลนได้ */}
       {rows.length || gone.length ? (
         <>
           {/* ตั้งวันที่ TRANSPORT ได้ทีเดียว (ทีมขอ) — ยังแก้รายแถวในตารางได้ */}
@@ -393,7 +420,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
               <thead>
                 <tr>
                   <th className="tr-h-no">#</th>
-                  <th className="tr-status">สถานะส่ง</th>
+                  <th className="tr-status">หน้าแพลนกลาง</th>
                   <th className="tr-h-blue tr-c-src">ไฟล์งาน</th>
                   <th className="tr-h-blue tr-c-date">TRANSPORT</th>
                   <th className="tr-h-blue tr-c-cust" title="คอลัมน์ CUSTOMER ในชีต → Person in Charge (PIC) ที่ ERP TTN · SHIPME ไม่ใช้">CUSTOMER</th>
@@ -423,8 +450,8 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                   return (
                     <tr key={r.line} className={error ? 'tr-row-error' : removing ? 'tr-row-removing' : ''}>
                       <td className="tr-no">{r.line}</td>
-                      <td className="tr-status"><StatusCell st={st} waiting={waiting[blKey]} />
-                        {st && st.kind !== 'new' ? (
+                      <td className="tr-status"><StatusCell st={st} mark={hubMarks[blKey]} waiting={waiting[blKey]} />
+                        {st && st.kind !== 'new' && hubMarks[blKey] && hubMarks[blKey].status !== 'cancel_requested' ? (
                           <label className="tr-remove"><input type="checkbox" checked={removing} disabled={!!busy} onChange={() => toggleRemove(blKey)} /> ลดออกจากแพลน</label>
                         ) : null}</td>
                       <td className="tr-c-src"><select value={srcOf(r)} disabled={!!busy} aria-label="ไฟล์งาน SHIPME"
@@ -459,12 +486,13 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                 {gone.map((g) => (
                   <tr key={`gone-${g.sent.blKey}`} className={`tr-row-gone${removeKeys.has(g.sent.blKey) ? ' tr-row-removing' : ''}`}>
                     <td className="tr-no">—</td>
-                    <td className="tr-status"><span className="badge neutral">ส่งแล้ว · ไม่อยู่ในชีตวันนี้</span>
-                      <small className="tr-sub">ส่งเมื่อ {sentWhen(g.sent.sentAt)} · {g.sent.sentBy}</small></td>
+                    <td className="tr-status"><span className="badge neutral">{STATUS_LABEL[hubMarks[g.sent.blKey]?.status ?? 'confirmed']} · ไม่อยู่ในชีตวันนี้</span>
+                      <small className="tr-sub">อัปเดต {sentWhen(g.sent.sentAt)} · {g.sent.sentBy}</small></td>
                     <td colSpan={15}>
                       <span className="tr-mono">{g.sent.bl}</span> · {SRC_SHORT[g.sent.source] ?? g.sent.source} · {g.sent.containers.length || g.sent.quantity} ตู้ · {g.sent.customer}
                       {' — '}<label className="tr-remove"><input type="checkbox" checked={removeKeys.has(g.sent.blKey)} disabled={!!busy}
-                        onChange={() => toggleRemove(g.sent.blKey)} /> ลดออกจากแพลน (ติ๊กให้แล้วเพราะไม่อยู่ในชีต — เอาออกถ้ายังต้องลาก)</label>
+                        onChange={() => toggleRemove(g.sent.blKey)} /> ลดออกจากแพลน (ติ๊กให้แล้วเพราะไม่อยู่ในชีต — เอาออกถ้ายังต้องลาก) ·{' '}
+                        {hubMarks[g.sent.blKey]?.status === 'waiting' ? 'ยัง Waiting = ลบออกจากหน้ากลางเลย' : 'Confirmed แล้ว = ติดป้ายไว้ ไปกด Request Cancellation ที่หน้ากลาง'}</label>
                     </td>
                   </tr>
                 ))}
@@ -484,14 +512,14 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
               {busy === 'check' ? 'กำลังตรวจ…' : 'ตรวจกับ SHIPME'}
             </button>
             <button type="button" className="button primary" disabled={!canPush} onClick={() => confirmDialog.current?.showModal()}>
-              {busy === 'push' ? 'กำลังส่ง…' : isEdit ? `ส่งการแก้ไข → ${destNames} (${pushCount})` : `ส่ง → ${destNames}${pushCount ? ` (${pushCount} BL)` : ''}`}
+              {busy === 'push' ? 'กำลังส่ง…' : `ส่งเข้าหน้าแพลนกลาง${pushCount ? ` (${pushCount} BL)` : ''}`}
             </button>
             {checked?.summary && !checked.committed ? (
               <span className="tr-summary">SHIPME: ใหม่ {checked.summary.new} · อัปเดต {checked.summary.update}
                 {checked.summary.error ? ` · ผิดพลาด ${checked.summary.error}` : ''}
                 {checked.summary.noShipping ? ` · ยังไม่มีชิปปิ้งประจำท่า ${checked.summary.noShipping}` : ''}</span>
             ) : !checked && rowsToSend ? <span className="tr-summary">แก้ตารางแล้วต้องกดตรวจใหม่ก่อนส่ง</span>
-              : !pushCount && Object.keys(states).length ? <span className="tr-summary">ทุกแถวส่งแล้ว ไม่มีอะไรเปลี่ยน</span> : null}
+              : !pushCount && Object.keys(states).length ? <span className="tr-summary">ทุกแถวอยู่ในหน้าแพลนกลางแล้ว ไม่มีอะไรเปลี่ยน</span> : null}
           </div>
         </>
       ) : null}
@@ -545,7 +573,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
           <b>ยืนยัน</b>
           <button type="button" className="popover-close" aria-label="ปิด" onClick={() => confirmDialog.current?.close()}>×</button>
         </div>
-        <p className="confirm-text">{isEdit ? `ส่งการแก้ไขแพลนลากตู้ไป ${destNames} ใช่ไหม` : `ส่งแพลนลากตู้ ${pushCount} BL ไป ${destNames} ใช่ไหม`}</p>
+        <p className="confirm-text">ส่งแพลนลากตู้ {pushCount} BL เข้าหน้าแพลนกลางใช่ไหม</p>
         <ul className="tr-confirm-list">
           {plan.add.length ? <li>{ACTION_ICON.add} {plan.add.length}: {plan.add.slice(0, 10).map((r) => r.bl).join(', ')}{plan.add.length > 10 ? ' …' : ''}</li> : null}
           {plan.edit.length ? <li>{ACTION_ICON.edit} {plan.edit.length}: {plan.edit.slice(0, 10).map((r) => {
@@ -556,14 +584,15 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
             const st = states[keyOf(r.bl)];
             return `${r.bl} ${st && st.kind === 'move' ? `${dm(st.sent.transportDate)} → ` : ''}${dm(r.transportDate)}`;
           }).join(' · ')}</li> : null}
+          {plan.back.length ? <li>↩️ กลับมาอยู่ในชีต {plan.back.length}: {plan.back.slice(0, 10).map((r) => r.bl).join(', ')}</li> : null}
           {plan.remove.length ? <li>{ACTION_ICON.remove} {plan.remove.length}: {plan.remove.slice(0, 10).join(', ')}</li> : null}
         </ul>
-        <p className="confirm-detail">ไฟล์งาน {bySource(sendableRows) || '-'} · บันทึกเป็น 1 รอบที่ KOLA แล้วไปรอที่ {destNames} — แพลนปลายทางเปลี่ยนเมื่อปลายทางกด &quot;รับทราบ&quot;
-          {ttnReady ? ' (งานที่ ERP TTN เป็นงานทดสอบ ป้าย "ทดสอบ")' : ''} · แจ้งเตือนเป็น Web push ของหน้ากลางแพลนลากตู้ · ย้ายวันใช้ระบบเลื่อนวันของ SHIPME (ค่าใช้จ่ายไม่หาย) ·
-          BL ที่ลดและ SHIPME กรอกค่าใช้จ่ายไว้แล้ว ทีม SHIPME เป็นคนยืนยันตอนรับทราบ · แถวที่ผิดพลาดไม่ถูกส่ง</p>
+        <p className="confirm-detail">ไฟล์งาน {bySource(sendableRows) || '-'} · BL ใหม่เข้าเป็น <b>Waiting</b> · BL ที่ Confirmed แล้วเป็น <b>แก้ไขรอคอนเฟิร์ม</b> —
+          ยังไม่ส่ง {destNames} จนกว่าจะกด Confirm ที่หน้าแพลนกลาง · BL ที่ลดออก: ยัง Waiting ลบเลย / Confirmed แล้วติดป้ายไว้ให้ไปกด Request Cancellation ที่หน้ากลาง ·
+          แจ้งเตือนเป็น Web push ของหน้ากลาง · แถวที่ผิดพลาดไม่ถูกส่ง</p>
         <div className="dialog-actions">
           <button type="button" className="button" onClick={() => confirmDialog.current?.close()}>ยกเลิก</button>
-          <button type="button" className="button primary" onClick={() => void run(true)}>{isEdit ? 'ส่งการแก้ไข' : 'ส่ง'}</button>
+          <button type="button" className="button primary" onClick={() => void run(true)}>ส่งเข้าหน้าแพลนกลาง</button>
         </div>
       </dialog>
     </div>

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { boardDays, boardKey, isBoardKey } from '../src/lib/transport-request/board';
+import { boardDays, boardKey, boardPath, isBoardKey } from '../src/lib/transport-request/board';
 import type { SentRow } from '../src/lib/transport-request/sent';
 
 /**
@@ -55,5 +55,7 @@ assert.equal(isBoardKey(key, 'x'.repeat(40)), true);
 assert.equal(isBoardKey(key.slice(0, 23) + (key.endsWith('0') ? '1' : '0'), 'x'.repeat(40)), false);
 assert.equal(isBoardKey('', 'x'.repeat(40)), false);
 assert.equal(isBoardKey(key, ''), false, 'ไม่มี secret = เปิดไม่ได้');
+assert.equal(boardPath('x'.repeat(40)), `/tr/plan/${key}`, 'ลิงก์ในเว็บเดียวกัน (ไม่มีโดเมน)');
+assert.equal(boardPath('short'), '', 'secret สั้น = ไม่มีลิงก์');
 
 console.log('transport-board: PASS');
