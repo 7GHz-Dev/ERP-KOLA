@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import {
-  changeLineText, compareRow, duplicateBlDates, fieldText, goneRows, markDuplicates, planChanges, sentDrift, sheetCustomerText, weightText,
+  compareRow, duplicateBlDates, fieldText, goneRows, markDuplicates, planChanges, sentDrift, sheetCustomerText, weightText,
   type SentRow,
 } from '../src/lib/transport-request/sent';
 
@@ -106,39 +106,6 @@ assert.equal(dup.moves.length, 0, 'BL หลายวันในรอบเด
   assert.deepEqual(filled.kind === 'edit' && filled.fields, { weightKg: ['', '25400'] }, 'เติมน้ำหนักภายหลัง = แก้');
 }
 
-// ---- ข้อความ LINE ----
-const LINK = 'https://erp-kola.vercel.app/tr/TRB-ABC';
-const text = changeLineText(planned.changes, { at: new Date('2026-12-02T07:05:00Z'), by: 'MAY', link: LINK });
-for (const want of [
-  '🚚 แพลนลากตู้ KOLA — อัปเดต', 'ส่งโดย MAY · 2/12/2026 14:05',
-  '🟢 งานใหม่ 1 BL (2 ตู้)', '1) AE TRADING — AMP0000001', '2 ตู้ · ท่า C3 · MSFZ',
-  '✏️ แก้ไข 1 BL', 'ท่า C3 → KERRY',
-  '📅 เลื่อนวันลาก 1 BL', 'จาก 2/12 → 3/12',
-  '❌ ยกเลิก 1 BL', '1) AE TRADING — AMP0000005 (เดิมลาก 2/12)',
-  `📋 ตารางสำหรับคัดลอกลงชีต:\n${LINK}`,
-]) {
-  assert.ok(text.includes(want), `ข้อความ LINE ต้องมี "${want}"\n${text}`);
-}
-assert.ok(!text.includes('วันลากตู้:'), 'หลายวันในชุดเดียว — บอกวันที่ในแต่ละรายการแทนหัวข้อ');
-assert.ok(text.includes('2 ตู้ · ท่า C3 · MSFZ · ลาก 2/12'), `หลายวัน — แต่ละรายการบอกวันลาก\n${text}`);
-const oneDay = changeLineText(planChanges([preview({ bl: 'AMP0000009' })], new Map(), []).changes, { at: new Date(), by: 'MAY' });
-assert.ok(oneDay.includes('วันลากตู้: 2/12'), `วันเดียวทั้งชุด = บอกในหัวข้อ\n${oneDay}`);
-assert.ok(!oneDay.includes('📋'), 'ไม่มีลิงก์ = ไม่มีบรรทัดตาราง');
-const many = planChanges(Array.from({ length: 45 }, (_, i) => preview({ line: i + 1, bl: `AMP${String(i).padStart(7, '0')}` })), new Map(), []);
-assert.ok(changeLineText(many.changes, { at: new Date(), by: 'MAY' }).includes('…และอีก 5 รายการ'));
-assert.equal(changeLineText([], { at: new Date(), by: 'MAY' }), '', 'ไม่มีอะไรเปลี่ยน = ไม่ส่ง LINE');
-const test = changeLineText(planned.changes, { at: new Date(), by: 'ADMIN', link: LINK, test: true });
-assert.ok(test.startsWith('🧪 ทดสอบส่งข้อความ — ไม่ใช่แพลนจริง ไม่ต้องดำเนินการ\n🚚 แพลนลากตู้ KOLA — อัปเดต'), `ข้อความทดสอบมีหัวบอกชัด\n${test}`);
-assert.ok(!text.includes('🧪'), 'ข้อความจริงไม่มีหัวทดสอบ');
-const waitingText = changeLineText(planned.changes, { at: new Date(), by: 'MAY', link: LINK, waiting: ['ERP SHIPME', 'ERP TTN'] });
-assert.ok(waitingText.includes('⏳ รอกด "รับทราบ" ที่ ERP SHIPME · ERP TTN เพื่อปรับแพลนตามนี้'), `บอกว่ารอปลายทางรับทราบ\n${waitingText}`);
-assert.ok(!text.includes('⏳'), 'ไม่มีปลายทางรอรับทราบ = ไม่มีบรรทัดนี้');
-const BOARD = 'https://erp-kola.vercel.app/tr/plan/abc';
-const withBoard = changeLineText(planned.changes, { at: new Date(), by: 'MAY', link: LINK, board: BOARD });
-assert.ok(withBoard.endsWith(`📋 แพลนรวมล่าสุด แยกรายวัน (กดรีเฟรชแล้วคัดลอก):\n${BOARD}\n📄 เฉพาะรายการชุดนี้:\n${LINK}`), `ลิงก์แพลนรวมก่อนลิงก์ชุดนี้\n${withBoard}`);
-const oneBoard = changeLineText(planChanges([preview({ bl: 'AMP0000009' })], new Map(), []).changes, { at: new Date(), by: 'MAY', board: BOARD });
-assert.ok(oneBoard.endsWith(`${BOARD}#d-2026-12-02`), `วันเดียว = ลิงก์ไปที่วันนั้น\n${oneBoard}`);
-
 // ---------- KOLA เป็นหลัก: งานแก้ BL / ตู้หลังส่ง (sync.ts) ----------
 {
   const s0 = { bl: 'KG1042026-75147-2(AMP0571960)', blKey: 'KG1042026751472AMP0571960', containers: ['TCNU3120746'], quantity: 1 };
@@ -152,9 +119,7 @@ assert.ok(oneBoard.endsWith(`${BOARD}#d-2026-12-02`), `วันเดียว 
   assert.equal(box?.bl, s0.bl);
   const q = sentDrift({ ...s0, quantity: 3 }, { blNo: s0.bl, containers: ['TCNU3120746'] });
   assert.equal(q, null, 'ตู้เหมือนเดิม จำนวนตู้จากชีตไม่ถูกแก้');
-  const line = changeLineText([{ action: 'edit', blKey: 'X', bl: d!.bl, source: 'MAESOT FREEZONE', transportDate: '2026-12-05', fromDate: '',
-    fields: d!.fields, boxes: 1, customer: 'GILANI', port: 'C3' }], { at: new Date(), by: 'FAH' });
-  assert.ok(line.includes('เลข BL KG1042026-75147-2(AMP0571960) → KG1042026-75147-2(AMP0571960A1)'), line);
+  assert.equal(fieldText('bl', d!.fields.bl as [string, string]), 'เลข BL KG1042026-75147-2(AMP0571960) → KG1042026-75147-2(AMP0571960A1)');
 }
 
 console.log('transport-sent: PASS');

@@ -175,19 +175,11 @@ export function planChanges(merged: TrPreviewRow[], sent: Map<string, SentRow>, 
   return out;
 }
 
-// ---------------- ข้อความ LINE ----------------
+// ---------------- ข้อความสั้นของช่องที่แก้ (หน้าเมนู · หน้ากลาง · Web push) ----------------
 
-const MAX_LINES = 40;
 const SRC_SHORT: Record<string, string> = { 'MAESOT FREEZONE': 'MSFZ', TRANSIT: 'TRANSIT' };
 /** yyyy-mm-dd → d/m */
 export const dm = (iso: string) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}` : '-');
-
-/** เวลาไทย d/m/yyyy HH:mm */
-function bangkokStamp(at: Date) {
-  const t = new Date(at.getTime() + 7 * 3600_000);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${t.getUTCDate()}/${t.getUTCMonth() + 1}/${t.getUTCFullYear()} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}`;
-}
 
 /** ช่องที่แก้ในรูปข้อความสั้น — ตู้บอกจำนวน + ตู้ที่เพิ่ม/ออก · วันที่เป็น d/m */
 export function fieldText(k: string, [before, after]: [string, string]): string {
@@ -200,58 +192,4 @@ export function fieldText(k: string, [before, after]: [string, string]): string 
   const show = (v: string) => (k === 'transportDate' || k === 'eta' ? dm(v)
     : k === 'weightKg' && v ? Number(v).toLocaleString('en-US') : SRC_SHORT[v] ?? (v || '-'));
   return `${FIELD_LABEL[k] ?? k} ${show(before)} → ${show(after)}`;
-}
-
-/** "AE TRADING — AMP0571774" · ไม่มีชิปเปอร์ = BL อย่างเดียว */
-const who = (c: Change) => (c.customer ? `${c.customer} — ${c.bl}` : c.bl);
-
-/** รายการละ 2 บรรทัด: ใคร / BL แล้วรายละเอียด · showDate = ชุดนี้มีหลายวันลาก บอกวันในแต่ละรายการ */
-function itemLines(c: Change, n: number, showDate: boolean): string[] {
-  const src = SRC_SHORT[c.source] ?? c.source;
-  const date = showDate ? `ลาก ${dm(c.transportDate)}` : '';
-  if (c.action === 'remove') return [`${n}) ${who(c)} (เดิมลาก ${dm(c.transportDate)})`];
-  let detail: string[];
-  if (c.action === 'add') detail = [`${c.boxes} ตู้`, c.port ? `ท่า ${c.port}` : '', src, date];
-  else {
-    const fields = Object.entries(c.fields).filter(([k]) => k !== 'transportDate').map(([k, v]) => fieldText(k, v));
-    detail = c.action === 'move' ? [`จาก ${dm(c.fromDate)} → ${dm(c.transportDate)}`, ...fields] : [...fields, date];
-  }
-  return [`${n}) ${who(c)}`, `    ${detail.filter(Boolean).join(' · ')}`];
-}
-
-const SECTIONS: [Change['action'], string][] = [['add', '🟢 งานใหม่'], ['edit', '✏️ แก้ไข'], ['move', '📅 เลื่อนวันลาก'], ['remove', '❌ ยกเลิก']];
-
-/**
- * 1 ข้อความต่อการส่ง 1 ครั้ง · ไม่มีอะไรเปลี่ยน = '' (ไม่ส่ง) · รายการเกิน 40 ตัดท้าย
- * หัวข้อบอกวันลากเมื่อทั้งชุดเป็นวันเดียว · link = หน้าตารางคัดลอกลงชีตของชุดนี้ (/tr/<batchId>)
- * board = หน้าแพลนรวมรายวัน (/tr/plan/<key>) — วันเดียวทั้งชุดลิงก์ไปที่วันนั้น
- * test = ปุ่มทดสอบส่งของ ADMIN — มีหัวบอกว่าไม่ใช่แพลนจริง
- * waiting = ปลายทางที่ได้รับรอบนี้แล้ว รอกดรับทราบ (แพลนปลายทางเปลี่ยนเมื่อกดรับทราบ)
- */
-export function changeLineText(changes: Change[],
-  meta: { at: Date; by: string; link?: string; board?: string; test?: boolean; waiting?: string[] }): string {
-  if (!changes.length) return '';
-  const dates = [...new Set(changes.map((c) => c.transportDate))];
-  const lines = ['🚚 แพลนลากตู้ KOLA — อัปเดต', `ส่งโดย ${meta.by} · ${bangkokStamp(meta.at)}`];
-  if (meta.test) lines.unshift('🧪 ทดสอบส่งข้อความ — ไม่ใช่แพลนจริง ไม่ต้องดำเนินการ');
-  if (dates.length === 1) lines.push(`วันลากตู้: ${dm(dates[0])}`);
-  if (meta.waiting?.length) lines.push(`⏳ รอกด "รับทราบ" ที่ ${meta.waiting.join(' · ')} เพื่อปรับแพลนตามนี้`);
-  let shown = 0;
-  for (const [action, label] of SECTIONS) {
-    const list = changes.filter((c) => c.action === action);
-    if (!list.length) continue;
-    const boxes = action === 'add' ? ` (${list.reduce((n, c) => n + (c.boxes || 0), 0)} ตู้)` : '';
-    lines.push('', `${label} ${list.length} BL${boxes}`);
-    list.forEach((c, i) => {
-      if (shown >= MAX_LINES) return;
-      lines.push(...itemLines(c, i + 1, dates.length > 1));
-      shown += 1;
-    });
-  }
-  if (changes.length > shown) lines.push(`…และอีก ${changes.length - shown} รายการ (ดูในตาราง)`);
-  if (meta.board) {
-    lines.push('', `📋 แพลนรวมล่าสุด แยกรายวัน (กดรีเฟรชแล้วคัดลอก):\n${meta.board}${dates.length === 1 ? `#d-${dates[0]}` : ''}`);
-    if (meta.link) lines.push(`📄 เฉพาะรายการชุดนี้:\n${meta.link}`);
-  } else if (meta.link) lines.push('', `📋 ตารางสำหรับคัดลอกลงชีต:\n${meta.link}`);
-  return lines.join('\n');
 }

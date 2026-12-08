@@ -101,13 +101,27 @@ export async function deliverQueued(): Promise<void> {
   await Promise.all([shipmeConfigured() ? run('shipme') : null, ttnConfigured() ? run('ttn') : null]);
 }
 
-/** ถามปลายทางว่ารอบที่ "รอรับทราบ" ถูกรับทราบแล้วหรือยัง แล้วจำผลไว้ (ใคร · เมื่อไร · สรุปสิ่งที่ปลายทางปรับ) */
-export async function refreshAcks(): Promise<void> {
+type OpLite = Acked['ops'][number];
+function opsLite(json: string): OpLite[] {
+  let ops: unknown = [];
+  try { ops = JSON.parse(json); } catch { ops = []; }
+  return (Array.isArray(ops) ? ops : []).map((o) => ({
+    action: String(o?.action ?? ''), bl: String(o?.bl ?? ''), transportDate: String(o?.transportDate ?? ''),
+  }));
+}
+
+/**
+ * ถามปลายทางว่ารอบที่ "รอรับทราบ" ถูกรับทราบแล้วหรือยัง แล้วจำผลไว้ (ใคร · เมื่อไร · สรุปสิ่งที่ปลายทางปรับ)
+ * คืนเฉพาะรอบที่การเรียกครั้งนี้เปลี่ยนจาก pending เป็น acked (update มีเงื่อนไข … returning) —
+ * สองคำขอพร้อมกันได้ผลแค่คำขอเดียว จึงใช้แจ้งเตือน Web push ได้โดยไม่ซ้ำ
+ */
+export async function refreshAcks(): Promise<Acked[]> {
   const [shipme, ttn] = await Promise.all([
     db.select({ id: transportRounds.batchId }).from(transportRounds).where(eq(transportRounds.shipmeState, 'pending')).limit(200),
     db.select({ id: transportRounds.batchId }).from(transportRounds).where(eq(transportRounds.ttnState, 'pending')).limit(200),
   ]);
   const when = (v: string | null | undefined) => { const d = v ? new Date(v) : null; return d && !Number.isNaN(d.getTime()) ? d : new Date(); };
+  const out: Acked[] = [];
   await Promise.all([
     (async () => {
       if (!shipme.length || !shipmeConfigured()) return;
@@ -116,10 +130,11 @@ export async function refreshAcks(): Promise<void> {
       if (!res.ok) return;
       for (const s of res.rounds ?? []) {
         if (s.status !== 'acked') continue;
-        await db.update(transportRounds).set({
-          shipmeState: 'acked', shipmeAckedAt: when(s.ackedAt), shipmeAckedBy: String(s.ackedBy ?? '').slice(0, 80),
-          shipmeDetail: String(s.summary ?? '').slice(0, 300),
-        }).where(and(eq(transportRounds.batchId, s.id), eq(transportRounds.shipmeState, 'pending')));
+        const by = String(s.ackedBy ?? '').slice(0, 80), detail = String(s.summary ?? '').slice(0, 300);
+        const hit = await db.update(transportRounds).set({ shipmeState: 'acked', shipmeAckedAt: when(s.ackedAt), shipmeAckedBy: by, shipmeDetail: detail })
+          .where(and(eq(transportRounds.batchId, s.id), eq(transportRounds.shipmeState, 'pending')))
+          .returning({ batchId: transportRounds.batchId, ops: transportRounds.shipmeOps });
+        for (const h of hit) out.push({ batchId: h.batchId, dest: 'shipme', by, detail, ops: opsLite(h.ops) });
       }
     })(),
     (async () => {
@@ -128,11 +143,13 @@ export async function refreshAcks(): Promise<void> {
       if (!res.ok) return;
       for (const s of res.data ?? []) {
         if (s.status !== 'acked') continue;
-        await db.update(transportRounds).set({
-          ttnState: 'acked', ttnAckedAt: when(s.acked_at), ttnAckedBy: String(s.acked_by ?? '').slice(0, 80),
-          ttnDetail: String(s.summary ?? '').slice(0, 300),
-        }).where(and(eq(transportRounds.batchId, s.id), eq(transportRounds.ttnState, 'pending')));
+        const by = String(s.acked_by ?? '').slice(0, 80), detail = String(s.summary ?? '').slice(0, 300);
+        const hit = await db.update(transportRounds).set({ ttnState: 'acked', ttnAckedAt: when(s.acked_at), ttnAckedBy: by, ttnDetail: detail })
+          .where(and(eq(transportRounds.batchId, s.id), eq(transportRounds.ttnState, 'pending')))
+          .returning({ batchId: transportRounds.batchId, ops: transportRounds.ttnOps });
+        for (const h of hit) out.push({ batchId: h.batchId, dest: 'ttn', by, detail, ops: opsLite(h.ops) });
       }
     })(),
   ]);
+  return out;
 }

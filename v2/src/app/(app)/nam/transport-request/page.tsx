@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
  * (ชั่วคราว ระหว่างที่ KOLA ยังส่งแพลนเองไม่ได้) · KOLA เก็บรอบการส่ง ปลายทางกดรับทราบแล้วแพลนจึงเปลี่ยน · สเปก: docs/SHIPME-TRANSPORT-REQUEST.md
  */
 export default async function HeadTransportRequestPage() {
-  const user = await requireUserReady(['NAMKANG']);
+  await requireUserReady(['NAMKANG']);
   return (
     <>
       <div className="page-head">
@@ -32,7 +32,7 @@ export default async function HeadTransportRequestPage() {
           </p>
         ) : null}
       </div>
-      <TransportRequestImport shipmeReady={shipmeConfigured()} ttnReady={ttnConfigured()} aiReady={aiConfigured()} isAdmin={user.role === 'ADMIN'} />
+      <TransportRequestImport shipmeReady={shipmeConfigured()} ttnReady={ttnConfigured()} aiReady={aiConfigured()} />
     </>
   );
 }

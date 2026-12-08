@@ -103,39 +103,6 @@ export async function setActiveLineAccount(id: string) {
     .onConflictDoUpdate({ target: [masterRecords.type, masterRecords.code], set: { value: id, updatedAt: new Date() } });
 }
 
-/*
- * OA แจ้งตารางขนส่ง (Transport Request → SHIPME) — แยกจาก OA แจ้งแลก DO เพราะโควต้าคิดต่อ channel
- * ใช้ Group ID ของการ์ด OA นั้น (กลุ่ม "แจ้งเตือนแพลนลากตู้") · เลือกตัวที่ใช้ได้ที่หน้าการใช้งานและค่าใช้จ่าย
- */
-export const TRANSPORT_LINE_SETTING = { type: 'lineSetting', code: 'transportAccount' } as const;
-
-/** OA ที่ใช้แจ้งตารางขนส่ง — ตามที่เลือกไว้ · ยังไม่เลือก = ตัวที่ชื่อมี TrnRq ถ้ามีตัวเดียว */
-export async function transportLineAccountId(): Promise<string | null> {
-  const [row] = await db.select({ value: masterRecords.value }).from(masterRecords)
-    .where(and(eq(masterRecords.type, TRANSPORT_LINE_SETTING.type), eq(masterRecords.code, TRANSPORT_LINE_SETTING.code))).limit(1);
-  if (row?.value) return row.value;
-  const named = (await lineAccounts()).filter((a) => /TrnRq/i.test(a.name));
-  return named.length === 1 ? named[0].id : null;
-}
-
-/** token + Group ID ของ OA แจ้งตารางขนส่ง — ไม่ครบ = null (ไม่ส่ง LINE) · ไม่ throw */
-export async function transportLineTarget(): Promise<LineTarget | null> {
-  try {
-    const id = await transportLineAccountId();
-    if (!id) return null;
-    const account = (await lineAccounts()).find((a) => a.id === id);
-    return account?.token && account.groupId ? { token: account.token, groupId: account.groupId } : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function setTransportLineAccountId(id: string) {
-  await db.insert(masterRecords)
-    .values({ id: 'SET-LINE-TRANSPORT', type: TRANSPORT_LINE_SETTING.type, code: TRANSPORT_LINE_SETTING.code, name: 'LINE OA ที่ใช้แจ้งตารางขนส่ง (SHIPME)', value: id })
-    .onConflictDoUpdate({ target: [masterRecords.type, masterRecords.code], set: { value: id, updatedAt: new Date() } });
-}
-
 /** Channel secret ทุกตัว — webhook รับ event จาก OA ไหนก็ได้ที่เพิ่มไว้ (ใช้หา Group ID ของ OA ใหม่) */
 export async function lineWebhookSecrets(): Promise<Array<{ id: string; secret: string }>> {
   const env = process.env.LINE_CHANNEL_SECRET ? [{ id: ENV_LINE_ACCOUNT, secret: process.env.LINE_CHANNEL_SECRET }] : [];

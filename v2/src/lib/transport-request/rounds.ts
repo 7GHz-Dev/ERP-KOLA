@@ -22,6 +22,8 @@ type OpBase = {
   fields: FieldDiff; customer: string; boxes: number;
   /** เลข BL เดิม เมื่องาน KOLA แก้เลข BL หลังส่ง — ปลายทางเปลี่ยนเลข BL ของงานเดิมก่อนแล้วจึงปรับค่า */
   prevBl?: string;
+  /** เหตุผลขอยกเลิก (เฉพาะรายการ remove จากปุ่ม Request Cancellation ที่หน้ากลาง) — ปลายทางแสดงให้คนกดรับทราบเห็น */
+  reason?: string;
 };
 /** แถวแบบเดียวกับที่ kolaTransportPush รับ (ตู้คั่นด้วย ,) */
 export type ShipmeRow = {
@@ -76,6 +78,22 @@ export function ttnOps(changes: Change[], rowsOf: (c: Change) => TtnOp['rows'], 
     ops.push({ ...base(c), test, rows });
   }
   return { ops, skipped };
+}
+
+/**
+ * แถว TTN ของรอบการส่งจากหน้ากลาง (ผู้ใช้กำหนด 8 ธ.ค. 69: TTN ได้ทุกอย่าง ยกเว้นสถานะ DO / E-OFFICE)
+ *   ตัด do_status ออก · ปลายทางที่แถวรู้แน่แล้ว (งาน MSFZ = MSFZ เสมอ) คงไว้ นอกนั้นใช้ "ท่าส่งออก" ของชีต
+ */
+export function ttnRoundRow<T extends Record<string, unknown>>(row: T, destination: string | null | undefined): Omit<T, 'do_status'> & { destination: unknown } {
+  const { do_status: _do, ...rest } = row as T & { do_status?: unknown };
+  const own = typeof rest.destination === 'string' ? rest.destination.trim() : '';
+  return { ...rest, destination: own || (destination ?? '').replace(/\s+/g, ' ').trim() || null };
+}
+
+/** ใส่เหตุผลขอยกเลิกในรายการ "ลด" ของรอบ (ไม่เกิน 200 ตัวอักษร) · ไม่มีเหตุผล = คืนรายการเดิม */
+export function withReason<T extends { action: Change['action']; reason?: string }>(ops: T[], reason: string | undefined): T[] {
+  const why = (reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  return why ? ops.map((o) => (o.action === 'remove' ? { ...o, reason: why } : o)) : ops;
 }
 
 // ---------------- สถานะที่ปลายทาง ----------------

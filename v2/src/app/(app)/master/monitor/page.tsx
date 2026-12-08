@@ -5,8 +5,8 @@ import { ConfirmSubmit } from '@/components/Interactions';
 import { masterCounts } from '@/lib/queries/master';
 import { aiUsage, assistantDetail, type LineQuota } from '@/lib/queries/usage';
 import { ASSISTANT_ACTION } from '@/lib/usage-log';
-import { lineAccountsOverview, transportLineAccountId, type LineAccountView } from '@/lib/line-accounts';
-import { addLineAccount, removeLineAccount, selectLineAccount, setLineGroup, setTransportLineAccount, testLineAccount } from '@/lib/actions/line';
+import { lineAccountsOverview, type LineAccountView } from '@/lib/line-accounts';
+import { addLineAccount, removeLineAccount, selectLineAccount, setLineGroup, testLineAccount } from '@/lib/actions/line';
 import { formatDate, formatDateTime } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
@@ -59,7 +59,7 @@ export default async function MonitorPage() {
           </section>
 
           {/* ---------- LINE ---------- */}
-          <LineSection accounts={line} webhookUrl={webhookUrl} transportId={await transportLineAccountId().catch(() => null)} />
+          <LineSection accounts={line} webhookUrl={webhookUrl} />
 
           {/* ---------- AI ---------- */}
           <section className="monitor-card">
@@ -213,7 +213,7 @@ function LineQuotaFigures({ quota }: { quota: LineQuota }) {
   );
 }
 
-function LineAccountCard({ a, transportId }: { a: LineAccountView; transportId: string | null }) {
+function LineAccountCard({ a }: { a: LineAccountView }) {
   const name = a.bot.ok ? a.bot.name : a.name;
   const ready = a.bot.ok && a.group.ok;
   return (
@@ -223,7 +223,6 @@ function LineAccountCard({ a, transportId }: { a: LineAccountView; transportId: 
         {a.bot.ok ? <small>{a.bot.basicId}</small> : a.basicId ? <small>{a.basicId}</small> : null}
         {a.fromEnv ? <span className="badge neutral">ตั้งใน Vercel</span> : null}
         {a.active ? <span className="badge approved">ใช้ส่งแจ้งเตือนอยู่</span> : null}
-        {a.id === transportId ? <span className="badge approved">แจ้งตารางขนส่ง (SHIPME)</span> : null}
       </div>
 
       {a.bot.ok ? <LineQuotaFigures quota={a.quota} /> : <p className="monitor-note bad">{a.bot.error}</p>}
@@ -255,16 +254,6 @@ function LineAccountCard({ a, transportId }: { a: LineAccountView; transportId: 
             <button className="button tiny primary" type="submit" disabled={!ready}
               title={ready ? undefined : 'ต้องใช้ token ได้และ bot อยู่ในกลุ่มปลายทางก่อน'}>
               ใช้ OA นี้ส่งแจ้งเตือน
-            </button>
-          </form>
-        ) : null}
-        {/* OA แจ้งตารางขนส่ง (Transport Request → SHIPME) — แยกจากการเลือก OA แจ้งแลก DO ข้างบน */}
-        {a.id !== transportId && !a.fromEnv ? (
-          <form action={setTransportLineAccount}>
-            <input type="hidden" name="id" value={a.id} />
-            <button className="button tiny" type="submit" disabled={!ready}
-              title={ready ? 'ส่งแจ้งการส่ง / แก้ไขตารางขนส่ง SHIPME เข้ากลุ่มของ OA นี้' : 'ต้องใช้ token ได้และ bot อยู่ในกลุ่มปลายทางก่อน'}>
-              ใช้แจ้งตารางขนส่ง
             </button>
           </form>
         ) : null}
@@ -302,7 +291,7 @@ function LineAccountCard({ a, transportId }: { a: LineAccountView; transportId: 
  * LINE OA ที่ใช้แจ้งเตือนแลก DO — เห็นโควต้าทุกตัวแล้วกดเลือกตัวที่ใช้ส่ง
  * โควต้าตัวที่ใช้อยู่หมด ก็สลับไปตัวที่ยังเหลือได้ทันที ไม่ต้องแก้ Vercel แล้ว deploy ใหม่
  */
-function LineSection({ accounts, webhookUrl, transportId }: { accounts: LineAccountView[]; webhookUrl: string; transportId: string | null }) {
+function LineSection({ accounts, webhookUrl }: { accounts: LineAccountView[]; webhookUrl: string }) {
   const activeGroup = accounts.find((a) => a.active)?.groupId ?? '';
   return (
     <section className="monitor-card">
@@ -315,7 +304,7 @@ function LineSection({ accounts, webhookUrl, transportId }: { accounts: LineAcco
 
       {accounts.length ? (
         <div className="line-oas">
-          {accounts.map((a) => <LineAccountCard key={a.id} a={a} transportId={transportId} />)}
+          {accounts.map((a) => <LineAccountCard key={a.id} a={a} />)}
         </div>
       ) : (
         <p className="monitor-note">ยังไม่มี LINE OA — ระบบใช้งานได้ปกติ แค่ไม่มีการแจ้งเตือนเข้ากลุ่ม</p>

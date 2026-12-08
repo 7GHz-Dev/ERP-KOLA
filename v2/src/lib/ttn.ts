@@ -25,7 +25,7 @@ type Row = {
   shipper: string | null; shipline: string | null; vessel: string | null; voyage: string | null; eta: string | null;
   eta_official: boolean; dem_days: number; det_days: number; combined: boolean; terminal: string | null;
   job_type: string | null; job_type_short: string | null; do_exchanged_at: string | null; do_pay_amount: string | null;
-  do_claimed_at: string | null; bl_containers: number; haul_date: string;
+  do_claimed_at: string | null; bl_containers: number; haul_date: string; product: string | null; pod: string | null;
 };
 
 export type TtnRow = Record<string, string | number | boolean | null>;
@@ -51,11 +51,13 @@ export async function ttnRows(containerIds: string[], testDate?: string): Promis
            j.do_exchanged_at::text as do_exchanged_at, j.do_pay_amount::text as do_pay_amount,
            j.do_claimed_at::text as do_claimed_at,
            (select count(*)::int from containers x where x.job_id = j.id) as bl_containers,
+           j.product, pod.name as pod,
            ${haulDate} as haul_date
       from ${from}
       left join master_records shipper on shipper.id = j.shipper_id
       left join master_records terminal on terminal.id = j.terminal_id
       left join master_records jt on jt.id = j.job_type_id
+      left join master_records pod on pod.id = j.port_id
      where ${idCol} in (${sql.join(containerIds.map((id) => sql`${id}`), sql`, `)})
   `);
   return rows.map((r) => {
@@ -84,6 +86,9 @@ export async function ttnRows(containerIds: string[], testDate?: string): Promis
       // Last DET date: ปกติ = วันลาก + DET − 1 · Combine = ETA + DET − 1
       return_due_date: detUntil({ eta: r.eta, detDays: Number(r.det_days) || 0, combined: Boolean(r.combined) }, r.haul_date),
       bl_containers: Number(r.bl_containers) || null,
+      // ชนิดสินค้า / PORT OF DISCHARGE ของงาน KOLA (หน้ากลางแพลนลากตู้ 8 ธ.ค. 69) — TTN ใช้แทนค่าคงที่ Used car / LCH เมื่อมีค่า
+      product: r.product?.trim() || null,
+      pod: r.pod?.trim() || null,
     };
   }).filter((r) => r.container_no);
 }

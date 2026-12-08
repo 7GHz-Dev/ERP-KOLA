@@ -17,7 +17,7 @@ const BY = 'ZZHUB-TEST';
 
 async function main() {
   const { db } = await import('../src/db');
-  const { shipmeTransportChanges, shipmeTransportSent, transportRounds } = await import('../src/db/schema');
+  const { planHubState, shipmeTransportChanges, shipmeTransportSent, transportRounds } = await import('../src/db/schema');
   const { cancelChanges, confirmChanges, planIntake, planJobDrift } = await import('../src/lib/transport-request/hub');
   const store = await import('../src/lib/transport-request/hub-store');
   const { recordChanges, StaleStatusError } = await import('../src/lib/transport-request/sent-store');
@@ -126,6 +126,24 @@ async function main() {
     assert.equal((await store.hubFrom('2026-12-11')).some((r) => r.blKey.startsWith('ZZHUB')), false);
     await store.applyIntake(planIntake([row('ZZHUBB', { transportDate: '2026-12-12' })], await store.hubByKeys(['ZZHUBB']), []), BY);
     assert.deepEqual((await store.hubFrom('2026-12-11')).filter((r) => r.blKey.startsWith('ZZHUB')).map((r) => r.blKey), ['ZZHUBB']);
+
+    // ---- syncRounds: ในช่วงเว้นระยะไม่ทำอะไร · พ้นช่วง = BL ที่ขอยกเลิกและปลายทางไม่มีรายการค้างถูกลบออก ----
+    {
+      const { syncRounds } = await import('../src/lib/transport-request/hub-sync');
+      await store.applyIntake(planIntake([row('ZZHUBE')], new Map(), []), BY);
+      await confirm('ZZHUBE');
+      const cc = cancelChanges([...(await store.hubByKeys(['ZZHUBE'])).values()]);
+      await recordChanges(cc.changes, [], BY, undefined, { reason: 'ทดสอบ' });
+      assert.equal((await get('ZZHUBE'))?.status, 'cancel_requested');
+      await db.update(planHubState).set({ syncedAt: new Date() }).where(eq(planHubState.id, 1));
+      await syncRounds({ minSeconds: 600 });
+      assert.equal((await get('ZZHUBE'))?.status, 'cancel_requested', 'เพิ่งตามไป = ข้าม');
+      await db.update(planHubState).set({ syncedAt: new Date(0) }).where(eq(planHubState.id, 1));
+      await syncRounds({ minSeconds: 600 });
+      assert.equal(await get('ZZHUBE'), undefined, 'พ้นช่วงเว้นระยะ = ตามและลบ BL ที่ยกเลิกครบ');
+      const [st] = await db.select().from(planHubState).where(eq(planHubState.id, 1));
+      assert.ok(Date.now() - st.syncedAt.getTime() < 60_000, 'จำเวลาที่ตามล่าสุด');
+    }
 
     console.log('plan-hub (db): PASS');
   } finally {

@@ -1,19 +1,17 @@
 'use server';
 
-import { appOrigin } from '@/lib/app-origin';
-import { requireActiveSession, requireUser } from '@/lib/auth';
-import { transportLineTarget } from '@/lib/line-accounts';
-import { pushToLine } from '@/lib/line-notify';
+import { requireUser } from '@/lib/auth';
 import { shipmeCall } from '@/lib/shipme-client';
 import { aiConfigured, readTransportImage } from '@/lib/transport-request/ai-read';
 import { jobsByBlKeys, jobsByDeclarationNos } from '@/lib/transport-request/jobs';
-import { boardUrl, sendRound, type RoundSent } from '@/lib/transport-request/round-send';
-import { deliverQueued, refreshAcks, roundStatuses, waitingByBl } from '@/lib/transport-request/round-store';
+import { syncRounds } from '@/lib/transport-request/hub-sync';
+import { sendRound, type RoundSent } from '@/lib/transport-request/round-send';
+import { roundStatuses, waitingByBl } from '@/lib/transport-request/round-store';
 import type { Dest, RoundStatus } from '@/lib/transport-request/rounds';
 import {
-  changeLineText, compareRow, goneRows, markDuplicates, planChanges, type Change, type Gone, type RowState, type SentRow,
+  compareRow, goneRows, markDuplicates, planChanges, type Gone, type RowState, type SentRow,
 } from '@/lib/transport-request/sent';
-import { historyBatches, latestBatch, sentByKeys, sentOnDate, type HistoryBatch } from '@/lib/transport-request/sent-store';
+import { historyBatches, sentByKeys, sentOnDate, type HistoryBatch } from '@/lib/transport-request/sent-store';
 import { syncSentJobs } from '@/lib/transport-request/sync';
 import { bangkokDate, QUICK_DAYS, readSheetTab, SHEETS } from '@/lib/transport-request/sheet';
 import {
@@ -199,7 +197,6 @@ const MIGRATE_HINT = 'ถ้าเพิ่งอัปเดตระบบ ใ
  *   2) บันทึกรอบที่ KOLA (สำเนา + ประวัติ + รายการของแต่ละปลายทาง) — บันทึกไม่ได้ = ไม่มีอะไรถูกส่ง
  *   3) ส่งรอบไป "รอ" ที่ปลายทาง — แพลนปลายทางเปลี่ยนเมื่อคนปลายทางกด "รับทราบ" (งานที่ TTN ยังเป็นงานทดสอบ KTEST-)
  *      ส่งไม่ถึง = รอบค้างไว้ ระบบส่งใหม่ให้เองทุกครั้งที่เปิดหน้านี้ / ดูประวัติ
- *   4) แจ้งกลุ่ม LINE "แจ้งเตือนแพลนลากตู้" + ลิงก์ตารางคัดลอก /tr/<batchId> (แจ้งไม่ได้ไม่ทำให้การส่งล้ม)
  */
 export async function pushTransport(input: TrRow[], opts: { remove?: string[] } = {}) {
   const user = await allowed();
@@ -213,7 +210,7 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[] } 
   let sent: Map<string, SentRow>;
   try { sent = await sentByKeys(allKeys); } catch { return fail(`อ่านสำเนาแพลนที่ส่งไปแล้วไม่ได้ — ยังไม่ได้ส่ง · ${MIGRATE_HINT}`); }
   const planned = planChanges(merged, sent, removeKeys);
-  let done: RoundSent = { batchId: '', status: null, notes: [], line: 'skipped' };
+  let done: RoundSent = { batchId: '', status: null, notes: [] };
   if (planned.changes.length) {
     try {
       done = await sendRound(planned.changes, merged, user.displayName);
@@ -223,27 +220,9 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[] } 
   }
   const [after, waiting] = await Promise.all([safeSentByKeys(allKeys), waitingByBl().catch(() => ({} as Record<string, Dest[]>))]);
   return {
-    ok: true as const, rows: merged, states: statesOf(merged, after), applied: planned.changes, line: done.line,
+    ok: true as const, rows: merged, states: statesOf(merged, after), applied: planned.changes,
     removed: planned.removes.map((r) => r.blKey), batchId: done.batchId, round: done.status, notes: done.notes, waiting,
   };
-}
-
-/**
- * ADMIN — ทดสอบส่งข้อความ LINE แจ้งเตือนแพลนลากตู้ (รูปแบบจริง + หัว "ทดสอบ") เข้ากลุ่มเดียวกับการส่งจริง
- * ใช้รายการของชุดที่ส่งล่าสุด ลิงก์ตารางจึงเปิดได้จริง · ไม่เรียก SHIPME ไม่บันทึกประวัติ
- */
-export async function testTransportLine(): Promise<{ ok: true; text: string } | Fail> {
-  try { await requireActiveSession(['ADMIN']); } catch { return fail('เฉพาะ ADMIN'); }
-  const target = await transportLineTarget().catch(() => null);
-  if (!target) return fail('ยังไม่ได้ตั้ง OA แจ้งตารางขนส่ง (หน้า /master/monitor)');
-  const last = await latestBatch().catch(() => null);
-  const changes: Change[] = last?.changes.length ? last.changes : [{
-    action: 'add', blKey: 'TEST0000001', bl: 'TEST0000001', source: 'MAESOT FREEZONE', transportDate: new Date().toISOString().slice(0, 10),
-    fromDate: '', fields: {}, boxes: 2, customer: 'ตัวอย่าง', port: 'C3',
-  }];
-  const text = changeLineText(changes, { at: new Date(), by: 'ADMIN', link: last ? `${appOrigin()}/tr/${last.batchId}` : '', board: boardUrl(), test: true });
-  const res = await pushToLine(text, target).catch(() => ({ ok: false, error: 'เชื่อมต่อ LINE ไม่ได้' }));
-  return res.ok ? { ok: true, text } : fail(`ส่ง LINE ไม่สำเร็จ${'error' in res && res.error ? ` (${res.error})` : ''}`);
 }
 
 /**
@@ -256,8 +235,7 @@ export async function transportHistory(date?: string): Promise<
 > {
   if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const d = date ? toIsoDate(date) : '';
-  await deliverQueued().catch(() => undefined);
-  await refreshAcks().catch(() => undefined);
+  await syncRounds();
   try {
     const batches = await historyBatches(d || null);
     const [rounds, waiting] = await Promise.all([

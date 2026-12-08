@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
-import { concerns, destText, rowFinder, SHIPME_FIELDS, shipmeOps, TTN_FIELDS, ttnOps } from '../src/lib/transport-request/rounds';
+import { concerns, destText, rowFinder, SHIPME_FIELDS, shipmeOps, TTN_FIELDS, ttnOps, ttnRoundRow, withReason } from '../src/lib/transport-request/rounds';
 import { planChanges, type Change, type SentRow } from '../src/lib/transport-request/sent';
 
 /**
@@ -96,6 +96,21 @@ assert.deepEqual([st('none'), st('queued'), st('failed'), st('pending'), st('ack
   };
   assert.equal(concerns(destOnly, TTN_FIELDS), true);
   assert.equal(concerns(destOnly, SHIPME_FIELDS), false);
+}
+
+// ---- แถว TTN ของรอบการส่ง: ไม่ส่งสถานะ DO · ปลายทางจากชีต (ท่าส่งออก) ใส่เมื่อแถวยังไม่มี ----
+assert.deepEqual(ttnRoundRow({ container_no: 'A', do_status: 'x', destination: null }, 'ท่า 18 แม่สอด'), { container_no: 'A', destination: 'ท่า 18 แม่สอด' });
+assert.deepEqual(ttnRoundRow({ container_no: 'A', destination: 'MSFZ' }, 'ท่า 18 แม่สอด'), { container_no: 'A', destination: 'MSFZ' }, 'MSFZ ชนะเสมอ');
+assert.deepEqual(ttnRoundRow({ container_no: 'A', destination: null }, undefined), { container_no: 'A', destination: null });
+assert.deepEqual(ttnRoundRow({ container_no: 'A' }, '  '), { container_no: 'A', destination: null });
+
+// ---- เหตุผลขอยกเลิกติดไปกับรายการ "ลด" เท่านั้น (ปลายทางแสดงให้คนกดรับทราบเห็น) ----
+{
+  const mk = (action: Change['action']): Change => ({ action, blKey: 'AMP0000001', bl: 'AMP0000001', source: 'TRANSIT', transportDate: '2026-12-08', fromDate: '', fields: {}, boxes: 2 });
+  const ops = shipmeOps([mk('remove'), mk('add')], () => row({ line: 1, bl: 'AMP0000001' }));
+  assert.deepEqual(withReason(ops, ' ลูกค้าเลื่อน ').map((o) => o.reason), ['ลูกค้าเลื่อน', undefined]);
+  assert.deepEqual(withReason(ops, '  ').map((o) => 'reason' in o), [false, false], 'ไม่มีเหตุผล = ไม่ใส่ช่อง');
+  assert.equal(withReason(ops, 'ก'.repeat(300))[0].reason?.length, 200);
 }
 
 console.log('transport-rounds: PASS');

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, testTransportLine, transportHistory, type SheetDay } from '@/lib/actions/transport-request';
+import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, transportHistory, type SheetDay } from '@/lib/actions/transport-request';
 import { keyOf, parsePastedSheet, sourceOf, TR_SOURCES, type TrPreviewRow, type TrRow } from '@/lib/transport-request/parse';
 import { DEST_LABEL, destText, type Dest, type RoundStatus } from '@/lib/transport-request/rounds';
 import { dm, fieldText, type Change, type Gone, type RowState } from '@/lib/transport-request/sent';
@@ -16,7 +16,7 @@ import type { HistoryBatch } from '@/lib/transport-request/sent-store';
  *
  * KOLA เป็นหลัก: ทุกแถวเทียบกับแพลนที่ KOLA ส่งไปล่าสุด (ยังไม่ส่ง / ส่งแล้ว / มีแก้ / ย้ายวัน) · BL ที่หายจากชีต = ลดออกจากแพลนให้เอง
  * กดส่ง 1 ครั้ง = 1 รอบ (เพิ่ม · แก้ · ย้ายวัน · ลด) เก็บที่ KOLA → ไปรอที่ SHIPME + TTN → ปลายทางกด "รับทราบ" แพลนจึงเปลี่ยนตาม KOLA
- * + แจ้งกลุ่ม LINE "แจ้งเตือนแพลนลากตู้" · สถานะรับทราบของแต่ละรอบดูได้ในประวัติ
+ * แจ้งเตือนเป็น Web push ของหน้ากลางแพลนลากตู้ (ไม่แจ้ง LINE แล้ว) · สถานะรับทราบของแต่ละรอบดูได้ในประวัติ
  */
 type ShipmeLine = { line: number; status: 'new' | 'update' | 'error'; error: string; warning: string; shipping: string };
 type Checked = {
@@ -83,29 +83,8 @@ function StatusCell({ st, waiting }: { st: RowState | undefined; waiting?: Dest[
 }
 const renumber = (rows: TrRow[]) => rows.map((r, i) => ({ ...r, line: i + 1 }));
 
-/** ADMIN — ทดสอบส่งข้อความ LINE แจ้งเตือนแพลนลากตู้ (หัว "ทดสอบ" · รายการของชุดที่ส่งล่าสุด) */
-function TestLineButton() {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-  async function send() {
-    if (!window.confirm('ส่งข้อความทดสอบเข้ากลุ่ม LINE แจ้งเตือนแพลนลากตู้ (กลุ่มจริง)?\nข้อความมีหัว "ทดสอบ — ไม่ใช่แพลนจริง" · ใช้รายการของการส่งล่าสุด')) return;
-    setBusy(true); setResult(null);
-    const res = await testTransportLine().catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้' }));
-    setBusy(false);
-    setResult(res.ok ? { ok: true, text: res.text } : { ok: false, text: res.detail });
-  }
-  return (
-    <div className="tr-test-line">
-      <button type="button" className="button tiny" onClick={send} disabled={busy}>{busy ? 'กำลังส่ง…' : '🧪 ทดสอบส่งข้อความ LINE (ADMIN)'}</button>
-      {result ? result.ok
-        ? <details open><summary className="drawer-note">ส่งข้อความทดสอบเข้ากลุ่มแล้ว — ข้อความที่ส่ง</summary><pre className="tr-line-preview">{result.text}</pre></details>
-        : <p className="drawer-note warn" role="alert">{result.text}</p> : null}
-    </div>
-  );
-}
-
-export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady, isAdmin = false }:
-  { shipmeReady: boolean; ttnReady?: boolean; aiReady: boolean; isAdmin?: boolean }) {
+export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady }:
+  { shipmeReady: boolean; ttnReady?: boolean; aiReady: boolean }) {
   const [mode, setMode] = useState<'sheet' | 'image' | 'paste'>('sheet');
   /** วันที่ TRANSPORT ที่ดึงจากชีตล่าสุด + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน */
   const [sheetDate, setSheetDate] = useState('');
@@ -277,13 +256,11 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady,
     const count = (a: Change['action']) => done.applied.filter((c) => c.action === a).length;
     const summary = (['add', 'edit', 'move', 'remove'] as const).filter((a) => count(a)).map((a) => `${ACTION_ICON[a]} ${count(a)}`).join(' · ');
     const dest = done.round ? DESTS.filter((d) => done.round![d].state !== 'none').map((d) => `${DEST_LABEL[d]}: ${destText(done.round![d])}`).join(' · ') : '';
-    const lineText = !done.applied.length ? '' : done.line === 'ok' ? ' · แจ้งกลุ่ม LINE แล้ว'
-      : done.line === 'failed' ? ' · ⚠ แจ้ง LINE ไม่สำเร็จ' : ' · ยังไม่ได้ตั้ง OA แจ้งตารางขนส่ง (ไม่ได้แจ้ง LINE)';
     const warn = done.notes.length ? ` · ⚠ ${done.notes.join(' · ')}` : '';
     setMessage({
-      tone: warn || done.line === 'failed' ? 'warn' : 'ok',
+      tone: warn ? 'warn' : 'ok',
       text: done.applied.length
-        ? `บันทึกรอบการส่งแล้ว · ${summary}${dest ? ` · ${dest}` : ''} — แพลนปลายทางจะเปลี่ยนเมื่อปลายทางกด "รับทราบ"${lineText}${warn}`
+        ? `บันทึกรอบการส่งแล้ว · ${summary}${dest ? ` · ${dest}` : ''} — แพลนปลายทางจะเปลี่ยนเมื่อปลายทางกด "รับทราบ"${warn}`
         : `ไม่มีอะไรเปลี่ยนจากที่ส่งไปแล้ว${warn}`,
       link: done.batchId ? `/tr/${done.batchId}` : undefined,
     });
@@ -527,7 +504,6 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady,
           </button>
           <span className="tr-hint">แพลนที่ SHIPME / TTN เปลี่ยนเมื่อปลายทางกด &quot;รับทราบ&quot; — รอบที่ส่งไม่ถึงระบบส่งใหม่ให้เองทุกครั้งที่เปิดหน้านี้</span>
         </div>
-        {isAdmin ? <TestLineButton /> : null}
         {history === null ? <p className="tr-muted">กำลังโหลด…</p> : !history.length ? <p className="tr-muted">ยังไม่มีประวัติ</p> : (
           <div className="tr-history-list">
             {history.map((b) => {
@@ -536,7 +512,6 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady,
                 <details key={b.batchId}>
                   <summary>
                     <b>{sentWhen(b.at)}</b> · {b.by} · {(['add', 'edit', 'move', 'remove'] as const).filter((a) => n(a)).map((a) => `${ACTION_ICON[a]} ${n(a)}`).join(' · ')}
-                    {' · '}LINE {b.lineOk === true ? '✓' : b.lineOk === false ? '✗' : '—'}
                     {' · '}<a href={`/tr/${b.batchId}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>ตาราง</a>
                     {' · '}<RoundBadges round={rounds[b.batchId]} />
                   </summary>
@@ -584,7 +559,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady,
           {plan.remove.length ? <li>{ACTION_ICON.remove} {plan.remove.length}: {plan.remove.slice(0, 10).join(', ')}</li> : null}
         </ul>
         <p className="confirm-detail">ไฟล์งาน {bySource(sendableRows) || '-'} · บันทึกเป็น 1 รอบที่ KOLA แล้วไปรอที่ {destNames} — แพลนปลายทางเปลี่ยนเมื่อปลายทางกด &quot;รับทราบ&quot;
-          {ttnReady ? ' (งานที่ ERP TTN เป็นงานทดสอบ ป้าย "ทดสอบ")' : ''} · แจ้งกลุ่ม LINE &quot;แจ้งเตือนแพลนลากตู้&quot; · ย้ายวันใช้ระบบเลื่อนวันของ SHIPME (ค่าใช้จ่ายไม่หาย) ·
+          {ttnReady ? ' (งานที่ ERP TTN เป็นงานทดสอบ ป้าย "ทดสอบ")' : ''} · แจ้งเตือนเป็น Web push ของหน้ากลางแพลนลากตู้ · ย้ายวันใช้ระบบเลื่อนวันของ SHIPME (ค่าใช้จ่ายไม่หาย) ·
           BL ที่ลดและ SHIPME กรอกค่าใช้จ่ายไว้แล้ว ทีม SHIPME เป็นคนยืนยันตอนรับทราบ · แถวที่ผิดพลาดไม่ถูกส่ง</p>
         <div className="dialog-actions">
           <button type="button" className="button" onClick={() => confirmDialog.current?.close()}>ยกเลิก</button>

@@ -108,12 +108,7 @@ export async function recordChanges(changes: Change[], merged: TrPreviewRow[], b
   return batchId;
 }
 
-export async function markLine(batchId: string, ok: boolean | null) {
-  if (!batchId) return;
-  await db.update(shipmeTransportChanges).set({ lineOk: ok }).where(eq(shipmeTransportChanges.batchId, batchId));
-}
-
-export type HistoryBatch = { batchId: string; at: string; by: string; lineOk: boolean | null; changes: Change[] };
+export type HistoryBatch = { batchId: string; at: string; by: string; changes: Change[] };
 
 /** ประวัติล่าสุดก่อน เป็นชุดตามการกดส่ง · date = เฉพาะชุดที่แตะวันนั้น (วันใหม่หรือวันเดิมของการย้าย) */
 export async function historyBatches(date: string | null, limit = 50): Promise<HistoryBatch[]> {
@@ -128,7 +123,7 @@ export async function historyBatches(date: string | null, limit = 50): Promise<H
   for (const r of rows) {
     let fields: FieldDiff = {};
     try { fields = JSON.parse(r.fields); } catch { fields = {}; }
-    const b = out.get(r.batchId) ?? { batchId: r.batchId, at: r.at.toISOString(), by: r.by, lineOk: r.lineOk, changes: [] };
+    const b = out.get(r.batchId) ?? { batchId: r.batchId, at: r.at.toISOString(), by: r.by, changes: [] };
     b.changes.push({
       action: r.action as Change['action'], blKey: keyOf(r.bl), bl: r.bl, source: r.source, transportDate: r.transportDate,
       fromDate: r.fromDate, fields, boxes: 0,
@@ -138,7 +133,7 @@ export async function historyBatches(date: string | null, limit = 50): Promise<H
   return ids.map((id) => out.get(id)!).filter(Boolean);
 }
 
-/** ลิงก์ตารางคัดลอกเปิดได้กี่วันหลังส่ง — ลิงก์อยู่ในกลุ่ม LINE เปิดได้โดยไม่ต้องล็อกอิน */
+/** ลิงก์ตารางคัดลอกเปิดได้กี่วันหลังส่ง — เปิดได้โดยไม่ต้องล็อกอิน */
 export const COPY_LINK_DAYS = 30;
 
 export type BatchCopy = {
@@ -176,31 +171,6 @@ export async function batchCopy(batchId: string): Promise<BatchCopy | null> {
     for (const r of rows) if (r.w != null && Number.isFinite(Number(r.w))) out.weights.set(r.id, Number(r.w));
   }
   return out;
-}
-
-/**
- * ชุดที่ส่งล่าสุด + ชิปเปอร์ / ท่า / จำนวนตู้จากสำเนาปัจจุบัน — ใช้กับปุ่มทดสอบส่งข้อความ LINE ของ ADMIN
- * (ประวัติไม่ได้เก็บชิปเปอร์ / ท่า) · ยังไม่เคยส่ง = null
- */
-export async function latestBatch(): Promise<{ batchId: string; changes: Change[] } | null> {
-  const [last] = await db.select({ batchId: shipmeTransportChanges.batchId }).from(shipmeTransportChanges)
-    .orderBy(desc(shipmeTransportChanges.at)).limit(1);
-  if (!last) return null;
-  const rows = await db.select().from(shipmeTransportChanges).where(eq(shipmeTransportChanges.batchId, last.batchId))
-    .orderBy(shipmeTransportChanges.at, shipmeTransportChanges.id);
-  const current = await sentByKeys(rows.map((r) => r.bl));
-  return {
-    batchId: last.batchId,
-    changes: rows.map((r) => {
-      let fields: FieldDiff = {};
-      try { fields = JSON.parse(r.fields); } catch { fields = {}; }
-      const s = current.get(keyOf(r.bl));
-      return {
-        action: r.action as Change['action'], blKey: keyOf(r.bl), bl: r.bl, source: r.source, transportDate: r.transportDate,
-        fromDate: r.fromDate, fields, boxes: s ? s.containers.length || s.quantity : 0, customer: s?.customer ?? '', port: s?.port ?? '',
-      };
-    }),
-  };
 }
 
 /** น้ำหนักรวมของงาน KOLA (jobs.gross_weight) — jobId → kg */
