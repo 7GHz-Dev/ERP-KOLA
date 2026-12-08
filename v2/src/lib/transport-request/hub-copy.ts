@@ -56,12 +56,13 @@ export function hubHtml(items: HubItem[], view: HubView, withHeader: boolean): s
 
 /**
  * "คัดลอก (ต่อท้ายชีต)" ของแต่ละวัน — 6 คอลัมน์ของชีต SHIPME (Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสาร · น้ำหนักจริง · เลขท่าเรือ)
- * ตู้ละแถว ไม่มีหัวตาราง · น้ำหนักตามเอกสาร = น้ำหนักรวมของ BL ใส่ซ้ำทุกตู้ (แบบเดียวกับหน้า /tr/<ชุดที่ส่ง>) · น้ำหนักจริงเว้นว่าง
+ * ตู้ละแถว ไม่มีหัวตาราง · น้ำหนักตามเอกสาร = น้ำหนักรวมของ BL เฉลี่ยตามจำนวนตู้ในชุด (perBoxKg — ผู้ใช้กำหนด 8 ธ.ค. 69
+ *   ต่างจากหน้า /tr/<ชุดที่ส่ง> ที่ใส่น้ำหนักรวมซ้ำทุกตู้) · BL ที่ยังไม่มีเลขตู้ = 1 แถว น้ำหนักรวมทั้ง BL · น้ำหนักจริงเว้นว่าง
  * BL ที่ขอยกเลิกอยู่ไม่ต่อท้ายชีต (กำลังจะถูกเอาออกจากแพลน)
  */
 export function hubAppendRows(items: HubItem[]): CopyRow[] {
   return items.filter((i) => i.status !== 'cancel_requested').flatMap((i) => {
-    const base = { customer: i.shipper, bl: i.bl, docWeight: i.weightKg, port: i.port };
+    const base = { customer: i.shipper, bl: i.bl, docWeight: perBoxKg(i.weightKg, i.containers.length), port: i.port };
     return (i.containers.length ? i.containers : ['']).map((container) => ({ ...base, container }));
   });
 }

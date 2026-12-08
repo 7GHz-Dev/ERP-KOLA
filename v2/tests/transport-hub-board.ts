@@ -194,13 +194,20 @@ for (const bad of ['', '#', '#d-2026-13-40', '#d-20261209', '#x-2026-12-09', '#d
     hub('cancel_requested', { blKey: 'X1', bl: 'X1' }),
   ], jobs, new Map(), '2026-12-09')[0].items;
   const rows = hubAppendRows(items);
-  // BL ที่ขอยกเลิกอยู่ไม่ต่อท้ายชีต · น้ำหนักตามเอกสาร = น้ำหนักรวมของ BL ใส่ซ้ำทุกตู้ · BL ที่ยังไม่มีเลขตู้ = 1 แถว
+  // BL ที่ขอยกเลิกอยู่ไม่ต่อท้ายชีต · BL ที่ยังไม่มีเลขตู้ = 1 แถว
+  // น้ำหนักตามเอกสาร = น้ำหนักรวมของ BL เฉลี่ยตามจำนวนตู้ในชุด (ผู้ใช้กำหนด 8 ธ.ค. 69 — เท่ากับมุมมองรายตู้): 40180 / 3 = 13393
   assert.deepEqual(rows.map((r) => [r.bl, r.container, r.docWeight, r.port, r.customer]), [
     ['W1', '', null, 'A0', '=EVIL'],
-    ['C1', 'AAAU1000001', 40180, 'A0', 'ABC CO.'], ['C1', 'AAAU1000002', 40180, 'A0', 'ABC CO.'], ['C1', 'AAAU1000003', 40180, 'A0', 'ABC CO.'],
+    ['C1', 'AAAU1000001', 13393, 'A0', 'ABC CO.'], ['C1', 'AAAU1000002', 13393, 'A0', 'ABC CO.'], ['C1', 'AAAU1000003', 13393, 'A0', 'ABC CO.'],
   ]);
   assert.equal(hubAppendTsv(items).split('\n').length, 4);
-  assert.equal(hubAppendTsv(items).split('\n')[1], 'ABC CO.\tC1\tAAAU1000001\t40180\t\tA0');
+  assert.equal(hubAppendTsv(items).split('\n')[1], 'ABC CO.\tC1\tAAAU1000001\t13393\t\tA0');
+  // ตู้เดียว = น้ำหนักรวม · ยังไม่มีเลขตู้ (แถวเดียวแทนทั้ง BL) = น้ำหนักรวมทั้ง BL
+  const more = hubDays([
+    hub('confirmed', { blKey: 'S1', bl: 'S1', containers: ['AAAU1000009'], quantity: 1, weightKg: '24000' }),
+    hub('confirmed', { blKey: 'N1', bl: 'N1', containers: [], quantity: 2, weightKg: '30001' }),
+  ], jobs, new Map(), '2026-12-09')[0].items;
+  assert.deepEqual(hubAppendRows(more).map((r) => [r.bl, r.container, r.docWeight]), [['N1', '', 30001], ['S1', 'AAAU1000009', 24000]]);   // hubDays เรียงตามเลข BL
   assert.equal(hubAppendTsv(items).split('\n')[0].split('\t')[0], "'=EVIL");   // กันสูตรในชีต
   assert.equal(hubAppendTsv(items).split('\n').every((l) => l.split('\t').length === 6), true);
   assert.equal(hubAppendHtml(items).match(/<tr>/g)?.length, 4);

@@ -182,7 +182,7 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
           'text/html': new Blob([hubAppendHtml(items)], { type: 'text/html' }),
         })]);
       } else await navigator.clipboard.writeText(text);
-      setCopied({ date, text: `คัดลอก ${n} แถว (ต่อท้ายชีต: Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสาร · น้ำหนักจริง · เลขท่าเรือ) แล้ว — ไปวางต่อท้ายชีตได้เลย${tail}` });
+      setCopied({ date, text: `คัดลอก ${n} แถว (ต่อท้ายชีต: Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสารเฉลี่ยต่อตู้ · น้ำหนักจริง · เลขท่าเรือ) แล้ว — ไปวางต่อท้ายชีตได้เลย${tail}` });
     } catch {
       setManual(text);
       setCopied({ date, text: `คัดลอกอัตโนมัติไม่ได้ — เลือกข้อความในกล่องด้านล่างแล้วคัดลอกเอง (${n} แถว)${tail}` });
@@ -273,7 +273,7 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
                     <button type="button" className="trc-btn" onClick={() => setOpen((cur) => toggle(cur, withBoxes, false))}>หุบทั้งหมด</button>
                   </> : null}
                   <button type="button" className="trc-btn primary" onClick={() => void copyAppend(d.date, items)}
-                    title="6 คอลัมน์ของชีต SHIPME ตู้ละแถว ไม่มีหัวตาราง: Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสาร · น้ำหนักจริง · เลขท่าเรือ">📋 คัดลอก (ต่อท้ายชีต)</button>
+                    title="6 คอลัมน์ของชีต SHIPME ตู้ละแถว ไม่มีหัวตาราง: Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสาร (เฉลี่ยตามจำนวนตู้ในชุด) · น้ำหนักจริง · เลขท่าเรือ">📋 คัดลอก (ต่อท้ายชีต)</button>
                   <button type="button" className="trc-btn" onClick={() => void copy(d.date, items, false)} title="ทั้ง 16 คอลัมน์ตามที่เห็นในตาราง">คัดลอกตาราง</button>
                   <button type="button" className="trc-btn" onClick={() => void copy(d.date, items, true)}>คัดลอกตารางพร้อมหัว</button>
                 </div>
