@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { rowValues, type HubRow, type HubStatus, type PendingEdit } from '../src/lib/transport-request/hub';
-import { hubDays, statusText, type JobInfo } from '../src/lib/transport-request/hub-board';
+import { hubActionKeys, hubDays, hubMatch, statusText, type JobInfo } from '../src/lib/transport-request/hub-board';
 import { HUB_HEADERS, hubCells, hubHtml, hubTsv, perBoxKg } from '../src/lib/transport-request/hub-copy';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import type { DestState, RoundStatus } from '../src/lib/transport-request/rounds';
@@ -135,6 +135,23 @@ assert.equal(hubTsv([a], 'box', false).split('\n').length, 3);
 }
 function hub2html() {
   return hubDays([hub('waiting', { customer: 'A & B <CO>' })], jobs, new Map(), '2026-12-09')[0].items[0];
+}
+
+// ---- ตัวกรอง + ค้นหา (BL / เลขตู้ / ชิปเปอร์ / PIC) ----
+assert.equal(hubMatch(a, 'all', ''), true);
+assert.deepEqual([hubMatch(a, 'confirmed', ''), hubMatch(a, 'waiting', ''), hubMatch(b, 'waiting', '')], [true, false, true]);
+assert.deepEqual(['amp1', 'AMP-1', 'aaau 1000002', 'abc co', 'aom', '  '].map((q) => hubMatch(a, 'all', q)), [true, true, true, true, true, true]);
+assert.deepEqual(['TRN2', 'BBBU', 'zzz'].map((q) => hubMatch(a, 'all', q)), [false, false, false]);
+assert.equal(hubMatch(a, 'waiting', 'amp1'), false, 'ต้องผ่านทั้งตัวกรองและคำค้น');
+
+// ---- ปุ่มของ Head Officer: Confirm ได้ = Waiting / Confirmed ที่มีแก้ไขรอ · ลบได้ = Waiting · ขอยกเลิกได้ = Confirmed ----
+{
+  const items = hubDays([
+    hub('waiting', { blKey: 'W1', bl: 'W1' }), hub('confirmed', { blKey: 'C1', bl: 'C1' }),
+    pend(hub('confirmed', { blKey: 'C2', bl: 'C2' }), { port: 'B4' }, { port: ['A0', 'B4'] }), hub('cancel_requested', { blKey: 'X1', bl: 'X1' }),
+  ], jobs, new Map(), '2026-12-09')[0].items;
+  assert.deepEqual(hubActionKeys(items), { confirm: ['C2', 'W1'], remove: ['W1'], cancel: ['C1', 'C2'] });
+  assert.deepEqual(hubActionKeys([]), { confirm: [], remove: [], cancel: [] });
 }
 
 console.log('transport-hub-board: PASS');

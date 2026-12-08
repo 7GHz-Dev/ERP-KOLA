@@ -1,4 +1,5 @@
 import { STATUS_LABEL, type HubRow, type HubStatus } from './hub';
+import { keyOf } from './parse';
 import type { Dest, DestStatus, RoundStatus } from './rounds';
 import { dm, fieldText } from './sent';
 
@@ -130,4 +131,28 @@ export function statusText(i: HubItem): string {
     i.missing ? 'ไม่อยู่ในชีตแล้ว' : '',
     i.status === 'cancel_requested' && i.cancelReason.trim() ? `เหตุผล: ${i.cancelReason.trim()}` : '',
   ].filter(Boolean).join(' · ');
+}
+
+export type HubFilter = 'all' | HubStatus;
+
+/** ตัวกรองสถานะ + คำค้น (BL / เลขตู้ ไม่สนขีด-เว้นวรรค · ชิปเปอร์ / PIC ไม่สนตัวเล็กใหญ่) */
+export function hubMatch(i: HubItem, filter: HubFilter, q: string): boolean {
+  if (filter !== 'all' && i.status !== filter) return false;
+  const text = q.trim().toLowerCase();
+  if (!text) return true;
+  const key = keyOf(text);
+  if (key && (keyOf(i.bl).includes(key) || i.blKey.includes(key) || i.containers.some((c) => c.includes(key)))) return true;
+  return i.shipper.toLowerCase().includes(text) || i.pic.toLowerCase().includes(text);
+}
+
+/**
+ * BL ที่แต่ละปุ่มของ Head Officer ทำได้ (คีย์ของแถว) — ตรงกับกติกาใน hub.ts (confirmChanges / cancelChanges) และ hub-store.deleteWaiting
+ *   Confirm: Waiting + Confirmed ที่มีการแก้ไขรอ · ลบ: Waiting · ขอยกเลิก: Confirmed
+ */
+export function hubActionKeys(items: HubItem[]): { confirm: string[]; remove: string[]; cancel: string[] } {
+  return {
+    confirm: items.filter((i) => i.status === 'waiting' || (i.status === 'confirmed' && i.pending.length > 0)).map((i) => i.blKey),
+    remove: items.filter((i) => i.status === 'waiting').map((i) => i.blKey),
+    cancel: items.filter((i) => i.status === 'confirmed').map((i) => i.blKey),
+  };
 }

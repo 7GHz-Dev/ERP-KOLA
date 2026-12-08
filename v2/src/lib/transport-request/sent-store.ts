@@ -1,15 +1,14 @@
-import { and, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { jobs, shipmeTransportChanges, shipmeTransportSent, transportRounds } from '@/db/schema';
 import { newId } from '@/lib/actions/common';
-import { boardDays, type BoardDay } from './board';
 import { keyOf, type TrPreviewRow } from './parse';
 import type { ShipmeOp, TtnOp } from './rounds';
 import { sheetCustomerText, weightText, type Change, type FieldDiff, type SentRow } from './sent';
 
 /**
- * สำเนาสิ่งที่ส่งไปตารางขนส่ง SHIPME + ประวัติ (shipme_transport_sent / shipme_transport_changes)
- * เขียนเฉพาะรายการที่ SHIPME ยืนยันแล้ว (confirmedChanges) — รายการที่ล้มเหลวคงสถานะเดิมให้ส่งใหม่ได้
+ * สำเนาแพลนลากตู้ของ KOLA = แถวของหน้ากลาง (shipme_transport_sent) + ประวัติรอบการส่ง (shipme_transport_changes)
+ * ที่นี่ = การเขียนที่ไปพร้อมรอบการส่ง (Confirm / ขอยกเลิก) + ประวัติ + ตารางคัดลอกของรอบ · การป้อนเข้าหน้ากลางอยู่ที่ hub-store.ts
  */
 
 type SentDb = typeof shipmeTransportSent.$inferSelect;
@@ -171,31 +170,4 @@ export async function batchCopy(batchId: string): Promise<BatchCopy | null> {
     for (const r of rows) if (r.w != null && Number.isFinite(Number(r.w))) out.weights.set(r.id, Number(r.w));
   }
   return out;
-}
-
-/** น้ำหนักรวมของงาน KOLA (jobs.gross_weight) — jobId → kg */
-async function weightsOf(ids: (string | null)[]): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  const want = [...new Set(ids.filter((v): v is string => Boolean(v)))];
-  if (!want.length) return out;
-  const rows = await db.select({ id: jobs.id, w: jobs.grossWeight }).from(jobs).where(inArray(jobs.id, want));
-  for (const r of rows) if (r.w != null && Number.isFinite(Number(r.w))) out.set(r.id, Number(r.w));
-  return out;
-}
-
-/** หน้าแพลนรวมรายวัน (/tr/plan/<key>) — วันลากตั้งแต่ from · ค่าล่าสุดจากสำเนา + BL ที่ยกเลิก / ย้ายออกจากประวัติ */
-export async function planBoard(from: string): Promise<BoardDay[]> {
-  const sent = (await db.select().from(shipmeTransportSent).where(gte(shipmeTransportSent.transportDate, from))).map(toSent);
-  const changes = await db.select({
-    action: shipmeTransportChanges.action, bl: shipmeTransportChanges.bl, transportDate: shipmeTransportChanges.transportDate,
-    fromDate: shipmeTransportChanges.fromDate, at: shipmeTransportChanges.at, by: shipmeTransportChanges.by,
-  }).from(shipmeTransportChanges)
-    .where(or(
-      sql`${shipmeTransportChanges.action} = 'remove' and ${shipmeTransportChanges.transportDate} >= ${from}`,
-      sql`${shipmeTransportChanges.action} = 'move' and ${shipmeTransportChanges.fromDate} >= ${from}`,
-    ));
-  // BL ที่ย้ายออกไปก่อน from ต้องรู้ปลายทาง — ดึงสำเนาของ BL ในประวัติเพิ่ม
-  const extra = await sentByKeys(changes.map((c) => c.bl).filter((bl) => !sent.some((s) => s.blKey === keyOf(bl))));
-  const all = [...sent, ...extra.values()];
-  return boardDays(all, changes.map((c) => ({ ...c, at: c.at.toISOString() })), await weightsOf(sent.map((s) => s.jobId)), from);
 }

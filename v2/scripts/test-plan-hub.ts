@@ -157,6 +157,30 @@ async function main() {
       assert.deepEqual([f.dests, f.destination, f.pic, f.weightKg], [['SHIPME ⏳'], 'ท่า 18 แม่สอด', 'AOM', 40180]);
     }
 
+    // ---- ปุ่มของหน้ากลาง (hub-actions): Confirm / ลบ / Request Cancellation ----
+    {
+      const act = await import('../src/lib/transport-request/hub-actions');
+      await store.applyIntake(planIntake([row('ZZHUBG'), row('ZZHUBH', { line: 2 })], new Map(), []), BY);
+      const c1 = await act.confirmHub(['ZZHUBG', 'zz-hub-nope'], BY);
+      assert.deepEqual(c1, { ok: true, done: 1, skipped: [{ bl: 'ZZHUBNOPE', reason: 'ไม่พบในหน้ากลาง (อาจถูกลบไปแล้ว)' }], notes: [] });
+      assert.equal((await get('ZZHUBG'))?.status, 'confirmed');
+      const n = await rounds();
+      const c2 = await act.confirmHub(['ZZHUBG'], BY);
+      assert.deepEqual([c2.ok && c2.done, c2.ok && c2.skipped, await rounds()], [0, [{ bl: 'ZZHUBG', reason: 'Confirmed แล้ว ไม่มีการแก้ไขที่รอ' }], n], 'กดซ้ำไม่เกิดรอบใหม่');
+      const d1 = await act.deleteHub(['ZZHUBH', 'ZZHUBG'], BY);
+      assert.deepEqual(d1, { ok: true, done: 1, skipped: [{ bl: 'ZZHUBG', reason: 'Confirm แล้ว — ต้องกด Request Cancellation' }], notes: [] });
+      assert.equal(await get('ZZHUBH'), undefined);
+      const x1 = await act.cancelHub(['ZZHUBG'], '  ลูกค้า   เลื่อน  ', BY);
+      assert.deepEqual([x1.ok && x1.done, await rounds()], [1, n + 1]);
+      const g = await get('ZZHUBG');
+      assert.deepEqual([g?.status, g?.cancelReason], ['cancel_requested', 'ลูกค้า เลื่อน']);
+      const x2 = await act.cancelHub(['ZZHUBG'], '', BY);
+      assert.deepEqual([x2.ok && x2.done, x2.ok && x2.skipped], [0, [{ bl: 'ZZHUBG', reason: 'ขอยกเลิกไปแล้ว' }]]);
+      const c3 = await act.confirmHub(['ZZHUBG'], BY);
+      assert.deepEqual([c3.ok && c3.done, c3.ok && c3.skipped[0]?.reason], [0, 'ขอยกเลิกอยู่ — รอปลายทางยืนยัน']);
+      assert.deepEqual(await act.confirmHub([], BY), { ok: false, detail: 'ยังไม่ได้เลือก BL' });
+    }
+
     // ---- syncRounds: ในช่วงเว้นระยะไม่ทำอะไร · พ้นช่วง = BL ที่ขอยกเลิกและปลายทางไม่มีรายการค้างถูกลบออก ----
     {
       const { syncRounds } = await import('../src/lib/transport-request/hub-sync');
