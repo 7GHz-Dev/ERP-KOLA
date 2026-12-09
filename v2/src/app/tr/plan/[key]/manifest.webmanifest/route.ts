@@ -13,6 +13,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ key: st
   return NextResponse.json({
     name: 'แพลนลากตู้ KOLA', short_name: 'แพลน KOLA', start_url: `/tr/plan/${key}`, scope: '/tr/plan/', display: 'standalone',
     background_color: '#ffffff', theme_color: '#0f172a', lang: 'th',
-    icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+    icons: [
+      { src: '/truck-pwa-192.png', sizes: '192x192', type: 'image/png' },
+      { src: '/truck-pwa-512.png', sizes: '512x512', type: 'image/png' },
+    ],
   }, { headers: { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'private, max-age=3600' } });
 }

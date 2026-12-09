@@ -23,8 +23,16 @@ export async function generateMetadata({ params }: { params: Promise<{ key: stri
   const key = String((await params).key ?? '').toLowerCase();
   return {
     title: 'แพลนลากตู้ KOLA', robots: { index: false, follow: false },
+    // ไอคอนรถบรรทุกของหน้านี้ (แท็บเบราว์เซอร์ + หน้าจอโฮม) — แยกจากไอคอนหลักของ ERP KOLA
+    icons: {
+      icon: [
+        { url: '/truck-32.png', sizes: '32x32', type: 'image/png' },
+        { url: '/truck-192.png', sizes: '192x192', type: 'image/png' },
+      ],
+      apple: '/truck-apple-180.png',
+    },
     // manifest ต่อ key — iPhone / iPad ต้อง "เพิ่มไปยังหน้าจอโฮม" จึงรับ Web push ได้
-    ...(isBoardKey(key) ? { manifest: `/tr/plan/${key}/manifest.webmanifest`, appleWebApp: { capable: true, title: 'แพลน KOLA' }, icons: { apple: '/icon-192.png' } } : {}),
+    ...(isBoardKey(key) ? { manifest: `/tr/plan/${key}/manifest.webmanifest`, appleWebApp: { capable: true, title: 'แพลน KOLA' } } : {}),
   };
 }
 
