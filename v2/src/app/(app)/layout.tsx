@@ -125,6 +125,7 @@ const NAV: NavGroup[] = [
     label: 'ACCOUNT', color: '#00838f', roles: ['ACCOUNT'],
     items: [
       { href: '/account/invoice-print', label: 'พิมพ์ Invoice DO' },
+      { href: '/account/do-files', label: 'ดึง Slip ค่าแลก DO' },
       { href: '/account/total-cost', label: 'Total cost' },
     ],
   },
