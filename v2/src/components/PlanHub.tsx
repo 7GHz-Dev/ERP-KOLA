@@ -5,13 +5,14 @@ import { useRouter } from 'next/navigation';
 import { hubCancel, hubConfirm, hubDelete } from '@/lib/actions/plan-hub';
 import { STATUS_LABEL } from '@/lib/transport-request/hub';
 import { hashDay, hubActionKeys, hubDayTabs, hubMatch, statusText, type HubDay, type HubFilter, type HubItem } from '@/lib/transport-request/hub-board';
-import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, hubHtml, hubTsv, perBoxKg, type HubView } from '@/lib/transport-request/hub-copy';
+import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, perBoxKg, type HubView } from '@/lib/transport-request/hub-copy';
 
 /**
  * หน้ากลางแพลนลากตู้ KOLA — ERP KOLA / ERP SHIPME / ERP TTN ดูร่วมกัน (ผู้ใช้กำหนด 8 ธ.ค. 69)
  *   แสดงทีละวัน: ปุ่ม วันนี้ / พรุ่งนี้ / 2 วันหน้า (เปิดหน้า = พรุ่งนี้เสมอ · ลิงก์ #d-YYYY-MM-DD จากการแจ้งเตือน / เมนูส่ง เปิดที่วันนั้น) — ผู้ใช้กำหนด 8 ธ.ค. 69
- *   ดูได้ 2 แบบ: รายชุด BL (หุบ / ขยายตามจำนวนตู้ แบบแพลนงานของ SHIPME) · รายตู้ (น้ำหนักรวมเฉลี่ยตามจำนวนตู้) — คัดลอกได้ทั้งสองแบบ
- *   หัวตารางของวัน: 📋 คัดลอก (ต่อท้ายชีต) = 6 คอลัมน์ของชีต SHIPME ตู้ละแถว (ปุ่มเดียวกับหน้า /tr/<ชุดที่ส่ง>) · คัดลอกตาราง = 16 คอลัมน์ตามที่เห็น
+ *   ดูได้ 2 แบบ: รายชุด BL (หุบ / ขยายตามจำนวนตู้ แบบแพลนงานของ SHIPME) · รายตู้ (น้ำหนักรวมเฉลี่ยตามจำนวนตู้)
+ *   หัวตารางของวัน: 📋 คัดลอก (ต่อท้ายชีต) = 6 คอลัมน์ของชีต SHIPME ตู้ละแถว (ปุ่มเดียวกับหน้า /tr/<ชุดที่ส่ง>) — ปุ่มคัดลอกตาราง 16 คอลัมน์เอาออกแล้ว (ผู้ใช้กำหนด 13 ธ.ค. 69)
+ *   สีแถว: Waiting = เหลือง · Request Cancellation = แดง · Confirmed = ขาว (เลิกไฮไลต์แถวที่ส่งล่าสุด — ผู้ใช้กำหนด 13 ธ.ค. 69)
  *   สถานะ: Waiting (ให้เตรียมล่วงหน้า ยังไม่ส่งปลายทาง) · Confirmed (ส่งแพลนไป SHIPME + TTN แล้ว) · Request Cancellation (ขอให้ทั้งสองระบบยกเลิก)
  *   ปุ่ม Confirm / ลบ / ขอยกเลิก มีเฉพาะ Head Officer ของ KOLA ที่ล็อกอิน (canAct) — คนอื่นดูและคัดลอกอย่างเดียว
  * ค่าในตารางแก้ที่นี่ไม่ได้: มาจากชีต Transport Request / งาน KOLA ผ่านเมนูส่ง (การแก้ไขของ BL ที่ Confirmed แล้วขึ้นเป็น "แก้ไขรอคอนเฟิร์ม")
@@ -142,31 +143,6 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
     startRefresh(() => router.refresh());
   }
 
-  async function copy(date: string, items: HubItem[], withHeader: boolean) {
-    const text = hubTsv(items, view, withHeader);
-    const n = hubCells(items, view).length;
-    try {
-      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-        await navigator.clipboard.write([new ClipboardItem({
-          'text/plain': new Blob([text], { type: 'text/plain' }),
-          'text/html': new Blob([hubHtml(items, view, withHeader)], { type: 'text/html' }),
-        })]);
-      } else await navigator.clipboard.writeText(text);
-      setManual('');
-      setCopied({ date, text: `คัดลอกตาราง ${n} แถว (${view === 'bl' ? 'รายชุด BL' : 'รายตู้'} · 16 คอลัมน์)${withHeader ? ' พร้อมหัวตาราง' : ''}แล้ว — ไปวางในชีตได้เลย` });
-    } catch {
-      // เบราว์เซอร์ไม่ให้เขียนคลิปบอร์ด (เช่นเปิดในแอป LINE) — เลือกตารางให้ กดคัดลอกเองได้
-      const body = (document.getElementById(`t-${date}`) as HTMLTableElement | null)?.tBodies[0];
-      if (body) {
-        const range = document.createRange();
-        range.selectNodeContents(body);
-        const sel = window.getSelection();
-        sel?.removeAllRanges(); sel?.addRange(range);
-      }
-      setCopied({ date, text: 'คัดลอกอัตโนมัติไม่ได้ — เลือกตารางให้แล้ว กดค้างแล้วเลือก "คัดลอก" (หรือ Ctrl+C)' });
-    }
-  }
-
   /** 6 คอลัมน์ของชีต SHIPME ตู้ละแถว ไม่มีหัวตาราง — วางต่อท้ายชีตได้เลย */
   async function copyAppend(date: string, items: HubItem[]) {
     const text = hubAppendTsv(items);
@@ -274,8 +250,6 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
                   </> : null}
                   <button type="button" className="trc-btn primary" onClick={() => void copyAppend(d.date, items)}
                     title="6 คอลัมน์ของชีต SHIPME ตู้ละแถว ไม่มีหัวตาราง: Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสาร (เฉลี่ยตามจำนวนตู้ในชุด) · น้ำหนักจริง · เลขท่าเรือ">📋 คัดลอก (ต่อท้ายชีต)</button>
-                  <button type="button" className="trc-btn" onClick={() => void copy(d.date, items, false)} title="ทั้ง 16 คอลัมน์ตามที่เห็นในตาราง">คัดลอกตาราง</button>
-                  <button type="button" className="trc-btn" onClick={() => void copy(d.date, items, true)}>คัดลอกตารางพร้อมหัว</button>
                 </div>
                 {copied?.date === d.date ? <p className="trc-done" role="status">{copied.text}</p> : null}
                 {manual && copied?.date === d.date ? <textarea className="hub-manual" readOnly rows={6} value={manual} onFocus={(e) => e.currentTarget.select()} aria-label="ข้อความสำหรับวางต่อท้ายชีต" /> : null}
@@ -291,7 +265,7 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
                     <tbody>
                       {items.flatMap((i) => {
                         const ch = (name: string, more = '') => [more, i.changed.includes(name) ? 'chg' : ''].filter(Boolean).join(' ') || undefined;
-                        const rowClass = [i.hot ? 'hot' : '', i.status === 'cancel_requested' ? 'cancel' : ''].filter(Boolean).join(' ') || undefined;
+                        const rowClass = i.status === 'waiting' ? 'waiting' : i.status === 'cancel_requested' ? 'cancel' : undefined;
                         const pick = (first: boolean) => (canAct ? (
                           <td className="hub-pick">{first ? <input type="checkbox" checked={picked.has(i.blKey)} aria-label={`เลือก ${i.bl}`}
                             onChange={(e) => setPicked((cur) => toggle(cur, [i.blKey], e.target.checked))} /> : null}</td>

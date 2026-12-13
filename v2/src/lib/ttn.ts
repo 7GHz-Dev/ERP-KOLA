@@ -151,6 +151,15 @@ export async function sendTtnRound(round: { id: string; sent_at: string; sent_by
 
 export type TtnRoundStatus = { id: string; status: string; acked_at: string | null; acked_by: string | null; summary: string | null };
 
+/**
+ * "รับทราบและปรับแพลน" แทน Sale KOLA — กดจากการแจ้งเตือน / หน้ากลางของ KOLA (ผู้ใช้กำหนด 13 ธ.ค. 69)
+ * ids = รอบที่ KOLA เห็นว่ารอรับทราบ · by = ชื่อที่ผู้กดตั้งไว้ในเครื่อง (TTN ต่อท้าย "(หน้ากลาง KOLA)")
+ */
+export async function ttnRoundAck(ids: string[], by: string) {
+  return ttnRpc<{ done: { id: string; summary: string }[] }>('kola_round_ack_by_key', { p_ids: ids, p_by: by },
+    'ERP TTN ยังไม่มีช่องรับทราบจาก KOLA (ยังไม่ได้รัน migration kola_round_ack_by_key)');
+}
+
 /** สถานะรับทราบของรอบที่ส่งไป ERP TTN */
 export async function ttnRoundStatus(ids: string[]) {
   return ttnRpc<TtnRoundStatus[]>('kola_round_status', { p_ids: ids }, ROUND_MISSING);

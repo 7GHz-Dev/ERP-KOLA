@@ -140,6 +140,27 @@ export function menuStates(merged: TrPreviewRow[], hub: Map<string, HubRow>, ext
   return { states, hub: marks };
 }
 
+/**
+ * แท็บของเมนูส่ง Transport Request (ผู้ใช้กำหนด 13 ธ.ค. 69) — แยกตามสถานะ และเน้นเตือนชุดที่ยังไม่ Complete
+ *   unsent   ยังไม่ส่งตารางกลาง = BL ที่ยังไม่เข้าหน้ากลาง + ชีตเปลี่ยน / ย้ายวัน / กลับมาอยู่ในชีตที่ยังไม่ได้ส่ง + ที่ติ๊กลดออกแต่ยังไม่ส่ง
+ *   waiting  อยู่ในหน้ากลางแล้ว รอ Head Officer กด Confirm (Waiting / มีแก้ไขรอคอนเฟิร์ม)
+ *   complete Confirmed ไม่มีอะไรค้าง
+ *   cancel   Request Cancellation รอปลายทางยืนยัน (แท็บขึ้นเฉพาะเมื่อมี)
+ * gone = BL ที่ไม่อยู่ในชีตวันนี้แล้ว (removing = ติ๊กลดออกไว้)
+ */
+export type MenuTab = 'unsent' | 'waiting' | 'complete' | 'cancel';
+export const MENU_TAB_LABEL: Record<MenuTab, string> = {
+  unsent: 'ยังไม่ส่งตารางกลาง', waiting: 'Waiting', complete: 'Complete', cancel: 'Request Cancellation',
+};
+export function menuTab(st: RowState | undefined, mark: HubMark | undefined, gone?: { removing: boolean }): MenuTab {
+  if (mark?.status === 'cancel_requested') return 'cancel';
+  if (gone) return gone.removing && !mark?.missing ? 'unsent' : mark?.status === 'waiting' ? 'waiting' : 'complete';
+  if (!mark || !st || st.kind === 'new' || st.kind !== 'same' || mark.missing) return 'unsent';
+  return mark.status === 'waiting' || mark.pending ? 'waiting' : 'complete';
+}
+/** แถวที่ต้องเน้นเตือน: ยังไม่ Complete หรือ Confirmed แล้วแต่ไม่อยู่ในชีต (ต้องไปขอยกเลิก) */
+export const menuWarn = (tab: MenuTab, mark: HubMark | undefined) => tab !== 'complete' || Boolean(mark?.missing);
+
 const fieldsKey = (f: FieldDiff) => JSON.stringify(Object.keys(f).sort().map((k) => [k, f[k]]));
 const boxesOf = (v: { containers: string[]; quantity: number }) => v.containers.length || v.quantity;
 

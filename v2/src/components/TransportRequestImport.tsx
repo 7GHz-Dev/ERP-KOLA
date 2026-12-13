@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, transportHistory, type SheetDay } from '@/lib/actions/transport-request';
 import { keyOf, parsePastedSheet, sourceOf, TR_SOURCES, type TrPreviewRow, type TrRow } from '@/lib/transport-request/parse';
-import { STATUS_LABEL, type HubMark } from '@/lib/transport-request/hub';
+import { MENU_TAB_LABEL, STATUS_LABEL, menuTab, menuWarn, type HubMark, type MenuTab } from '@/lib/transport-request/hub';
 import { DEST_LABEL, destText, type Dest, type RoundStatus } from '@/lib/transport-request/rounds';
 import { dm, fieldText, type Change, type Gone, type RowState } from '@/lib/transport-request/sent';
 import type { HistoryBatch } from '@/lib/transport-request/sent-store';
@@ -121,6 +121,8 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
   const [rounds, setRounds] = useState<Record<string, RoundStatus>>({});
   const [waiting, setWaiting] = useState<Record<string, Dest[]>>({});
   const [checking, setChecking] = useState(false);
+  /** แท็บสถานะของตาราง (ผู้ใช้กำหนด 13 ธ.ค. 69) — กดส่งยังส่งทุกแถวที่ต้องส่ง ไม่ใช่เฉพาะแท็บที่เปิด */
+  const [tab, setTab] = useState<'all' | MenuTab>('all');
 
   // วางรูปด้วย Ctrl+V ได้ทั้งหน้า (ภาพหน้าจอจากชีตมักอยู่ในคลิปบอร์ด)
   useEffect(() => {
@@ -315,6 +317,25 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
       : gone.find((g) => g.sent.blKey === k)?.sent.bl ?? k);
     return { add: [...of('new'), ...of('none')], edit: of('edit'), move: of('move'), back, remove: removing.map(blOf), removeKeys: removing };
   }, [rows, states, hubMarks, removeKeys, gone, checked]);
+  // แท็บของแต่ละแถว / BL ที่ไม่อยู่ในชีต + จำนวนต่อแท็บ
+  const tabs = useMemo(() => {
+    const row: Record<number, MenuTab> = {}, goneTab: Record<string, MenuTab> = {};
+    const count: Record<MenuTab, number> = { unsent: 0, waiting: 0, complete: 0, cancel: 0 };
+    let warnComplete = 0;
+    for (const r of rows) {
+      const k = keyOf(r.bl), t = menuTab(states[k], hubMarks[k]);
+      row[r.line] = t; count[t] += 1;
+      if (t === 'complete' && menuWarn(t, hubMarks[k])) warnComplete += 1;
+    }
+    for (const g of gone) {
+      const k = g.sent.blKey, t = menuTab(undefined, hubMarks[k], { removing: removeKeys.has(k) });
+      goneTab[k] = t; count[t] += 1;
+      if (t === 'complete' && menuWarn(t, hubMarks[k])) warnComplete += 1;
+    }
+    return { row, gone: goneTab, count, warnComplete };
+  }, [rows, gone, states, hubMarks, removeKeys]);
+  const shownTab = (t: MenuTab) => tab === 'all' || tab === t;
+  const notComplete = tabs.count.unsent + tabs.count.waiting + tabs.count.cancel;
   const rowsToSend = plan.add.length + plan.edit.length + plan.move.length + plan.back.length;
   const pushCount = rowsToSend + plan.remove.length;
   // แถวที่จะส่งต้องผ่าน "ตรวจกับ SHIPME" ก่อน · ลดออกอย่างเดียวไม่ต้องตรวจ · ส่งเข้าหน้ากลางได้แม้ยังไม่ได้ตั้งค่าการเชื่อมปลายทาง
@@ -415,6 +436,25 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
               เฉพาะแถวที่ยังว่าง ({rows.filter((r) => !r.transportDate).length})
             </button>
           </div>
+          <div className="tr-tabs" role="tablist" aria-label="สถานะในหน้าแพลนกลาง">
+            <button type="button" role="tab" aria-selected={tab === 'all'} className={`button tiny${tab === 'all' ? ' primary' : ''}`}
+              onClick={() => setTab('all')}>ทั้งหมด {rows.length + gone.length}</button>
+            {(['unsent', 'waiting', 'complete', 'cancel'] as const).filter((t) => t !== 'cancel' || tabs.count.cancel).map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={tab === t}
+                className={`button tiny${tab === t ? ' primary' : ''}${t !== 'complete' && tabs.count[t] ? ' tr-tab-warn' : ''}`}
+                onClick={() => setTab(t)}>{t !== 'complete' && tabs.count[t] ? '⚠️ ' : ''}{MENU_TAB_LABEL[t]} {tabs.count[t]}</button>
+            ))}
+          </div>
+          {notComplete || tabs.warnComplete ? (
+            <p className="drawer-note warn tr-incomplete" role="status">
+              ⚠️ <b>ยังไม่ Complete {notComplete} BL</b>
+              {tabs.count.unsent ? ` · ยังไม่ส่งตารางกลาง ${tabs.count.unsent} (กด "ส่งเข้าหน้าแพลนกลาง")` : ''}
+              {tabs.count.waiting ? ` · Waiting ${tabs.count.waiting} (รอ Head Officer กด Confirm ที่หน้าแพลนกลาง)` : ''}
+              {tabs.count.cancel ? ` · Request Cancellation ${tabs.count.cancel} (รอปลายทางยืนยัน)` : ''}
+              {tabs.warnComplete ? ` · Confirmed แต่ไม่อยู่ในชีตแล้ว ${tabs.warnComplete} (ไปกด Request Cancellation ที่หน้ากลาง ถ้าไม่ลากแล้ว)` : ''}
+            </p>
+          ) : rows.length && Object.keys(states).length ? <p className="drawer-note">✅ ทุก BL Complete — Confirmed ในหน้าแพลนกลางแล้ว ไม่มีอะไรค้าง</p> : null}
+          {tab !== 'all' ? <p className="tr-hint">แสดงเฉพาะแท็บ {MENU_TAB_LABEL[tab]} — ปุ่ม &quot;ส่งเข้าหน้าแพลนกลาง&quot; ยังส่งทุกแถวที่ต้องส่ง</p> : null}
           <div className="tr-scroll">
             <table className="tr-preview">
               <thead>
@@ -439,7 +479,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {rows.filter((r) => shownTab(tabs.row[r.line] ?? 'unsent')).map((r) => {
                   const m = checked?.merged.get(r.line);
                   const s = checked?.shipme?.get(r.line);
                   const notes = [...new Set([...(readNotes[r.line] ?? []), ...(m?.warnings ?? []), ...(s?.warning ? [s.warning] : [])])];
@@ -447,8 +487,10 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                   const blKey = keyOf(r.bl);
                   const st = states[blKey];
                   const removing = removeKeys.has(blKey);
+                  const t = tabs.row[r.line] ?? 'unsent';
+                  const warnClass = menuWarn(t, hubMarks[blKey]) ? `tr-row-${t === 'complete' ? 'waiting' : t}` : '';
                   return (
-                    <tr key={r.line} className={error ? 'tr-row-error' : removing ? 'tr-row-removing' : ''}>
+                    <tr key={r.line} className={error ? 'tr-row-error' : removing ? 'tr-row-removing' : warnClass}>
                       <td className="tr-no">{r.line}</td>
                       <td className="tr-status"><StatusCell st={st} mark={hubMarks[blKey]} waiting={waiting[blKey]} />
                         {st && st.kind !== 'new' && hubMarks[blKey] && hubMarks[blKey].status !== 'cancel_requested' ? (
@@ -483,7 +525,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                     </tr>
                   );
                 })}
-                {gone.map((g) => (
+                {gone.filter((g) => shownTab(tabs.gone[g.sent.blKey] ?? 'unsent')).map((g) => (
                   <tr key={`gone-${g.sent.blKey}`} className={`tr-row-gone${removeKeys.has(g.sent.blKey) ? ' tr-row-removing' : ''}`}>
                     <td className="tr-no">—</td>
                     <td className="tr-status"><span className="badge neutral">{STATUS_LABEL[hubMarks[g.sent.blKey]?.status ?? 'confirmed']} · ไม่อยู่ในชีตวันนี้</span>

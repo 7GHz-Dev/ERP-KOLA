@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { askAckName } from '@/lib/push/plan-name';
 
 /**
  * เปิด / ปิดการแจ้งเตือน Web push ของหน้ากลางแพลนลากตู้ — ใครมีลิงก์หน้ากลางก็เปิดได้ ไม่ต้องล็อกอิน (ผู้ใช้กำหนด 8 ธ.ค. 69)
@@ -52,6 +53,8 @@ export function PlanPushButton({ boardKey, vapidPublicKey }: { boardKey: string;
   }
 
   async function turnOn() {
+    // ชื่อสำหรับปุ่ม "รับทราบและปรับแพลน" บนการแจ้งเตือน (ถามครั้งเดียว · ยกเลิก = ไม่เปิด)
+    if (await askAckName() === null) return;
     setBusy(true); setNote('');
     try {
       await navigator.serviceWorker.register(SW, { scope: SCOPE });
@@ -69,7 +72,7 @@ export function PlanPushButton({ boardKey, vapidPublicKey }: { boardKey: string;
         return;
       }
       setState('on');
-      setNote('เปิดแล้ว — เครื่องนี้จะได้แจ้งเตือนทุกการอัปเดตของแพลน');
+      setNote('เปิดแล้ว — เครื่องนี้จะได้แจ้งเตือนทุกการอัปเดตของแพลน · แจ้งเตือนที่รอรับทราบมีปุ่ม "รับทราบและปรับแพลน"');
     } catch {
       setNote('เปิดการแจ้งเตือนไม่สำเร็จ — ลองใหม่ หรือใช้ Chrome / Edge / Safari รุ่นใหม่');
     } finally {

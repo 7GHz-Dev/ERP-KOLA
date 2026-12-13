@@ -24,7 +24,7 @@ const ERRORS: Record<string, string> = {
   storage_failed: 'SHIPME เก็บไฟล์ไม่สำเร็จ',
 };
 
-export async function shipmeCall<T extends object>(action: string, body: Record<string, unknown>):
+export async function shipmeCall<T extends object>(action: string, body: Record<string, unknown>, timeoutMs = TIMEOUT_MS):
   Promise<({ ok: true } & T) | { ok: false; error: string }> {
   if (!shipmeConfigured()) return { ok: false, error: 'ยังไม่ได้ตั้งค่าการเชื่อม SHIPME' };
   try {
@@ -32,7 +32,7 @@ export async function shipmeCall<T extends object>(action: string, body: Record<
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...body, action, token: process.env.SHIPME_SYNC_TOKEN!.trim() }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       cache: 'no-store',
     });
     const data = await res.json().catch(() => null) as ({ ok?: boolean; error?: string } & T) | null;

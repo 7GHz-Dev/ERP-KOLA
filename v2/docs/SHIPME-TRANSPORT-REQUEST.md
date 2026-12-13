@@ -69,17 +69,27 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
 - **คอลัมน์ (16):** ชนิดงาน (MSFZ / TRANSIT) · PIC (คอลัมน์ CUSTOMER ของชีต) · ETA · SHIPPER · BL NO. · ชนิดสินค้า (`jobs.product`) · จำนวนตู้ · เลขตู้ · น้ำหนักรวมตามเอกสาร (Kg.) · SHIPLINE · Port · PORT OF DISCHARGE (ท่าของงาน KOLA แสดงเป็นรหัสสั้น เช่น `LCH` — `podShort`: ชื่อย่อของ master ถ้ามี › UN/LOCODE ตัดรหัสประเทศ `THLCH` → `LCH` › ชื่อท่า · TTN ได้รหัสสั้นเดียวกัน) · ปลายทาง (งาน MSFZ = MSFZ เสมอ · TRANSIT = "ท่าส่งออก" ของชีต) · DO · E-OFFICE · สถานะ
 - **คัดลอก** (หัวตารางของวันที่เปิดอยู่ · ตามตัวกรองที่เลือก · HTML + แท็บคั่น วางใน Google Sheets / Excel ลงช่องตามคอลัมน์):
   - `📋 คัดลอก (ต่อท้ายชีต)` — แบบ 6 คอลัมน์ของชีต SHIPME เหมือนหน้า `/tr/<batchId>` (Customer Name · BL · เลขตู้ · น้ำหนักตามเอกสาร · น้ำหนักจริง (ว่าง) · เลขท่าเรือ) ตู้ละแถว ไม่มีหัวตาราง · **ไม่รวม BL ที่ Request Cancellation** · น้ำหนักตามเอกสาร = น้ำหนักรวมของ BL **เฉลี่ยตามจำนวนตู้ในชุด** ปัดเป็นกิโลกรัม (เท่ากับมุมมองรายตู้ — หน้า `/tr/<batchId>` ยังใส่น้ำหนักรวมซ้ำทุกตู้) · BL ที่ยังไม่มีเลขตู้ = 1 แถว น้ำหนักรวมทั้ง BL (`hubAppendRows`)
-  - `คัดลอกตาราง` / `คัดลอกตารางพร้อมหัว` — 16 คอลัมน์ตามมุมมอง (รายชุด BL / รายตู้) · ติ๊กแถว = คัดลอกเฉพาะที่ติ๊ก
+  - ปุ่ม `คัดลอกตาราง` / `คัดลอกตารางพร้อมหัว` (16 คอลัมน์) **เอาออกแล้ว** (ผู้ใช้กำหนด 13 ธ.ค. 69) — ฟังก์ชัน `hubTsv` / `hubHtml` ยังอยู่ใน `hub-copy.ts`
+- **สีแถว** (13 ธ.ค. 69): Waiting = **เหลือง** · Request Cancellation = **แดง** · Confirmed = ขาว — เลิกไฮไลต์ "แถวที่อัปเดตล่าสุดของวัน" แล้ว · ช่องที่มีแก้ไขรอคอนเฟิร์มยังเป็นสีส้ม
 - **สิทธิ์:** ดู / คัดลอก / เปิดการแจ้งเตือน = ทุกคนที่มีลิงก์ (ไม่ต้องล็อกอิน) · ปุ่ม Confirm / ลบ / ขอยกเลิก = เฉพาะ Head Officer ของ KOLA (NAMKANG · ADMIN) ที่ล็อกอิน — ตรวจ session กับฐานข้อมูลทุกครั้งที่กด (`requireActiveSession`) · ลิงก์ "เข้าสู่ระบบ KOLA เพื่อ Confirm" พากลับมาหน้ากลางหลังล็อกอิน (`/login?next=` รับเฉพาะทาง `/tr/plan/<key>`)
 - **กดซ้อนกัน:** สองคนกด Confirm / ขอยกเลิก BL เดียวกันพร้อมกัน = คนที่สองได้ "สถานะเปลี่ยนไปแล้ว — รีเฟรชแล้วลองใหม่" เกิดรอบเดียว (`recordChanges` ตรวจสถานะตอนเขียน)
 - **ปลายทางได้อะไร:** SHIPME = ช่องเดิมที่แพลนงานของ SHIPME ใช้ · TTN = ทุกอย่างยกเว้นสถานะ DO / E-OFFICE (เพิ่ม ชนิดสินค้า · PORT OF DISCHARGE · ปลายทาง) — งานที่ TTN ยังเป็นงานทดสอบ `KTEST-`
 - **Web push:** ปุ่ม `🔔 เปิดการแจ้งเตือน` ที่หัวหน้า (ต่อเครื่อง / ต่อเบราว์เซอร์ · ทุกคนได้ทุกอัปเดต) — แจ้งเมื่อ มี BL เข้า / แก้ / ลบ · Confirm · ขอยกเลิก · ปลายทางรับทราบ · ส่งไม่ถึงปลายทาง · กดแจ้งเตือน = เปิดหน้ากลางที่วันนั้น
   - iPhone / iPad: ต้องกดแชร์ → "เพิ่มไปยังหน้าจอโฮม" แล้วเปิดจากไอคอนก่อน จึงเปิดการแจ้งเตือนได้ (ข้อจำกัดของ iOS)
   - ผู้รับเก็บใน `plan_push_subscriptions` · ปลายทางที่หมดอายุถูกลบเอง · ส่ง push ไม่ได้ไม่ทำให้ Confirm ล้ม
+  - **ปุ่ม `✅ รับทราบและปรับแพลน` บนการแจ้งเตือน** (13 ธ.ค. 69) — แจ้งเตือน Confirm / ขอยกเลิกที่ปลายทางได้รับรอบแล้วมีปุ่มนี้ (`PushMsg.ack`) · กดแล้วปรับแพลนทั้ง SHIPME และ TTN ทันที ไม่ต้องไปกดซ้ำที่เมนูแพลนงาน (SHIPME) / หน้า Sale KOLA (TTN) · ผลขึ้นเป็นแจ้งเตือนอีกอัน — ดู "รับทราบจากหน้ากลาง" ด้านล่าง
+  - เปิดการแจ้งเตือนครั้งแรกถามชื่อ (เก็บในเครื่อง: localStorage + Cache Storage ให้ service worker อ่าน — `lib/push/plan-name.ts`) ใช้เป็นชื่อผู้รับทราบ
+  - iPhone / iPad ไม่มีปุ่มบนการแจ้งเตือน (ข้อจำกัดของ iOS) — กดแจ้งเตือนเปิดหน้ากลาง แล้วกดที่แถบ `📨 รอรับทราบ`
 - **ลิงก์:** key = HMAC(SESSION_SECRET) 24 hex — คงที่ (เปลี่ยน SESSION_SECRET = ลิงก์เปลี่ยน) · ค่าเริ่มแสดงตั้งแต่เมื่อวาน · `?back=N` ย้อนหลังสูงสุด 31 วัน · หน้าโหลดใหม่เองทุก 60 วินาทีเมื่อไม่มีแถวที่ติ๊กค้าง
 - **ตามรอบการส่ง** (`syncRounds`) ทุกครั้งที่เปิดหน้ากลาง (เว้น 10 วินาที) / ปลายทางสะกิด / เปิดประวัติในเมนู: ส่งรอบที่ค้าง → ถามการรับทราบ → ลบ BL ที่ยกเลิกครบ → แจ้ง Web push
 
-โค้ด: `src/app/tr/plan/[key]/page.tsx` · `src/components/PlanHub.tsx` / `PlanPushButton.tsx` · `src/lib/actions/plan-hub.ts` (ด่านสิทธิ์) → `src/lib/transport-request/hub-actions.ts` (Confirm / ลบ / ขอยกเลิก) · `hub.ts` (กติกาสถานะ — ฟังก์ชันล้วน) · `hub-store.ts` · `hub-board.ts` / `hub-copy.ts` (ข้อมูลรายวัน + แถวคัดลอก) · `hub-text.ts` + `src/lib/push/` (ข้อความ + ส่ง Web push) · `public/plan-sw.js` · `src/app/api/tr/push` / `poke`
+- **รับทราบจากหน้ากลาง** (ผู้ใช้กำหนด 13 ธ.ค. 69 · `hub-ack.ackAll`): แถบ `📨 รอรับทราบ: SHIPME n รอบ · TTN n รอบ` + ปุ่ม `✅ รับทราบและปรับแพลน` ที่หัวหน้ากลาง (ปุ่มเดียวกับบนการแจ้งเตือน → `POST /api/tr/ack { key, by }`)
+  - **ใครกดได้:** ทุกคนที่ได้รับการแจ้งเตือน / มีลิงก์หน้ากลาง ไม่ต้องล็อกอิน (ผู้ใช้เลือก) · กดครั้งเดียว = ปรับทั้งสองระบบ · ผู้รับทราบที่ปลายทาง = `<ชื่อที่ตั้งในเครื่อง> (หน้ากลาง KOLA)`
+  - ลำดับ: ส่งรอบที่ค้าง → รับทราบเฉพาะรอบที่ปลายทางได้รับแล้ว (SHIPME `kolaRoundAckFromKola` · TTN `kola_round_ack_by_key` — ทั้งคู่ยืนยันตัวด้วยกุญแจเชื่อมของ KOLA) → ถามสถานะกลับ (แจ้ง Web push "รับทราบแล้ว" ทุกเครื่อง) → ลบ BL ที่ยกเลิกครบ
+  - SHIPME: แถวที่กรอกค่าใช้จ่าย / หมายเหตุ / วันส่งเอกสารแล้ว **คงไว้เสมอ** (ผู้ใช้เลือก — ไม่มีช่องติ๊กยืนยันบนการแจ้งเตือน) รายงานเป็น "คงไว้" ต้องการลบให้ลบเองที่ SHIPME · TTN: กติกาเดิม (งานที่ส่งบัญชีแล้วไม่ยกเลิก)
+  - ปุ่มเดิมที่ SHIPME / TTN ยังใช้ได้ตามเดิม · สองคนกดพร้อมกันไม่ปรับซ้ำ (ปลายทางปิดรอบแบบมีเงื่อนไข)
+
+โค้ด: `src/app/tr/plan/[key]/page.tsx` · `src/components/PlanHub.tsx` / `PlanPushButton.tsx` / `PlanAckBar.tsx` · `src/lib/transport-request/hub-ack.ts` · `src/app/api/tr/ack` · `src/lib/actions/plan-hub.ts` (ด่านสิทธิ์) → `src/lib/transport-request/hub-actions.ts` (Confirm / ลบ / ขอยกเลิก) · `hub.ts` (กติกาสถานะ — ฟังก์ชันล้วน) · `hub-store.ts` · `hub-board.ts` / `hub-copy.ts` (ข้อมูลรายวัน + แถวคัดลอก) · `hub-text.ts` + `src/lib/push/` (ข้อความ + ส่ง Web push) · `public/plan-sw.js` · `src/app/api/tr/push` / `poke`
 ทดสอบ: `npm run test:transport` · `PLAN_HUB_TEST_DB=1 npm run test:plan-hub-db` (ต้องชี้ฐานทดสอบ)
 
 ## รอบการส่ง + ปลายทางรับทราบ (KOLA เป็นหลัก · 7 ธ.ค. 69)
@@ -103,6 +113,8 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
 
 โค้ด: `src/lib/transport-request/rounds.ts` (รายการของรอบ — ฟังก์ชันล้วน) · `round-send.ts` (บันทึก → ส่ง → Web push ถ้าส่งไม่ถึง) · `round-store.ts` (ส่ง / ถามสถานะ) · `hub-sync.ts` (ตามรอบ: ส่งที่ค้าง · ถามรับทราบ · ลบ BL ที่ยกเลิกครบ) · `sent-store.ts` (`recordChanges`) · ทดสอบ `tests/transport-rounds.ts`
 ฝั่งปลายทาง: SHIPME `src/lib/kola-rounds.ts` + `public/kola-rounds.js` + migration `0033_kola_plan_rounds` · TTN `supabase/migrations/2026120715_kola_rounds.sql` + `public/js/pages/sale-jobs.js`
+รับทราบจากหน้ากลาง KOLA (13 ธ.ค. 69): SHIPME action `kolaRoundAckFromKola` (ไม่มี migration) · TTN `supabase/migrations/2026121301_kola_round_ack_by_key.sql` (`kola_round_ack_apply` · `kola_round_ack_by_key`) —
+ขึ้นระบบ TTN (`npm run db:apply supabase/migrations/2026121301_kola_round_ack_by_key.sql`) และ deploy SHIPME **ก่อน** deploy KOLA (KOLA ขึ้นก่อน = กดแล้วได้ข้อความ "ยังไม่มีช่องรับทราบ" ไม่มีอะไรเสีย)
 
 **ลำดับการขึ้นระบบ:** SHIPME (`npm run db:migrate` + deploy) และ TTN (`npm run db:apply supabase/migrations/2026120715_kola_rounds.sql` + deploy) **ก่อน** → KOLA `npm run migrate:transport-rounds` → deploy KOLA
 KOLA ขึ้นก่อนปลายทาง = รอบขึ้น "ส่งไม่ถึง" ค้างไว้ (ไม่หาย) พอปลายทางขึ้นแล้วเปิดหน้าเมนูอีกครั้งระบบส่งให้เอง
@@ -114,6 +126,9 @@ KOLA ขึ้นก่อนปลายทาง = รอบขึ้น "ส�
 - **KOLA เก็บสำเนาที่ส่งไปล่าสุดต่อ BL** ใน `shipme_transport_sent` และประวัติใน `shipme_transport_changes`
   - migration: `npm run migrate:transport-sent` แล้ว `npm run migrate:transport-rounds` แล้ว `npm run migrate:plan-hub`
   - ของที่ส่งไปก่อนมีตาราง: `SHIPME_DATABASE_URL=… npm run backfill:transport-sent`
+- **แท็บสถานะของตาราง** (ผู้ใช้กำหนด 13 ธ.ค. 69 · `hub.menuTab`): `ทั้งหมด` · `ยังไม่ส่งตารางกลาง` (BL ใหม่ + ชีตเปลี่ยน / ย้ายวัน / กลับมาอยู่ในชีต / ติ๊กลดออกที่ยังไม่ส่ง) · `Waiting` (รอ Head Officer กด Confirm — รวมแก้ไขรอคอนเฟิร์ม) · `Complete` (Confirmed ไม่มีอะไรค้าง) · `Request Cancellation` (ขึ้นเฉพาะเมื่อมี)
+  - **เน้นเตือนชุดที่ยังไม่ Complete:** แท็บที่ยังมีค้างขึ้น ⚠️ สีส้ม · แถบเตือน "ยังไม่ Complete N BL" แยกตามสาเหตุ · แถวยังไม่ส่ง = ส้ม · Waiting / Confirmed แต่ไม่อยู่ในชีต = เหลือง · ขอยกเลิก = แดง (`menuWarn`)
+  - ปุ่ม "ส่งเข้าหน้าแพลนกลาง" ยังส่ง**ทุกแถวที่ต้องส่ง** ไม่ใช่เฉพาะแท็บที่เปิด
 - **คอลัมน์ "สถานะ" ของเมนู:** ยังไม่เข้าหน้ากลาง / Waiting / Confirmed (+ `มีแก้ไขรอคอนเฟิร์ม` · เวลา · ผู้ส่ง · ปลายทางที่ยังรอรับทราบ) / Request Cancellation (รอปลายทางยืนยันยกเลิก — ส่งไม่ได้) / ไม่อยู่ในชีตแล้ว · ชีตต่างจากหน้ากลาง = `ชีตเปลี่ยน: เดิม → ใหม่` / `ชีตย้ายวัน`
   - ตัวตนของงาน = BL ถ้า BL เดิมมีวันที่ต่าง = ย้ายวัน
 - **ส่งการแก้ไข:** กด "ส่งเข้าหน้าแพลนกลาง" — ทุกอย่างที่ต่างจากหน้ากลางเข้าไปพร้อมกัน (แถวที่เหมือนเดิม / ผิดพลาดไม่ส่ง) · BL ที่ยัง Waiting แก้ทันที · BL ที่ Confirmed แล้วเป็น "แก้ไขรอคอนเฟิร์ม" · ตอน Confirm ปลายทางทำตามลำดับ ย้ายวัน → เพิ่ม/แก้ ต่อ BL

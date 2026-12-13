@@ -58,10 +58,12 @@ export const HUB_CSS = `
 .hub-table td.hub-left{text-align:left}
 .hub-table .hub-bl{position:sticky;left:0;z-index:1}
 .hub-table td.hub-bl{background:#fff;font-weight:600}
-.hub-table tr.hot td{background:#fff6cc}
-.hub-table td.chg{background:#ffe1b3;box-shadow:inset 0 0 0 1px #f0b860}
+/* สีแถว: Waiting = เหลือง · Request Cancellation = แดง · Confirmed = ขาว (ทับพื้นขาวของคอลัมน์ BL / สถานะที่ตรึงไว้ด้วย) */
+.hub-table tr.waiting td{background:#fff3c4}
+.hub-table tr.cancel td{background:#fde2e2}
+.hub-table tr td.chg{background:#ffe1b3;box-shadow:inset 0 0 0 1px #f0b860}
 .hub-table tr.hub-sub td{background:#f7f8fc;color:#3a4358}
-.hub-table tr.cancel td{color:#8a8f9c}
+.hub-table tr.cancel td{color:#7a3a33}
 .hub-table tr.cancel td.hub-bl{text-decoration:line-through}
 .hub-table .hub-pick{width:28px;padding:6px}
 .hub-table .hub-pick input{width:16px;height:16px}
@@ -71,10 +73,16 @@ export const HUB_CSS = `
 @media (min-width:900px){.hub-table .hub-status{position:sticky;right:0;z-index:1;box-shadow:-6px 0 8px -6px rgba(28,35,51,.25)}}
 .hub-status small,.hub-move{display:block;color:#5b6478;margin-top:2px;font-size:12px}
 .hub-status small.hub-pend{color:#8a5a00}
+.hub-legend{display:inline-block;width:12px;height:12px;border:1px solid #e6d27a;vertical-align:-1px;margin-right:4px;background:#fff3c4}
+.hub-legend.cancel{background:#fde2e2;border-color:#e8a9a2}
 .hub-badge{display:inline-block;border-radius:999px;padding:2px 10px;font-weight:600;font-size:12px;white-space:nowrap}
 .hub-badge.waiting{background:#ffdf85;color:#5c4100}
 .hub-badge.confirmed{background:#dff3e4;color:#1e6b3a}
 .hub-badge.cancel_requested{background:#fde2e2;color:#a32a1d}
+.hub-ack{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:#fffbeb;border:1px solid #f5d37a;border-left:5px solid #f59e0b;border-radius:10px;padding:10px 12px;margin:0 0 12px}
+.hub-ack .hub-result{flex-basis:100%;margin:0;white-space:pre-line}
+.hub-ack-note{color:#5b6478;font-size:13px}
+.hub-link{border:0;background:none;padding:0;color:#2f5bd3;text-decoration:underline;font:inherit;cursor:pointer}
 .hub-head-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end}
 .hub-push{display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center}
 .hub-push-note{color:#5b6478;font-size:13px;max-width:360px}

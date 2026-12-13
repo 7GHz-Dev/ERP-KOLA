@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { requireActiveSession } from '@/lib/auth';
 import { isBoardKey } from '@/lib/transport-request/board';
 import { cancelHub, confirmHub, deleteHub, type HubDone, type HubFail } from '@/lib/transport-request/hub-actions';
+import { ackAll } from '@/lib/transport-request/hub-ack';
 
 /**
  * ปุ่มของหน้ากลางแพลนลากตู้ (/tr/plan/<key>) — Confirm / ลบ / Request Cancellation
@@ -44,4 +45,15 @@ export async function hubDelete(key: string, blKeys: string[]): Promise<Result> 
 /** Confirmed → Request Cancellation (ถอนไม่ได้ · reason ไม่บังคับ ≤ 200 ตัวอักษร) */
 export async function hubCancel(key: string, blKeys: string[], reason: string): Promise<Result> {
   return run(key, (by) => cancelHub(blKeys, reason, by));
+}
+
+/**
+ * "รับทราบและปรับแพลน" ที่หน้ากลาง — ปรับแพลนทั้ง SHIPME และ TTN ทันที (ผู้ใช้กำหนด 13 ธ.ค. 69)
+ * ไม่ต้องล็อกอิน: ใครมีลิงก์หน้ากลาง / ได้รับการแจ้งเตือนกดได้ (ผู้ใช้เลือก) · by = ชื่อที่ตั้งไว้ในเครื่อง
+ */
+export async function hubAck(key: string, by: string): Promise<{ ok: boolean; text: string }> {
+  if (!isBoardKey(String(key ?? '').toLowerCase())) return { ok: false, text: 'ลิงก์ไม่ถูกต้อง' };
+  const res = await ackAll(by);
+  revalidatePath(`/tr/plan/${String(key).toLowerCase()}`);
+  return res;
 }

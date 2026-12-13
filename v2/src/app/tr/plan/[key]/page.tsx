@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { after } from 'next/server';
+import { PlanAckBar } from '@/components/PlanAckBar';
 import { PlanHub } from '@/components/PlanHub';
 import { PlanPushButton } from '@/components/PlanPushButton';
 import { RefreshButton } from '@/components/RefreshButton';
@@ -8,10 +9,13 @@ import { todayBangkok } from '@/lib/haul-risk';
 import { pushConfigured } from '@/lib/push/plan-push';
 import { isBoardKey, settledWithin } from '@/lib/transport-request/board';
 import { HUB_CSS, TR_CSS } from '@/lib/transport-request/copy-css';
+import { openRoundCounts } from '@/lib/transport-request/hub-ack';
 import { hubBoard } from '@/lib/transport-request/hub-store';
 import { syncRounds } from '@/lib/transport-request/hub-sync';
 
 export const dynamic = 'force-dynamic';
+/** ปุ่ม "รับทราบและปรับแพลน" (server action ของหน้านี้) รอ SHIPME ปรับหลายรอบได้ */
+export const maxDuration = 60;
 
 /**
  * หน้ากลางแพลนลากตู้ KOLA — ERP KOLA / ERP SHIPME / ERP TTN ดูร่วมกัน (สเปก: docs/superpowers/specs/2026-12-08-plan-hub-design.md ที่ root)
@@ -61,6 +65,7 @@ export default async function PlanHubPage({ params, searchParams }: {
   await settledWithin(sync, SYNC_WAIT_MS);
   const days = await hubBoard(addDays(today, -back)).catch(() => null);
   const user = await currentUser().catch(() => null);
+  const openRounds = await openRoundCounts().catch(() => ({ shipme: 0, ttn: 0 }));
   const canAct = Boolean(user && roleAllows(user.role, ['NAMKANG']));
   return (
     <main className="trc hub">
@@ -70,7 +75,7 @@ export default async function PlanHubPage({ params, searchParams }: {
           <h1>แพลนลากตู้ KOLA</h1>
           <p className="trc-sub">
             หน้ากลางดูร่วมกัน KOLA · SHIPME · TTN — <b>Waiting</b> = เตรียมล่วงหน้า ยังไม่ส่งแพลน · <b>Confirmed</b> = ส่งแพลนไป SHIPME + TTN แล้ว ·
-            <b> Request Cancellation</b> = ขอยกเลิก รอทั้งสองระบบยืนยัน · <span className="trc-legend" />แถวสีเหลือง = อัปเดตล่าสุดของวันนั้น ·
+            <b> Request Cancellation</b> = ขอยกเลิก รอทั้งสองระบบยืนยัน · <span className="hub-legend" />แถวสีเหลือง = Waiting · <span className="hub-legend cancel" />แถวสีแดง = Request Cancellation ·
             รายตู้: น้ำหนัก = น้ำหนักรวมตามเอกสารเฉลี่ยตามจำนวนตู้{canAct && user ? ` · เข้าสู่ระบบเป็น ${user.displayName}` : ''}
           </p>
         </div>
@@ -79,6 +84,7 @@ export default async function PlanHubPage({ params, searchParams }: {
           <RefreshButton stamp={hms(new Date().toISOString())} />
         </div>
       </div>
+      <PlanAckBar boardKey={key} open={openRounds} />
       {days === null ? <p className="trc-gone">โหลดข้อมูลไม่ได้ — กดรีเฟรชอีกครั้ง</p>
         : <PlanHub boardKey={key} days={days} today={today} canAct={canAct} loginHref={`/login?next=${encodeURIComponent(`/tr/plan/${key}`)}`} />}
       <p className="trc-note">

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import type { DestState, RoundStatus } from '../src/lib/transport-request/rounds';
-import type { Change } from '../src/lib/transport-request/sent';
-import { ackMsg, cancelMsg, confirmMsg, deleteMsg, failedMsg, intakeMsg } from '../src/lib/transport-request/hub-text';
+import type { Change, RowState, SentRow } from '../src/lib/transport-request/sent';
+import { ackMsg, ackText, cancelMsg, confirmMsg, deleteMsg, failedMsg, intakeMsg } from '../src/lib/transport-request/hub-text';
 import { cleanSubscription, pushPayload } from '../src/lib/push/plan-push-shape';
 import {
-  cancelChanges, cancelSettled, confirmChanges, hubCurrent, hubFinder, menuStates, planIntake, planJobDrift, rowValues, STATUS_LABEL,
-  type HubRow, type HubStatus, type PendingEdit,
+  cancelChanges, cancelSettled, confirmChanges, hubCurrent, hubFinder, menuStates, menuTab, menuWarn, planIntake, planJobDrift, rowValues, STATUS_LABEL,
+  type HubMark, type HubRow, type HubStatus, type PendingEdit,
 } from '../src/lib/transport-request/hub';
 
 /**
@@ -276,6 +276,27 @@ assert.deepEqual(
   assert.deepEqual(pushPayload({ title: 'แพลนลากตู้ KOLA', body: 'x', date: '2026-12-10' }, 'k'.repeat(24)),
     { title: 'แพลนลากตู้ KOLA', body: 'x', url: `/tr/plan/${'k'.repeat(24)}#d-2026-12-10` });
   assert.equal(pushPayload({ title: 't', body: 'x', date: '' }, 'abc').url, '/tr/plan/abc');
+  // มีรอบรอรับทราบ → แจ้งเตือนมีปุ่ม "รับทราบและปรับแพลน" (service worker ใช้ key เรียก /api/tr/ack)
+  assert.deepEqual(pushPayload({ title: 't', body: 'x', date: '', ack: true }, 'abc'), { title: 't', body: 'x', url: '/tr/plan/abc', ack: true, key: 'abc' });
+}
+
+// ---- ปุ่ม "รับทราบและปรับแพลน" บนการแจ้งเตือน (ผู้ใช้กำหนด 13 ธ.ค. 69) ----
+{
+  const add = { action: 'add', bl: 'B1', prevBl: '', transportDate: '2026-12-10', fromDate: '', customer: '', boxes: 1, fields: {} } as unknown as Change;
+  assert.equal(confirmMsg([add], ['shipme', 'ttn']).ack, true, 'Confirm ที่ปลายทางได้รับ = มีปุ่ม');
+  assert.equal(confirmMsg([add], []).ack, undefined, 'ส่งไม่ถึงปลายทางเลย = ไม่มีปุ่ม');
+  assert.equal(cancelMsg([{ ...add, action: 'remove' } as Change], '', ['ttn']).ack, true);
+  assert.equal(cancelMsg([{ ...add, action: 'remove' } as Change], '').ack, undefined);
+  assert.equal(failedMsg('shipme').ack, undefined);
+
+  assert.deepEqual(ackText([]), { ok: true, text: 'ไม่มีแพลนที่รอรับทราบ' });
+  assert.deepEqual(ackText([
+    { dest: 'shipme', ok: true, summaries: ['บันทึก 2', 'บันทึก 2', 'ลบ 1'], error: '', stuck: 0 },
+    { dest: 'ttn', ok: true, summaries: ['งานใหม่ 3'], error: '', stuck: 1 },
+  ]), { ok: true, text: '✅ SHIPME รับทราบ 3 รอบ — บันทึก 2 · ลบ 1\n✅ TTN รับทราบ 1 รอบ — งานใหม่ 3 · ส่งไม่ถึงอีก 1 รอบ (ระบบส่งใหม่ให้เอง)' });
+  const bad = ackText([{ dest: 'ttn', ok: false, summaries: [], error: 'ติดต่อ ERP TTN ไม่ได้', stuck: 0 }, { dest: 'shipme', ok: true, summaries: [], error: '', stuck: 2 }]);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.text, '❗ TTN ปรับแพลนไม่สำเร็จ: ติดต่อ ERP TTN ไม่ได้\nSHIPME ไม่มีรอบที่รอรับทราบ · ส่งไม่ถึงอีก 2 รอบ (ระบบส่งใหม่ให้เอง)');
 }
 
 // ================= เมนูส่งเทียบกับหน้ากลาง (menuStates) =================
@@ -318,3 +339,24 @@ assert.deepEqual(
 }
 
 console.log('transport-hub: PASS');
+
+// ---- แท็บของเมนูส่ง: ยังไม่ส่งตารางกลาง / Waiting / Complete (ผู้ใช้กำหนด 13 ธ.ค. 69) ----
+{
+  const sent = {} as SentRow;
+  const same = { kind: 'same', sent } as RowState, edited = { kind: 'edit', sent, fields: { port: ['A', 'B'] } } as RowState;
+  const mk = (status: 'waiting' | 'confirmed' | 'cancel_requested', more: Partial<HubMark> = {}): HubMark => ({ status, pending: false, missing: false, ...more });
+  assert.equal(menuTab(undefined, undefined), 'unsent', 'ยังไม่ได้เทียบ');
+  assert.equal(menuTab({ kind: 'new' }, undefined), 'unsent');
+  assert.equal(menuTab(edited, mk('confirmed')), 'unsent', 'ชีตเปลี่ยนยังไม่ส่ง');
+  assert.equal(menuTab(same, mk('confirmed', { missing: true })), 'unsent', 'กลับมาอยู่ในชีต ต้องส่งเอาป้ายออก');
+  assert.equal(menuTab(same, mk('waiting')), 'waiting');
+  assert.equal(menuTab(same, mk('confirmed', { pending: true })), 'waiting', 'แก้ไขรอคอนเฟิร์ม');
+  assert.equal(menuTab(same, mk('confirmed')), 'complete');
+  assert.equal(menuTab(edited, mk('cancel_requested')), 'cancel');
+  assert.equal(menuTab(undefined, mk('confirmed'), { removing: true }), 'unsent', 'ติ๊กลดออกยังไม่ส่ง');
+  assert.equal(menuTab(undefined, mk('confirmed', { missing: true }), { removing: true }), 'complete', 'ติดป้ายไปแล้ว');
+  assert.equal(menuTab(undefined, mk('waiting'), { removing: false }), 'waiting');
+  assert.equal(menuWarn('complete', mk('confirmed')), false);
+  assert.equal(menuWarn('complete', mk('confirmed', { missing: true })), true, 'Confirmed แต่ไม่อยู่ในชีต');
+  assert.equal(menuWarn('waiting', mk('waiting')), true);
+}
