@@ -48,7 +48,7 @@ const days = hubDays([transit2, msfz3], jobs, new Map(), '2026-12-09');
 assert.deepEqual(days.map((d) => [d.date, d.bls, d.boxes, d.lastBy]), [['2026-12-10', 2, 5, 'MAY']]);
 const [a, b] = days[0].items;
 assert.deepEqual([a.blKey, b.blKey], ['AMP1', 'TRN2'], 'เรียงตามชิปเปอร์แล้ว BL');
-assert.deepEqual([a.kind, a.pic, a.product, a.pod, a.destination, a.doText, a.eoffice], ['MSFZ', 'AOM', 'รถยนต์เก่า', 'LCH', 'MSFZ', '✓', true]);
+assert.deepEqual([a.kind, a.pic, a.product, a.pod, a.destination, a.doText, a.eoffice], ['MSFZ', 'AOM', 'รถยนต์เก่า', 'LCH', 'MSFZ', 'อนุมัติเรียบร้อย', true]);
 assert.deepEqual([b.kind, b.product, b.pod, b.destination, b.status], ['TRANSIT', '', '', 'ท่า 18 แม่สอด', 'waiting']);
 assert.deepEqual([a.weightKg, b.weightKg, a.shipline, a.shipper, a.quantity], [40180, null, 'CNC', 'ABC CO.', 3], 'น้ำหนักจากชีตก่อน');
 assert.deepEqual([a.hot, b.hot], [false, true], 'แถวที่อัปเดตล่าสุดของวัน');
@@ -57,7 +57,7 @@ assert.deepEqual(days[0].counts, { waiting: 1, confirmed: 1, cancel_requested: 0
 // ---- ไม่มีน้ำหนักในชีต → น้ำหนักรวมของงาน KOLA · DO: ส่งแลกแล้ว / ยัง ----
 {
   const noKg = hubDays([hub('waiting', { weightKg: null })], new Map([['J1', { ...jobs.get('J1')!, doCompletedAt: null, eofficeSentAt: null }]]), new Map(), '2026-12-09')[0].items[0];
-  assert.deepEqual([noKg.weightKg, noKg.doText, noKg.eoffice], [39000, 'ส่งแลกแล้ว', false]);
+  assert.deepEqual([noKg.weightKg, noKg.doText, noKg.eoffice], [39000, 'รอสายเรืออนุมัติ', false]);
   const none = hubDays([hub('waiting', { weightKg: '' })], new Map([['J1', { ...jobs.get('J1')!, grossWeight: null, doExchangedAt: null, doCompletedAt: null }]]), new Map(), '2026-12-09')[0].items[0];
   assert.deepEqual([none.weightKg, none.doText], [null, '']);
 }
@@ -110,7 +110,7 @@ assert.deepEqual(HUB_HEADERS, ['ชนิดงาน', 'PIC', 'ETA', 'SHIPPER',
   'SHIPLINE', 'Port', 'PORT OF DISCHARGE', 'ปลายทาง', 'DO', 'E-OFFICE', 'สถานะ']);
 assert.equal(hubCells([a], 'bl').length, 1);
 assert.deepEqual(hubCells([a], 'bl')[0], ['MSFZ', 'AOM', '08/12/2026', 'ABC CO.', 'AMP1', 'รถยนต์เก่า', '3', 'AAAU1000001, AAAU1000002, AAAU1000003', '40180',
-  'CNC', 'A0', 'LCH', 'MSFZ', '✓', '✓', 'Confirmed']);
+  'CNC', 'A0', 'LCH', 'MSFZ', 'อนุมัติเรียบร้อย', '✓', 'Confirmed']);
 assert.equal(hubCells([a], 'box').length, 3);
 assert.equal(hubCells([a], 'box')[1][7], 'AAAU1000002');
 assert.equal(hubCells([a], 'box')[1][8], '13393');

@@ -7,13 +7,9 @@ import { aiConfigured, readTransportImage } from '@/lib/transport-request/ai-rea
 import { menuStates, planIntake, type HubMark, type HubRow, type Intake } from '@/lib/transport-request/hub';
 import { boardPath } from '@/lib/transport-request/board';
 import { applyIntake, hubForRows, hubLiveOnDate } from '@/lib/transport-request/hub-store';
-import { syncRounds } from '@/lib/transport-request/hub-sync';
 import { intakeMsg } from '@/lib/transport-request/hub-text';
 import { jobsByBlKeys, jobsByDeclarationNos } from '@/lib/transport-request/jobs';
-import { roundStatuses, waitingByBl } from '@/lib/transport-request/round-store';
-import type { Dest, RoundStatus } from '@/lib/transport-request/rounds';
 import { goneRows, markDuplicates, type Gone, type RowState, type SentRow } from '@/lib/transport-request/sent';
-import { historyBatches, type HistoryBatch } from '@/lib/transport-request/sent-store';
 import { syncSentJobs } from '@/lib/transport-request/sync';
 import { bangkokDate, QUICK_DAYS, readSheetTab, SHEETS } from '@/lib/transport-request/sheet';
 import {
@@ -79,11 +75,11 @@ export type SheetDay = { label: string; date: string; bl: number; boxes: number 
  * แถวของทั้งสองชีตที่วันที่ TRANSPORT = date (ค่าเริ่มต้นวันนี้) + จำนวนงานของวันนี้ / พรุ่งนี้ / อีก 2 วัน
  * ชีตหนึ่งอ่านไม่ได้ยังคืนของอีกชีต พร้อมบอกใน notes · อ่านอย่างเดียว — ส่งต่อด้วย "ตรวจกับ SHIPME" / "ส่งเข้าหน้าแพลนกลาง"
  * states = เทียบกับค่าปัจจุบันของแถวในหน้ากลาง (การแก้ไขที่รอ = ค่าปัจจุบัน) · hub = ป้ายสถานะ (คีย์ = เลข BL)
- * gone = BL ของวันนี้ในหน้ากลางที่ไม่อยู่ในชีตแล้ว (ไม่รวมที่ขอยกเลิกอยู่ / ติดป้ายไปแล้ว) · waiting = BL ที่ปลายทางยังไม่รับทราบ
+ * gone = BL ของวันนี้ในหน้ากลางที่ไม่อยู่ในชีตแล้ว (ไม่รวมที่ขอยกเลิกอยู่ / ติดป้ายไปแล้ว)
  */
 export async function loadSheetTransport(date?: string): Promise<
   { ok: true; date: string; rows: TrRow[]; days: SheetDay[]; totalKola: number; notes: string[]; states: Record<number, RowState>; gone: Gone[];
-    hub: Record<string, HubMark>; waiting: Record<string, Dest[]> } | Fail
+    hub: Record<string, HubMark> } | Fail
 > {
   if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
   const want = date ? toIsoDate(date) : bangkokDate();
@@ -103,14 +99,13 @@ export async function loadSheetTransport(date?: string): Promise<
   // ไม่อยู่ในชีตแล้ว — เฉพาะแท็บที่อ่านได้รอบนี้ (แท็บที่อ่านไม่ได้ไม่รู้ว่า BL ไหนหายไปจริง)
   const readTabs = tabs.map((t, i) => ({ t, source: SHEETS[i].source })).filter(({ t }) => !t.error);
   const merged = await mergeAll(rows);
-  const [hub, live, waiting] = await Promise.all([
+  const [hub, live] = await Promise.all([
     safeHub(merged), hubLiveOnDate(want).catch(() => ({ sent: [] as SentRow[], marks: {} as Record<string, HubMark> })),
-    waitingByBl().catch(() => ({} as Record<string, Dest[]>)),
   ]);
   const gone = goneRows(want, readTabs.map((x) => x.source), merged, live.sent, readTabs.flatMap((x) => x.t.rows));
   const menu = menuStates(merged, hub);
   const goneMarks = Object.fromEntries(gone.flatMap((g) => (live.marks[g.sent.blKey] ? [[g.sent.blKey, live.marks[g.sent.blKey]]] : [])));
-  return { ok: true, date: want, rows, days, totalKola: all.length, notes, states: menu.states, gone, hub: { ...goneMarks, ...menu.hub }, waiting };
+  return { ok: true, date: want, rows, days, totalKola: all.length, notes, states: menu.states, gone, hub: { ...goneMarks, ...menu.hub } };
 }
 
 /** จับคู่งาน KOLA (BL / ตู้ของงานเป็นหลัก) */
@@ -224,28 +219,6 @@ export async function pushTransport(input: TrRow[], opts: { remove?: string[] } 
     ok: true as const, rows: merged, ...menuStates(merged, after, removeKeys), intake: intake.summary, blocked: intake.blocked,
     dupes: intake.dupes, removed: intake.deletes, boardUrl: boardPath(),
   };
-}
-
-/**
- * ประวัติรอบการส่ง (รอบ = การกด Confirm / Request Cancellation ที่หน้ากลาง) — ล่าสุดก่อน 50 รอบ · date = เฉพาะรอบที่แตะวันนั้น
- * ก่อนอ่าน: ส่งรอบที่ยังไม่ถึงปลายทางอีกครั้ง + ถามปลายทางว่ารอบไหนรับทราบแล้ว (ใคร · เมื่อไร) — hub-sync.syncRounds
- * rounds = สถานะที่ปลายทางของแต่ละรอบ · รอบเก่าก่อนมีระบบรอบไม่มีในนี้ (ตอนนั้นปลายทางเปลี่ยนทันที)
- */
-export async function transportHistory(date?: string): Promise<
-  { ok: true; batches: HistoryBatch[]; rounds: Record<string, RoundStatus>; waiting: Record<string, Dest[]> } | Fail
-> {
-  if (!(await allowed())) return fail('ไม่มีสิทธิ์ใช้เมนูนี้');
-  const d = date ? toIsoDate(date) : '';
-  await syncRounds();
-  try {
-    const batches = await historyBatches(d || null);
-    const [rounds, waiting] = await Promise.all([
-      roundStatuses(batches.map((b) => b.batchId)).catch(() => new Map<string, RoundStatus>()), waitingByBl().catch(() => ({} as Record<string, Dest[]>)),
-    ]);
-    return { ok: true, batches, rounds: Object.fromEntries(rounds), waiting };
-  } catch {
-    return fail(`อ่านประวัติไม่ได้ · ${MIGRATE_HINT}`);
-  }
 }
 
 // ---------------- ไฟล์ใบขน / E-Office ----------------

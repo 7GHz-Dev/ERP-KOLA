@@ -1,12 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, transportHistory, type SheetDay } from '@/lib/actions/transport-request';
+import { loadSheetTransport, previewTransport, pushTransport, readTransportImages, type SheetDay } from '@/lib/actions/transport-request';
 import { keyOf, parsePastedSheet, sourceOf, TR_SOURCES, type TrPreviewRow, type TrRow } from '@/lib/transport-request/parse';
 import { MENU_TAB_LABEL, STATUS_LABEL, menuTab, menuWarn, type HubMark, type MenuTab } from '@/lib/transport-request/hub';
-import { DEST_LABEL, destText, type Dest, type RoundStatus } from '@/lib/transport-request/rounds';
 import { dm, fieldText, type Change, type Gone, type RowState } from '@/lib/transport-request/sent';
-import type { HistoryBatch } from '@/lib/transport-request/sent-store';
 
 /**
  * MAY — ส่งแพลนลากตู้จาก Transport Request เข้า "หน้ากลางแพลนลากตู้ KOLA" (/tr/plan/<key> · เมนูชั่วคราว)
@@ -18,7 +16,9 @@ import type { HistoryBatch } from '@/lib/transport-request/sent-store';
  * ผู้ใช้กำหนด 8 ธ.ค. 69: เมนูนี้ไม่ส่งปลายทางเอง — BL ใหม่เข้าเป็น Waiting · BL ที่ Confirmed แล้วชีตเปลี่ยน = "แก้ไขรอคอนเฟิร์ม"
  *   ของที่ไปถึง ERP SHIPME + ERP TTN เกิดจากปุ่ม Confirm / Request Cancellation ที่หน้ากลาง (1 ครั้ง = 1 รอบ → ปลายทางกด "รับทราบ")
  *   BL ที่หายจากชีต: Waiting ลบออกเลย · Confirmed ติดป้าย "ไม่อยู่ในชีตแล้ว" ให้ไปขอยกเลิกที่หน้ากลาง
- * แจ้งเตือนเป็น Web push ของหน้ากลาง (ไม่แจ้ง LINE แล้ว) · สถานะรับทราบของแต่ละรอบดูได้ในประวัติ
+ * แจ้งเตือนเป็น Web push ของหน้ากลาง (ไม่แจ้ง LINE แล้ว)
+ * ผู้ใช้กำหนด 14 ธ.ค. 69: แถวจากชีตแก้ ไฟล์งาน / วัน TRANSPORT ที่นี่ไม่ได้ — แก้ที่ชีต Booking แล้วกด ↻ ดึงใหม่ ·
+ *   เอาคำอธิบาย / ตั้งวันทีเดียว / ลดออกรายแถว / ลบแถว / ประวัติรอบการส่งออก (ปลายทางกดรับทราบที่ระบบตัวเอง)
  */
 type ShipmeLine = { line: number; status: 'new' | 'update' | 'error'; error: string; warning: string; shipping: string };
 type Checked = {
@@ -47,35 +47,16 @@ const sentWhen = (iso: string) => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('th-TH-u-ca-gregory', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
 };
 const ACTION_ICON: Record<Change['action'], string> = { add: '➕ เพิ่ม', edit: '✏️ แก้', move: '📅 ย้ายวัน', remove: '🗑 ลด' };
-const DEST_SHORT: Record<Dest, string> = { shipme: 'SHIPME', ttn: 'TTN' };
-const DESTS: Dest[] = ['shipme', 'ttn'];
-const DEST_BADGE: Record<string, string> = { acked: 'approved', pending: 'pending', failed: 'rejected', queued: 'neutral' };
 
-/** สถานะที่ปลายทางของรอบ — "SHIPME รอรับทราบ · TTN รับทราบแล้ว 7/12 14:05 โดย สมชาย" */
-function RoundBadges({ round }: { round: RoundStatus | undefined }) {
-  if (!round) return <span className="tr-muted">ก่อนมีระบบรับทราบ</span>;
-  const shown = DESTS.filter((d) => round[d].state !== 'none');
-  if (!shown.length) return <span className="tr-muted">ไม่มีรายการของปลายทาง</span>;
-  return <>{shown.map((d) => {
-    const s = round[d];
-    const title = s.state === 'acked' ? [s.ackedAt ? `รับทราบ ${sentWhen(s.ackedAt)}` : '', s.ackedBy, s.detail].filter(Boolean).join(' · ') : s.detail;
-    return (
-      <span key={d} className={`badge ${DEST_BADGE[s.state] ?? 'neutral'}`} title={title || undefined}>
-        {DEST_SHORT[d]} {destText(s)}{s.state === 'acked' && s.ackedAt ? ` ${sentWhen(s.ackedAt)}` : ''}
-      </span>
-    );
-  })}</>;
-}
 /** รายละเอียดสั้นของการแก้ (ช่องที่เปลี่ยน · วันย้าย) */
 const changeDetail = (fields: Record<string, [string, string]>, skipDate = false) =>
   Object.entries(fields).filter(([k]) => !skipDate || k !== 'transportDate').map(([k, v]) => fieldText(k, v)).join(' · ');
 
 /** สถานะของแถวในหน้ากลางแพลนลากตู้ + สิ่งที่ชีตต่างจากหน้ากลาง (ยังไม่ได้ส่งเข้า) */
-function StatusCell({ st, mark, waiting }: { st: RowState | undefined; mark: HubMark | undefined; waiting?: Dest[] }) {
+function StatusCell({ st, mark }: { st: RowState | undefined; mark: HubMark | undefined }) {
   if (!st) return <span className="tr-muted">—</span>;
   if (st.kind === 'new' || !mark) return <span className="badge neutral">ยังไม่เข้าหน้ากลาง</span>;
-  const who = <><small className="tr-sub">อัปเดต {sentWhen(st.sent.sentAt)} · {st.sent.sentBy}</small>
-    {waiting?.length ? <small className="tr-sub" title="แพลนปลายทางเปลี่ยนเมื่อปลายทางกดรับทราบ">⏳ รอรับทราบ: {waiting.map((d) => DEST_SHORT[d]).join(' · ')}</small> : null}</>;
+  const who = <small className="tr-sub">อัปเดต {sentWhen(st.sent.sentAt)} · {st.sent.sentBy}</small>;
   if (mark.status === 'cancel_requested') {
     return <><span className="badge rejected">{STATUS_LABEL.cancel_requested}</span>
       <small className="tr-sub">รอปลายทางยืนยันยกเลิก (ส่งไม่ได้)</small>{who}</>;
@@ -89,6 +70,8 @@ function StatusCell({ st, mark, waiting }: { st: RowState | undefined; mark: Hub
     {st.kind === 'edit' ? <small className="tr-sub" title={then}>ชีตเปลี่ยน: {changeDetail(st.fields)}</small> : null}
     {who}</>;
 }
+/** แก้ที่ชีต Booking แล้วกด ↻ ดึงใหม่ (ผู้ใช้กำหนด 14 ธ.ค. 69) */
+const SHEET_ONLY = 'แก้ไม่ได้ที่นี่ — แก้ที่ชีต Booking แล้วกด ↻ ดึงใหม่';
 const renumber = (rows: TrRow[]) => rows.map((r, i) => ({ ...r, line: i + 1 }));
 
 export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady }:
@@ -107,8 +90,8 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
   const [message, setMessage] = useState<{ tone: 'ok' | 'warn'; text: string; link?: string } | null>(null);
   /** ป้ายสถานะในหน้ากลางแพลนลากตู้ของแต่ละ BL — คีย์ = BL (keyOf) */
   const [hubMarks, setHubMarks] = useState<Record<string, HubMark>>({});
-  /** วันที่ TRANSPORT ที่จะตั้งให้หลายแถวทีเดียว */
-  const [bulkDate, setBulkDate] = useState('');
+  /** แถวมาจากชีต = แก้ ไฟล์งาน / วัน TRANSPORT ไม่ได้ (แก้ที่ชีต Booking แล้วดึงใหม่) · รูป / ข้อความ ยังแก้ได้ */
+  const [fromSheet, setFromSheet] = useState(false);
   const confirmDialog = useRef<HTMLDialogElement>(null);
   /** สถานะเทียบกับค่าปัจจุบันในหน้ากลาง — คีย์ = BL (keyOf) แก้แถวแล้วสถานะไม่หลุด */
   const [states, setStates] = useState<Record<string, RowState>>({});
@@ -116,11 +99,6 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
   const [gone, setGone] = useState<Gone[]>([]);
   /** BL ที่จะลดออกจากแพลนตอนส่งรอบนี้ — BL ที่หายจากชีตติ๊กให้เอง */
   const [removeKeys, setRemoveKeys] = useState<Set<string>>(new Set());
-  const [history, setHistory] = useState<HistoryBatch[] | null>(null);
-  /** สถานะที่ปลายทางของแต่ละรอบ (batchId) + BL ที่ปลายทางยังไม่รับทราบ */
-  const [rounds, setRounds] = useState<Record<string, RoundStatus>>({});
-  const [waiting, setWaiting] = useState<Record<string, Dest[]>>({});
-  const [checking, setChecking] = useState(false);
   /** แท็บสถานะของตาราง (ผู้ใช้กำหนด 13 ธ.ค. 69) — กดส่งยังส่งทุกแถวที่ต้องส่ง ไม่ใช่เฉพาะแท็บที่เปิด */
   const [tab, setTab] = useState<'all' | MenuTab>('all');
 
@@ -141,7 +119,8 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
       .map((file) => ({ key: `${file.name}-${file.size}-${Math.random()}`, file, url: URL.createObjectURL(file) }))].slice(0, 5));
   }
 
-  function load(next: TrRow[]) {
+  function load(next: TrRow[], sheet = false) {
+    setFromSheet(sheet);
     setRows(renumber(next).map((r) => ({ ...r, source: srcOf(r) })));
     setReadNotes({});
     setChecked(null);
@@ -160,7 +139,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
     // BL ในหน้ากลางที่ชีตเลื่อนไปวันอื่น = ย้ายวันให้เอง · หายจากชีต = ติ๊กลดออกจากแพลนให้เอง (ผู้ใช้ไม่ต้องติ๊กทีละรายการ ยกเลิกได้ก่อนส่ง)
     const moved = res.gone.filter((g) => g.movedTo);
     const dropped = res.gone.filter((g) => !g.movedTo);
-    load([...res.rows, ...moved.map((g) => ({ ...g.movedTo!, source: g.movedTo!.source || g.sent.source }))]);
+    load([...res.rows, ...moved.map((g) => ({ ...g.movedTo!, source: g.movedTo!.source || g.sent.source }))], true);
     setStates({
       ...statesByKey(res.rows, res.states),
       ...Object.fromEntries(moved.map((g) => [g.sent.blKey, { kind: 'move', sent: g.sent, fields: { transportDate: [g.sent.transportDate, g.movedTo!.transportDate] } } as RowState])),
@@ -168,27 +147,18 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
     setHubMarks(res.hub);
     setGone(dropped);
     setRemoveKeys(new Set(dropped.map((g) => g.sent.blKey)));
-    setWaiting(res.waiting);
     const notes = res.notes.length ? ` · ⚠ ${res.notes.join(' · ')}` : '';
     const auto = [moved.length ? `ชีตเลื่อนวัน ${moved.length} BL (ใส่เป็นย้ายวันให้แล้ว)` : '', dropped.length ? `ไม่อยู่ในชีตแล้ว ${dropped.length} BL (จะลดออกจากแพลน)` : '']
       .filter(Boolean).join(' · ');
-    setMessage(res.rows.length || res.gone.length
-      ? { tone: res.notes.length ? 'warn' : 'ok', text: `ชีต Transport Request · TRANSPORT ${dmy(res.date)}: ${res.rows.length} BL${res.rows.length ? ` (${bySource(res.rows)})` : ''}${auto ? ` · ${auto}` : ''} — ตรวจค่าในตาราง แล้วกด "ตรวจกับ SHIPME"${notes}` }
-      : { tone: 'warn', text: `ไม่มีงานที่วันที่ TRANSPORT ${dmy(res.date)} ในชีต MAESOT FREEZONE / TRANSIT${notes}` });
+    // ดึงได้ปกติไม่ต้องมีข้อความ (ผู้ใช้กำหนด 14 ธ.ค. 69) — บอกเฉพาะที่ระบบทำให้เอง / คำเตือน / ไม่มีงาน
+    setMessage(!res.rows.length && !res.gone.length
+      ? { tone: 'warn', text: `ไม่มีงานที่วันที่ TRANSPORT ${dmy(res.date)} ในชีต MAESOT FREEZONE / TRANSIT${notes}` }
+      : auto || notes ? { tone: res.notes.length ? 'warn' : 'ok', text: `${auto}${notes}`.replace(/^ · /, '') } : null);
   }
   /** สถานะจากเซิร์ฟเวอร์ (คีย์ = เลขแถว) → คีย์ = BL ของแถวนั้น */
   function statesByKey(list: TrRow[], byLine: Record<number, RowState>) {
     return Object.fromEntries(list.filter((r) => byLine[r.line]).map((r) => [keyOf(r.bl), byLine[r.line]]));
   }
-  /** ประวัติ + สถานะรับทราบ — เซิร์ฟเวอร์ส่งรอบที่ยังไม่ถึงปลายทางใหม่ และถามปลายทางว่ารับทราบแล้วหรือยังก่อนตอบ */
-  async function refreshHistory(date = sheetDate) {
-    setChecking(true);
-    const res = await transportHistory(date || undefined).catch(() => null);
-    setChecking(false);
-    setHistory(res?.ok ? res.batches : []);
-    if (res?.ok) { setRounds(res.rounds); setWaiting(res.waiting); }
-  }
-  useEffect(() => { void refreshHistory(); }, [sheetDate]); // eslint-disable-line react-hooks/exhaustive-deps
   // เปิดหน้ามา = ดึงงานของวันนี้ให้เลย
   useEffect(() => { if (mode === 'sheet' && !sheetDate && !busy) void loadSheet(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -212,20 +182,6 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
 
   function edit(line: number, patch: Partial<TrRow>) {
     setRows((cur) => cur.map((r) => (r.line === line ? { ...r, ...patch } : r)));
-    setChecked(null);
-  }
-  /** ตั้งวันที่ TRANSPORT ทีเดียว — ทุกแถว หรือเฉพาะแถวที่ยังไม่มีวันที่ · แก้แล้วต้องตรวจกับ SHIPME ใหม่ */
-  function setAllDates(onlyEmpty: boolean) {
-    if (!bulkDate) return;
-    const n = rows.filter((r) => !onlyEmpty || !r.transportDate).length;
-    setRows((cur) => cur.map((r) => (!onlyEmpty || !r.transportDate ? { ...r, transportDate: bulkDate } : r)));
-    setChecked(null);
-    setMessage({ tone: 'ok', text: `ตั้งวันที่ TRANSPORT ${dmy(bulkDate)} ให้ ${n} แถวแล้ว — กด "ตรวจกับ SHIPME" ใหม่ก่อนส่ง` });
-  }
-  function remove(line: number) {
-    setRows((cur) => renumber(cur.filter((r) => r.line !== line)));
-    setReadNotes((cur) => Object.fromEntries(Object.entries(cur).filter(([k]) => Number(k) < line)
-      .concat(Object.entries(cur).filter(([k]) => Number(k) > line).map(([k, v]) => [String(Number(k) - 1), v]))));
     setChecked(null);
   }
 
@@ -289,7 +245,6 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
         : `ไม่มีอะไรเปลี่ยนจากที่อยู่ในหน้าแพลนกลาง${warn}`,
       link: done.boardUrl ? `${done.boardUrl}${s.dates.length === 1 ? `#d-${s.dates[0]}` : ''}` : undefined,
     });
-    void refreshHistory();
   }
 
   function toggleRemove(blKey: string) {
@@ -365,7 +320,6 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
 
       {mode === 'sheet' ? (
         <div className="tr-input">
-          <span className="tr-hint">ดึงจากชีต Transport Request ทีเดียวทั้ง <b>MAESOT FREEZONE</b> (เฉพาะ NOTIFY = KOLA) และ <b>TRANSIT</b> (แท็บ TS 2026) ตามวันที่ TRANSPORT (วันลากตู้) — แทนสคริปต์แจ้งลากตู้ใน Google Sheet</span>
           <div className="tr-toolbar tr-days" role="group" aria-label="วันที่ TRANSPORT">
             {(days.length ? days : [{ label: 'วันนี้', date: '', bl: 0, boxes: 0 }, { label: 'พรุ่งนี้', date: '', bl: 0, boxes: 0 }, { label: 'อีก 2 วัน', date: '', bl: 0, boxes: 0 }])
               .map((d, i) => (
@@ -423,19 +377,6 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
       {/* ไม่มีแถวในชีตวันนี้แต่มี BL ในหน้ากลาง (ถูกเอาออกจากชีตหมด) ยังต้องเห็นตารางเพื่อลดออกจากแพลนได้ */}
       {rows.length || gone.length ? (
         <>
-          {/* ตั้งวันที่ TRANSPORT ได้ทีเดียว (ทีมขอ) — ยังแก้รายแถวในตารางได้ */}
-          <div className="tr-toolbar tr-bulk-date">
-            <label className="mini">
-              <span>ตั้งวันที่ TRANSPORT ทีเดียว</span>
-              <input type="date" value={bulkDate} disabled={!!busy} onChange={(e) => setBulkDate(e.target.value)} />
-            </label>
-            <button type="button" className="button primary" disabled={!bulkDate || !!busy} onClick={() => setAllDates(false)}>
-              ใช้กับทุกแถว ({rows.length})
-            </button>
-            <button type="button" className="button" disabled={!bulkDate || !!busy || rows.every((r) => r.transportDate)} onClick={() => setAllDates(true)}>
-              เฉพาะแถวที่ยังว่าง ({rows.filter((r) => !r.transportDate).length})
-            </button>
-          </div>
           <div className="tr-tabs" role="tablist" aria-label="สถานะในหน้าแพลนกลาง">
             <button type="button" role="tab" aria-selected={tab === 'all'} className={`button tiny${tab === 'all' ? ' primary' : ''}`}
               onClick={() => setTab('all')}>ทั้งหมด {rows.length + gone.length}</button>
@@ -475,7 +416,6 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                   <th className="tr-c-do">DO</th>
                   <th className="tr-c-shipme">SHIPME</th>
                   <th className="tr-c-notes">คำเตือน</th>
-                  <th className="tr-c-del" aria-label="ลบแถว" />
                 </tr>
               </thead>
               <tbody>
@@ -492,17 +432,20 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                   return (
                     <tr key={r.line} className={error ? 'tr-row-error' : removing ? 'tr-row-removing' : warnClass}>
                       <td className="tr-no">{r.line}</td>
-                      <td className="tr-status"><StatusCell st={st} mark={hubMarks[blKey]} waiting={waiting[blKey]} />
-                        {st && st.kind !== 'new' && hubMarks[blKey] && hubMarks[blKey].status !== 'cancel_requested' ? (
-                          <label className="tr-remove"><input type="checkbox" checked={removing} disabled={!!busy} onChange={() => toggleRemove(blKey)} /> ลดออกจากแพลน</label>
-                        ) : null}</td>
-                      <td className="tr-c-src"><select value={srcOf(r)} disabled={!!busy} aria-label="ไฟล์งาน SHIPME"
-                        onChange={(e) => edit(r.line, { source: e.target.value })}>
-                        {TR_SOURCES.map((x) => <option key={x} value={x}>{SRC_SHORT[x]}</option>)}
-                      </select></td>
-                      <td className="tr-c-date"><input type="date" value={r.transportDate} disabled={!!busy} aria-label="TRANSPORT"
-                        onChange={(e) => edit(r.line, { transportDate: e.target.value })} />
-                        {r.eta ? <small className="tr-sub">ETA {dmy(r.eta)}</small> : null}</td>
+                      <td className="tr-status"><StatusCell st={st} mark={hubMarks[blKey]} /></td>
+                      {fromSheet ? <>
+                        <td className="tr-c-src" title={SHEET_ONLY}>{SRC_SHORT[srcOf(r)] ?? srcOf(r)}</td>
+                        <td className="tr-c-date" title={SHEET_ONLY}>{dmy(r.transportDate) || <span className="tr-muted">—</span>}
+                          {r.eta ? <small className="tr-sub">ETA {dmy(r.eta)}</small> : null}</td>
+                      </> : <>
+                        <td className="tr-c-src"><select value={srcOf(r)} disabled={!!busy} aria-label="ไฟล์งาน SHIPME"
+                          onChange={(e) => edit(r.line, { source: e.target.value })}>
+                          {TR_SOURCES.map((x) => <option key={x} value={x}>{SRC_SHORT[x]}</option>)}
+                        </select></td>
+                        <td className="tr-c-date"><input type="date" value={r.transportDate} disabled={!!busy} aria-label="TRANSPORT"
+                          onChange={(e) => edit(r.line, { transportDate: e.target.value })} />
+                          {r.eta ? <small className="tr-sub">ETA {dmy(r.eta)}</small> : null}</td>
+                      </>}
                       <td className="tr-c-cust">{r.sheetCustomer || <span className="tr-muted">—</span>}</td>
                       <td className="tr-c-shipper"><input value={r.customer} disabled={!!busy} aria-label="ชิปเปอร์" onChange={(e) => edit(r.line, { customer: e.target.value })} /></td>
                       <td className="tr-c-vessel"><input className="tr-short" value={r.vessel} disabled={!!busy} aria-label="SHIPLINE" onChange={(e) => edit(r.line, { vessel: e.target.value })} />
@@ -516,12 +459,11 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                       <td className="tr-c-port"><input className="tr-short" value={r.port} disabled={!!busy} aria-label="ท่า" onChange={(e) => edit(r.line, { port: e.target.value })} /></td>
                       <td>{!m ? <span className="tr-muted">—</span> : m.jobNo ? <span className="badge approved">{m.jobNo}</span> : <span className="badge pending">ไม่พบ</span>}</td>
                       <td>{!m || m.doComplete === null ? <span className="tr-muted">—</span>
-                        : m.doComplete ? <span className="badge approved" title="สายเรืออนุมัติ DO แล้ว (แถบ DO Complete)">✓ DO</span>
+                        : m.doComplete ? <span className="badge approved" title="สายเรืออนุมัติ DO แล้ว (แถบ DO Complete)">อนุมัติเรียบร้อย</span>
                         : <span className="badge rejected" title="ยังไม่อยู่แถบ DO Complete">ยัง</span>}</td>
                       <td>{s ? <><span className={`badge ${STATUS[s.status][1]}`} title="สถานะในแพลน SHIPME ตอนตรวจ (ก่อนรับทราบรอบที่ค้าง)">{STATUS[s.status][0]}</span>
                         {s.shipping ? <small className="tr-sub">ชิปปิ้ง {s.shipping}</small> : null}</> : <span className="tr-muted">—</span>}</td>
                       <td className="tr-notes">{error ? <b className="tr-error">{error}</b> : null}{notes.map((n) => <span key={n}>{n}</span>)}</td>
-                      <td className="tr-c-del"><button type="button" className="icon-button" aria-label={`ลบแถว ${r.line}`} disabled={!!busy} onClick={() => remove(r.line)}>×</button></td>
                     </tr>
                   );
                 })}
@@ -530,7 +472,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                     <td className="tr-no">—</td>
                     <td className="tr-status"><span className="badge neutral">{STATUS_LABEL[hubMarks[g.sent.blKey]?.status ?? 'confirmed']} · ไม่อยู่ในชีตวันนี้</span>
                       <small className="tr-sub">อัปเดต {sentWhen(g.sent.sentAt)} · {g.sent.sentBy}</small></td>
-                    <td colSpan={15}>
+                    <td colSpan={14}>
                       <span className="tr-mono">{g.sent.bl}</span> · {SRC_SHORT[g.sent.source] ?? g.sent.source} · {g.sent.containers.length || g.sent.quantity} ตู้ · {g.sent.customer}
                       {' — '}<label className="tr-remove"><input type="checkbox" checked={removeKeys.has(g.sent.blKey)} disabled={!!busy}
                         onChange={() => toggleRemove(g.sent.blKey)} /> ลดออกจากแพลน (ติ๊กให้แล้วเพราะไม่อยู่ในชีต — เอาออกถ้ายังต้องลาก) ·{' '}
@@ -543,7 +485,7 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
                 <tr>
                   <td colSpan={9}>รวม {totals.bl} BL{rows.length ? ` (${bySource(rows)})` : ''}</td>
                   <td className="tr-num tr-c-qty">{totals.boxes}</td>
-                  <td colSpan={7} />
+                  <td colSpan={6} />
                 </tr>
               </tfoot>
             </table>
@@ -565,50 +507,6 @@ export function TransportRequestImport({ shipmeReady, ttnReady = false, aiReady 
           </div>
         </>
       ) : null}
-
-      <section className="tr-history">
-        <h2 className="section-title">ประวัติรอบการส่ง · สถานะรับทราบ{sheetDate ? ` · TRANSPORT ${dmy(sheetDate)}` : ''}</h2>
-        <div className="tr-toolbar">
-          <button type="button" className="button tiny" disabled={checking} onClick={() => void refreshHistory()}>
-            {checking ? 'กำลังตรวจ…' : '↻ ตรวจสถานะรับทราบ / ส่งรอบที่ค้างใหม่'}
-          </button>
-          <span className="tr-hint">แพลนที่ SHIPME / TTN เปลี่ยนเมื่อปลายทางกด &quot;รับทราบ&quot; — รอบที่ส่งไม่ถึงระบบส่งใหม่ให้เองทุกครั้งที่เปิดหน้านี้</span>
-        </div>
-        {history === null ? <p className="tr-muted">กำลังโหลด…</p> : !history.length ? <p className="tr-muted">ยังไม่มีประวัติ</p> : (
-          <div className="tr-history-list">
-            {history.map((b) => {
-              const n = (a: Change['action']) => b.changes.filter((c) => c.action === a).length;
-              return (
-                <details key={b.batchId}>
-                  <summary>
-                    <b>{sentWhen(b.at)}</b> · {b.by} · {(['add', 'edit', 'move', 'remove'] as const).filter((a) => n(a)).map((a) => `${ACTION_ICON[a]} ${n(a)}`).join(' · ')}
-                    {' · '}<a href={`/tr/${b.batchId}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>ตาราง</a>
-                    {' · '}<RoundBadges round={rounds[b.batchId]} />
-                  </summary>
-                  {rounds[b.batchId] ? (
-                    <p className="tr-hint">
-                      {DESTS.filter((d) => rounds[b.batchId][d].state !== 'none').map((d) => {
-                        const x = rounds[b.batchId][d];
-                        const more = x.state === 'acked' ? [x.ackedAt ? sentWhen(x.ackedAt) : '', x.ackedBy ? `โดย ${x.ackedBy}` : '', x.detail].filter(Boolean).join(' · ') : x.detail;
-                        return `${DEST_LABEL[d]}: ${destText(x)}${more ? ` (${more})` : ''}`;
-                      }).join(' · ')}
-                    </p>
-                  ) : null}
-                  <ul>
-                    {b.changes.map((c) => (
-                      <li key={`${c.action}-${c.blKey}`}>
-                        {ACTION_ICON[c.action]} <span className="tr-mono">{c.bl}</span> · {SRC_SHORT[c.source] ?? c.source}
-                        {c.action === 'move' ? ` · ${dm(c.fromDate)} → ${dm(c.transportDate)}` : ` · ${dm(c.transportDate)}`}
-                        {changeDetail(c.fields, c.action === 'move') ? ` · ${changeDetail(c.fields, c.action === 'move')}` : ''}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              );
-            })}
-          </div>
-        )}
-      </section>
 
       <dialog ref={confirmDialog} className="confirm-dialog">
         <div className="popover-head">

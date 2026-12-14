@@ -3112,7 +3112,7 @@ img.cgi-doc-file { overflow: auto; }
 .tr-thumbs .icon-button { position: absolute; top: 4px; right: 4px; background: var(--surface); }
 /* ตารางกว้างกว่าจอมือถือ — เลื่อนในกรอบ ไม่ดันทั้งหน้า */
 .tr-scroll { overflow-x: auto; border: 1px solid #9aa9b5; border-radius: 6px; background: var(--surface); }
-.tr-preview { border-collapse: collapse; width: 100%; min-width: 1480px; font-size: 13px; }
+.tr-preview { border-collapse: collapse; width: 100%; min-width: 1180px; font-size: 13px; }
 .tr-preview th, .tr-preview td { border: 1px solid #c3ccd4; padding: 4px 5px; vertical-align: top; }
 .tr-preview thead th { position: sticky; top: 0; background: #e8edf1; color: var(--ink); font-weight: 700; text-align: center; white-space: nowrap; line-height: 1.2; vertical-align: middle; }
 /* สีหัวตารางเดียวกับตารางขนส่งของ SHIPME */
@@ -3125,25 +3125,30 @@ img.cgi-doc-file { overflow: auto; }
 .tr-preview input:hover, .tr-preview textarea:hover { border-color: var(--line); }
 .tr-preview input:focus, .tr-preview textarea:focus { border-color: var(--blue); background: var(--surface); outline: none; }
 /* ความกว้างรายคอลัมน์ — ผูกกับชื่อคอลัมน์ (ไม่ใช้ลำดับ จะได้ไม่เลื่อนเมื่อเพิ่มคอลัมน์) ใช้ทั้งเมนู SHIPME และเมนูทดสอบ ERP TTN
-   ทุกคอลัมน์กำหนด width ยกเว้น "คำเตือน" — จอกว้างกว่าตาราง ที่ว่างที่เหลือจึงไปลงที่คำเตือนคอลัมน์เดียว (ไฟล์งาน / ชิปเปอร์ / จำนวนตู้ ไม่ยืดเอง เลข BL / ท่า ไม่ถูกบีบ) */
-.tr-preview .tr-c-src { width: 86px; min-width: 86px; }          /* ไฟล์งาน — พอดี dropdown MSFZ / TRANSIT */
+   ปรับตามข้อมูล (ผู้ใช้กำหนด 14 ธ.ค. 69): CUSTOMER / ชิปเปอร์ ไม่กำหนด width — จอกว้างกว่าตาราง ที่ว่างไปลงที่ชื่อ (ชื่อยาวไม่ถูกตัด) · คำเตือนกว้างคงที่
+   เลขตู้ / VESSEL / ท่า / DO กว้างพอให้ค่าเต็มไม่ถูกตัด */
+.tr-preview .tr-c-src { width: 80px; min-width: 72px; text-align: center; }   /* ไฟล์งาน — MSFZ / TRANSIT (dropdown เฉพาะแถวจากรูป / ข้อความ) */
 .tr-preview .tr-c-src select { width: 100%; min-width: 0; padding-left: 4px; padding-right: 2px; }
-.tr-preview .tr-c-date { width: 128px; min-width: 128px; }
-.tr-preview .tr-c-cust { width: 130px; min-width: 100px; }
-.tr-preview .tr-c-shipper { width: 170px; min-width: 130px; }
-.tr-preview .tr-c-vessel { width: 96px; min-width: 96px; }
-.tr-preview .tr-c-vessel .tr-sub { max-width: 84px; }
-.tr-preview .tr-c-bl { width: 256px; min-width: 256px; white-space: nowrap; }   /* พอสำหรับ KG1042026-75147-2(AMP0571960A1) = 31 ตัวอักษร */
-.tr-preview .tr-c-box { width: 104px; min-width: 104px; }
+.tr-preview .tr-c-date { width: 112px; min-width: 104px; white-space: nowrap; }
+.tr-preview .tr-c-cust { min-width: 110px; }
+.tr-preview .tr-c-shipper { min-width: 160px; }
+.tr-preview .tr-c-vessel { width: 128px; min-width: 120px; }
+.tr-preview .tr-c-vessel .tr-sub { max-width: 118px; }
+.tr-preview .tr-c-bl { min-width: 120px; white-space: nowrap; }   /* กว้างตามเลข BL ที่ยาวที่สุดของวัน (เช่น KG1042026-75147-2(AMP0571960A1) = 31 ตัวอักษร) */
+/* ช่องกรอก ชิปเปอร์ / เลข BL กว้างตามค่าจริง — คอลัมน์ไม่กว้างเกินข้อมูล และค่ายาวไม่ถูกตัด */
+.tr-preview .tr-c-bl input, .tr-preview .tr-c-shipper input { width: auto; min-width: 100%; field-sizing: content; }
+.tr-preview .tr-c-box { width: 124px; min-width: 124px; }
+/* เลขตู้ 11 ตัวอักษรอยู่บรรทัดเดียว · สูงตามจำนวนตู้ ไม่มีแถบเลื่อน */
+.tr-preview .tr-c-box textarea { white-space: pre; overflow: hidden; resize: none; field-sizing: content; }
 .tr-preview .tr-c-qty { width: 64px; min-width: 64px; }           /* จำนวนตู้ — เลข 3 หลัก */
 .tr-preview .tr-c-kg { width: 70px; min-width: 70px; text-align: right; }
-.tr-preview .tr-c-port { width: 60px; min-width: 60px; }
+.tr-preview .tr-c-port { width: 96px; min-width: 90px; }
 .tr-preview .tr-c-port input { min-width: 0; }
 .tr-preview .tr-c-job { width: 92px; }
-.tr-preview .tr-c-do { width: 56px; }
+.tr-preview .tr-c-do { width: 112px; text-align: center; }
 .tr-preview .tr-c-shipme { width: 84px; }
 .tr-preview .tr-c-pick, .tr-preview .tr-c-del { width: 40px; text-align: center; }
-.tr-preview .tr-c-notes { min-width: 100px; }
+.tr-preview .tr-c-notes { min-width: 160px; }
 .tr-mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .tr-num { text-align: center; }
 .tr-preview td.tr-num, .tr-preview input.tr-num { width: 46px; }
@@ -3172,8 +3177,13 @@ img.cgi-doc-file { overflow: auto; }
 .td-old td { color: var(--muted); }
 .td-sent { display: flex; flex-direction: column; gap: 6px; }
 
-/* MAY Transport Request — แถบตั้งวันที่ TRANSPORT ทีเดียว เหนือตาราง */
-.tr-bulk-date { margin: 8px 0; padding: 8px 10px; background: var(--blue-soft); border: 1px solid var(--line); border-radius: 8px; }
+/* ปุ่มเด่น "เปิดหน้าแพลนกลาง" ที่หัวเมนูส่ง Transport Request (ผู้ใช้กำหนด 14 ธ.ค. 69) */
+.tr-board-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; }
+.tr-board-cta .tr-hint { margin-top: 0; }
+.tr-board-btn { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 20px; font-size: 16px; font-weight: 700;
+  border-radius: 10px; text-decoration: none; box-shadow: 0 2px 8px rgba(31, 60, 120, .25); }
+.tr-board-btn small { font-size: 12px; font-weight: 400; opacity: .9; }
+.tr-board-btn:hover { text-decoration: none; filter: brightness(1.08); }
 /* สถานะส่ง SHIPME แล้ว + แก้ไขหลังส่ง */
 .tr-status { width: 150px; min-width: 132px; }
 .tr-status .tr-sub { white-space: normal; max-width: 220px; }

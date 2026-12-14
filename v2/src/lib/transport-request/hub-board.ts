@@ -23,7 +23,7 @@ export type HubItem = {
   /** คีย์ของแถวในฐานข้อมูล (ปุ่ม Confirm / ลบ / ขอยกเลิกใช้คีย์นี้) — bl อาจเป็นเลขใหม่ที่รอคอนเฟิร์ม */
   blKey: string; bl: string; kind: 'MSFZ' | 'TRANSIT'; pic: string; eta: string; shipper: string; product: string;
   quantity: number; containers: string[]; weightKg: number | null; shipline: string; port: string; pod: string; destination: string;
-  doText: '' | 'ส่งแลกแล้ว' | '✓'; eoffice: boolean;
+  doText: '' | 'รอสายเรืออนุมัติ' | 'อนุมัติเรียบร้อย'; eoffice: boolean;
   status: HubStatus;
   /** สถานะที่ปลายทางของรอบล่าสุด เช่น 'SHIPME ✓ 9/12 14:05' · 'TTN ⏳' · 'TTN: รอเลขตู้' */
   dests: string[];
@@ -84,7 +84,7 @@ function itemOf(h: HubRow, job: JobInfo | undefined, round: RoundStatus | undefi
     blKey: h.blKey, bl: v.bl, kind, pic: (v.sheetCustomer ?? '').trim(), eta: v.eta, shipper: v.customer, product: job?.product ?? '',
     quantity: v.containers.length || v.quantity, containers: v.containers, weightKg: kg(v.weightKg) ?? kg(job?.grossWeight),
     shipline: v.vessel, port: v.port, pod: job?.pod ?? '', destination: kind === 'MSFZ' ? 'MSFZ' : (v.destination ?? '').trim(),
-    doText: job?.doCompletedAt ? '✓' : job?.doExchangedAt ? 'ส่งแลกแล้ว' : '', eoffice: Boolean(job?.eofficeSentAt),
+    doText: job?.doCompletedAt ? 'อนุมัติเรียบร้อย' : job?.doExchangedAt ? 'รอสายเรืออนุมัติ' : '', eoffice: Boolean(job?.eofficeSentAt),
     status: h.status, dests,
     pending: Object.entries(fields).map(([k, f]) => fieldText(k, f)),
     changed: Object.keys(fields).flatMap((k) => (CHANGED[k] ? [CHANGED[k]] : [])),

@@ -18,19 +18,13 @@ export default async function HeadTransportRequestPage() {
     <>
       <div className="page-head">
         <h1>ส่ง Transport Request → SHIPME <span className="badge neutral">ชั่วคราว</span></h1>
-        <p>
-          อ่านชีต / รูปตาราง / ข้อความ · จับคู่กับงานใน KOLA · ตรวจกับ SHIPME แล้ว<b>ส่งเข้าหน้าแพลนกลาง</b> (สถานะ Waiting) ·
-          วันที่ของงาน = คอลัมน์ TRANSPORT
-        </p>
-        <p>
-          ชุดที่พร้อมจริงกด <b>Confirm</b> ที่หน้าแพลนกลาง แพลนจึงไปรอที่ ERP SHIPME และ ERP TTN —
-          ทีม SHIPME และ Sale KOLA (TTN) กด <b>รับทราบ</b> แพลนของปลายทางจึงปรับให้ตรงกับ KOLA · ดูว่าใครรับทราบแล้วในประวัติด้านล่าง
-        </p>
         {boardPath() ? (
-          <p>
-            <a href={boardPath()} target="_blank" rel="noreferrer">🗂 หน้าแพลนกลาง (Confirm · คัดลอกลงชีต · เปิดการแจ้งเตือน)</a>{' '}
-            — ลิงก์คงที่ เปิดดูได้ไม่ต้องล็อกอิน (SHIPME / TTN ใช้ลิงก์เดียวกัน)
-          </p>
+          <div className="tr-board-cta">
+            <a className="button primary tr-board-btn" href={boardPath()} target="_blank" rel="noreferrer">
+              🗂 เปิดหน้าแพลนกลาง <small>Confirm · คัดลอกลงชีต · เปิดการแจ้งเตือน</small>
+            </a>
+            <span className="tr-hint">ลิงก์คงที่ เปิดดูได้ไม่ต้องล็อกอิน (SHIPME / TTN ใช้ลิงก์เดียวกัน)</span>
+          </div>
         ) : null}
       </div>
       <TransportRequestImport shipmeReady={shipmeConfigured()} ttnReady={ttnConfigured()} aiReady={aiConfigured()} />
