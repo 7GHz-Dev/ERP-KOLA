@@ -28,6 +28,7 @@ const COLS: Col[] = [
   { k: 'bl', h: 'เลข BL', g: B }, { k: 'containerNo', h: 'CONTAINER NO.', t: 'stack', g: B }, { k: 'quantity', h: 'จำนวนตู้', t: 'qty', g: Y },
   { k: 'doFee', h: 'แลก DO', t: 'money', g: Y, red: true }, { k: 'dem', h: 'DEM', t: 'money', g: Y, hr: true },
   { k: 'extraMovement', h: 'EXTRA MOVEMENT', t: 'money', g: Y, hr: true, red: true }, { k: 'storage', h: 'STORAGE', t: 'money', g: Y, hr: true },
+  { k: 'relocation', h: 'RELOCATION', t: 'money', g: Y, hr: true },
   { k: 'liftOn', h: 'LIFT ON', t: 'money', g: Y }, { k: 'liftOff', h: 'LIFT OFF', t: 'money', g: Y }, { k: 'orderForm', h: 'ORDER FORM', t: 'money', g: Y },
   { k: 'overtime', h: 'ค่าล่วงเวลา', t: 'money', g: P }, { k: 'sealFee', h: 'ค่าตะกั่ว', t: 'money', g: P }, { k: 'prb', h: 'พรบ.', t: 'money', g: P },
   { k: 'prbService', h: 'ค่าบริการ พรบ.', t: 'money', g: O }, { k: 'inspectorFee', h: 'ค่านายตรวจ', t: 'money', g: O },
