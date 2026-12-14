@@ -72,8 +72,7 @@ export async function cancelHub(blKeys: unknown, reason: unknown, by: string): P
     const { changes, skipped } = cancelChanges(rows);
     if (!changes.length) return { ok: true, done: 0, skipped: [...skipped, ...missing], notes: [] };
     const sent = await sendRound(changes, [], by, { reason: why });
-    const waiting = (['shipme', 'ttn'] as Dest[]).filter((d) => sent.status?.[d].state === 'pending');
-    pushAfter(cancelMsg(changes, why, waiting));
+    pushAfter(cancelMsg(changes, why));
     return { ok: true, done: changes.length, skipped: [...skipped, ...missing], notes: sent.notes };
   } catch (e) {
     return failed(e);

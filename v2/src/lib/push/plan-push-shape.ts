@@ -15,9 +15,7 @@ export function cleanSubscription(sub: unknown): PushSub | null {
 
 /**
  * ข้อความ → payload ของ service worker (public/plan-sw.js) · url = หน้ากลาง (+ วันลากถ้าเป็นวันเดียว)
- * ack = แจ้งเตือนมีปุ่ม "รับทราบและปรับแพลน" (service worker เรียก POST /api/tr/ack ด้วย key)
  */
-export function pushPayload(msg: { title: string; body: string; date: string; ack?: boolean }, boardKey: string) {
-  const base = { title: msg.title, body: msg.body, url: `/tr/plan/${boardKey}${msg.date ? `#d-${msg.date}` : ''}` };
-  return msg.ack ? { ...base, ack: true, key: boardKey } : base;
+export function pushPayload(msg: { title: string; body: string; date: string }, boardKey: string) {
+  return { title: msg.title, body: msg.body, url: `/tr/plan/${boardKey}${msg.date ? `#d-${msg.date}` : ''}` };
 }

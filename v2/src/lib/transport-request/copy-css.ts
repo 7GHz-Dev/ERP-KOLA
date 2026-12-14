@@ -38,7 +38,8 @@ export const HUB_CSS = `
 .hub-day small{display:block;color:#5b6478;font-size:12px;margin-top:2px}
 .hub-day[aria-pressed=true]{background:#2f3d6b;border-color:#2f3d6b;color:#fff}
 .hub-day[aria-pressed=true] small{color:#d5dbf0}
-.hub-day-more{border:1px solid #c7cddb;background:#fff;border-radius:10px;padding:8px 10px;font:inherit;color:#1c2333;max-width:260px}
+.hub-day-more{display:inline-flex;align-items:center;gap:8px;border:1px solid #c7cddb;background:#fff;border-radius:10px;padding:6px 10px;color:#1c2333;font-weight:600}
+.hub-day-more input{border:0;background:transparent;font:inherit;font-weight:400;color:#1c2333;padding:2px 0;min-height:28px}
 .hub-manual{display:block;width:100%;box-sizing:border-box;border:1px solid #c7cddb;border-radius:8px;padding:8px;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;margin:0 0 10px;white-space:pre}
 .hub-tools{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:0 0 12px}
 .hub-seg{display:inline-flex;border:1px solid #c7cddb;border-radius:8px;overflow:hidden}
@@ -79,10 +80,6 @@ export const HUB_CSS = `
 .hub-badge.waiting{background:#ffdf85;color:#5c4100}
 .hub-badge.confirmed{background:#dff3e4;color:#1e6b3a}
 .hub-badge.cancel_requested{background:#fde2e2;color:#a32a1d}
-.hub-ack{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:#fffbeb;border:1px solid #f5d37a;border-left:5px solid #f59e0b;border-radius:10px;padding:10px 12px;margin:0 0 12px}
-.hub-ack .hub-result{flex-basis:100%;margin:0;white-space:pre-line}
-.hub-ack-note{color:#5b6478;font-size:13px}
-.hub-link{border:0;background:none;padding:0;color:#2f5bd3;text-decoration:underline;font:inherit;cursor:pointer}
 .hub-head-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end}
 .hub-push{display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center}
 .hub-push-note{color:#5b6478;font-size:13px;max-width:360px}

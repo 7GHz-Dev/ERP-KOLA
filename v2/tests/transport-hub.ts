@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import type { DestState, RoundStatus } from '../src/lib/transport-request/rounds';
 import type { Change, RowState, SentRow } from '../src/lib/transport-request/sent';
-import { ackMsg, ackText, cancelMsg, confirmMsg, deleteMsg, failedMsg, intakeMsg } from '../src/lib/transport-request/hub-text';
+import { ackMsg, cancelMsg, confirmMsg, deleteMsg, failedMsg, intakeMsg } from '../src/lib/transport-request/hub-text';
 import { cleanSubscription, pushPayload } from '../src/lib/push/plan-push-shape';
 import {
   cancelChanges, cancelSettled, confirmChanges, hubCurrent, hubFinder, menuStates, menuTab, menuWarn, planIntake, planJobDrift, rowValues, STATUS_LABEL,
@@ -276,27 +276,15 @@ assert.deepEqual(
   assert.deepEqual(pushPayload({ title: 'แพลนลากตู้ KOLA', body: 'x', date: '2026-12-10' }, 'k'.repeat(24)),
     { title: 'แพลนลากตู้ KOLA', body: 'x', url: `/tr/plan/${'k'.repeat(24)}#d-2026-12-10` });
   assert.equal(pushPayload({ title: 't', body: 'x', date: '' }, 'abc').url, '/tr/plan/abc');
-  // มีรอบรอรับทราบ → แจ้งเตือนมีปุ่ม "รับทราบและปรับแพลน" (service worker ใช้ key เรียก /api/tr/ack)
-  assert.deepEqual(pushPayload({ title: 't', body: 'x', date: '', ack: true }, 'abc'), { title: 't', body: 'x', url: '/tr/plan/abc', ack: true, key: 'abc' });
 }
 
-// ---- ปุ่ม "รับทราบและปรับแพลน" บนการแจ้งเตือน (ผู้ใช้กำหนด 13 ธ.ค. 69) ----
+// ---- การแจ้งเตือนไม่มีปุ่มรับทราบ — ปลายทางกดรับทราบที่ระบบตัวเอง (ผู้ใช้กำหนด 14 ธ.ค. 69) ----
 {
   const add = { action: 'add', bl: 'B1', prevBl: '', transportDate: '2026-12-10', fromDate: '', customer: '', boxes: 1, fields: {} } as unknown as Change;
-  assert.equal(confirmMsg([add], ['shipme', 'ttn']).ack, true, 'Confirm ที่ปลายทางได้รับ = มีปุ่ม');
-  assert.equal(confirmMsg([add], []).ack, undefined, 'ส่งไม่ถึงปลายทางเลย = ไม่มีปุ่ม');
-  assert.equal(cancelMsg([{ ...add, action: 'remove' } as Change], '', ['ttn']).ack, true);
-  assert.equal(cancelMsg([{ ...add, action: 'remove' } as Change], '').ack, undefined);
-  assert.equal(failedMsg('shipme').ack, undefined);
-
-  assert.deepEqual(ackText([]), { ok: true, text: 'ไม่มีแพลนที่รอรับทราบ' });
-  assert.deepEqual(ackText([
-    { dest: 'shipme', ok: true, summaries: ['บันทึก 2', 'บันทึก 2', 'ลบ 1'], error: '', stuck: 0 },
-    { dest: 'ttn', ok: true, summaries: ['งานใหม่ 3'], error: '', stuck: 1 },
-  ]), { ok: true, text: '✅ SHIPME รับทราบ 3 รอบ — บันทึก 2 · ลบ 1\n✅ TTN รับทราบ 1 รอบ — งานใหม่ 3 · ส่งไม่ถึงอีก 1 รอบ (ระบบส่งใหม่ให้เอง)' });
-  const bad = ackText([{ dest: 'ttn', ok: false, summaries: [], error: 'ติดต่อ ERP TTN ไม่ได้', stuck: 0 }, { dest: 'shipme', ok: true, summaries: [], error: '', stuck: 2 }]);
-  assert.equal(bad.ok, false);
-  assert.equal(bad.text, '❗ TTN ปรับแพลนไม่สำเร็จ: ติดต่อ ERP TTN ไม่ได้\nSHIPME ไม่มีรอบที่รอรับทราบ · ส่งไม่ถึงอีก 2 รอบ (ระบบส่งใหม่ให้เอง)');
+  assert.equal('ack' in confirmMsg([add], ['shipme', 'ttn']), false);
+  assert.match(confirmMsg([add], ['shipme', 'ttn']).body, /รอ SHIPME · TTN รับทราบ$/);
+  assert.equal('ack' in cancelMsg([{ ...add, action: 'remove' } as Change], ''), false);
+  assert.deepEqual(Object.keys(pushPayload({ title: 't', body: 'x', date: '' }, 'abc')).sort(), ['body', 'title', 'url']);
 }
 
 // ================= เมนูส่งเทียบกับหน้ากลาง (menuStates) =================

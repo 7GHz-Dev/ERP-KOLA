@@ -9,7 +9,7 @@ import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, perB
 
 /**
  * หน้ากลางแพลนลากตู้ KOLA — ERP KOLA / ERP SHIPME / ERP TTN ดูร่วมกัน (ผู้ใช้กำหนด 8 ธ.ค. 69)
- *   แสดงทีละวัน: ปุ่ม วันนี้ / พรุ่งนี้ / 2 วันหน้า (เปิดหน้า = พรุ่งนี้เสมอ · ลิงก์ #d-YYYY-MM-DD จากการแจ้งเตือน / เมนูส่ง เปิดที่วันนั้น) — ผู้ใช้กำหนด 8 ธ.ค. 69
+ *   แสดงทีละวัน: ปุ่ม วันนี้ / พรุ่งนี้ / 2 วันหน้า + เลือกวันอื่นจากปฏิทิน (ผู้ใช้กำหนด 14 ธ.ค. 69) (เปิดหน้า = พรุ่งนี้เสมอ · ลิงก์ #d-YYYY-MM-DD จากการแจ้งเตือน / เมนูส่ง เปิดที่วันนั้น) — ผู้ใช้กำหนด 8 ธ.ค. 69
  *   ดูได้ 2 แบบ: รายชุด BL (หุบ / ขยายตามจำนวนตู้ แบบแพลนงานของ SHIPME) · รายตู้ (น้ำหนักรวมเฉลี่ยตามจำนวนตู้)
  *   หัวตารางของวัน: 📋 คัดลอก (ต่อท้ายชีต) = 6 คอลัมน์ของชีต SHIPME ตู้ละแถว (ปุ่มเดียวกับหน้า /tr/<ชุดที่ส่ง>) — ปุ่มคัดลอกตาราง 16 คอลัมน์เอาออกแล้ว (ผู้ใช้กำหนด 13 ธ.ค. 69)
  *   สีแถว: Waiting = เหลือง · Request Cancellation = แดง · Confirmed = ขาว (เลิกไฮไลต์แถวที่ส่งล่าสุด — ผู้ใช้กำหนด 13 ธ.ค. 69)
@@ -50,8 +50,13 @@ function Status({ i }: { i: HubItem }) {
   );
 }
 
-export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
-  boardKey: string; days: HubDay[]; today: string; canAct: boolean; loginHref: string;
+/** ปฏิทินเลือกย้อนหลังได้ไม่เกินเท่านี้ (เท่ากับ ?back สูงสุดของหน้า) */
+const MAX_BACK = 31;
+const shiftDay = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+
+export function PlanHub({ boardKey, days, today, from, canAct }: {
+  /** from = วันแรกที่โหลดมา (วันนี้ − ?back) — เลือกวันก่อนหน้านั้นจากปฏิทินต้องโหลดหน้าใหม่ */
+  boardKey: string; days: HubDay[]; today: string; from: string; canAct: boolean;
 }) {
   const router = useRouter();
   const [, startRefresh] = useTransition();
@@ -82,6 +87,13 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
 
   function chooseDay(date: string) {
     setDay(date); setPicked(new Set()); setCopied(null); setManual('');
+  }
+  /** เลือกจากปฏิทิน — วันก่อน from = โหลดย้อนหลังเพิ่ม (?back=N) แล้วเปิดที่วันนั้น (#d-) */
+  function pickDate(v: string) {
+    if (!hashDay(`#d-${v}`)) return;
+    if (v >= from) { chooseDay(v); return; }
+    const back = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${v}T00:00:00Z`)) / 86400_000);
+    if (back <= MAX_BACK) window.location.assign(`?back=${back}#d-${v}`);
   }
   // ลิงก์ #d-YYYY-MM-DD (การแจ้งเตือน / เมนูส่ง) → เปิดที่วันนั้น แล้วเอา # ออก (รีโหลดครั้งถัดไปกลับไปเปิดที่พรุ่งนี้)
   useEffect(() => {
@@ -169,9 +181,6 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
   const items = (cur?.items ?? []).filter((i) => hubMatch(i, filter, q));
   // ค้นหาแล้วเจอในวันอื่น — บอกให้กดไปดูได้ (หน้านี้แสดงทีละวัน)
   const elsewhere = q.trim() ? days.filter((d) => d.date !== day).map((d) => ({ date: d.date, n: d.items.filter((i) => hubMatch(i, 'all', q)).length })).filter((x) => x.n) : [];
-  const mainDates = new Set(tabs.main.map((t) => t.date));
-  const others = mainDates.has(day) || tabs.others.some((t) => t.date === day)
-    ? tabs.others : [...tabs.others, { date: day, label: '', bls: 0, boxes: 0 }].sort((a, b) => a.date.localeCompare(b.date));
   const dayName = tabs.main.find((t) => t.date === day)?.label ?? '';
 
   return (
@@ -182,12 +191,10 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
             <b>{t.label}</b> {dm(t.date)}<small>{t.bls} BL · {t.boxes} ตู้</small>
           </button>
         ))}
-        {others.length ? (
-          <select className="hub-day-more" aria-label="วันอื่น" value={mainDates.has(day) ? '' : day} onChange={(e) => { if (e.target.value) chooseDay(e.target.value); }}>
-            <option value="">วันอื่น…</option>
-            {others.map((t) => <option key={t.date} value={t.date}>{dayLabel(t.date)} · {t.bls} BL · {t.boxes} ตู้</option>)}
-          </select>
-        ) : null}
+        <label className="hub-day-more">📅 เลือกวัน
+          <input type="date" value={day} min={shiftDay(today, -MAX_BACK)} aria-label="เลือกวันจากปฏิทิน"
+            onChange={(e) => pickDate(e.target.value)} />
+        </label>
       </div>
       <div className="hub-tools">
         <div className="hub-seg" role="group" aria-label="รูปแบบการแสดง">
@@ -216,9 +223,7 @@ export function PlanHub({ boardKey, days, today, canAct, loginHref }: {
           </button>
           {chosen.length ? <button type="button" className="trc-btn" disabled={!!busy} onClick={() => setPicked(new Set())}>ล้างที่เลือก</button> : null}
         </div>
-      ) : (
-        <p className="trc-note">ดูและคัดลอกได้ทุกคนที่มีลิงก์ · Confirm / ขอยกเลิกทำได้เฉพาะ Head Officer ของ KOLA — <a href={loginHref}>เข้าสู่ระบบ KOLA เพื่อ Confirm</a></p>
-      )}
+      ) : null}
       {result ? <p className={`hub-result${result.tone === 'warn' ? ' warn' : ''}`} role="status">{result.text}</p> : null}
 
       {elsewhere.length ? (

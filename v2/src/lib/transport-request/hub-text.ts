@@ -8,8 +8,8 @@ import { dm, fieldText, type Change } from './sent';
  * 1 เหตุการณ์ = 1 แจ้งเตือน (ไม่ส่งทีละ BL) · date = วันลากเดียวของเหตุการณ์ (กดแล้วเปิดหน้ากลางที่วันนั้น) หลายวัน = ''
  * แทนข้อความ LINE กลุ่มแพลนลากตู้เดิม (ผู้ใช้กำหนด 8 ธ.ค. 69)
  */
-/** ack = มีรอบรอปลายทางรับทราบ → แจ้งเตือนมีปุ่ม "รับทราบและปรับแพลน" (ผู้ใช้กำหนด 13 ธ.ค. 69) */
-export type PushMsg = { title: string; body: string; date: string; ack?: true };
+/** การรับทราบ / ปรับแพลนทำที่ระบบปลายทาง (SHIPME / TTN) — แจ้งเตือนไม่มีปุ่มรับทราบ (ผู้ใช้กำหนด 14 ธ.ค. 69) */
+export type PushMsg = { title: string; body: string; date: string };
 
 const TITLE = 'แพลนลากตู้ KOLA';
 const SHORT: Record<Dest, string> = { shipme: 'SHIPME', ttn: 'TTN' };
@@ -49,17 +49,15 @@ export function confirmMsg(changes: Change[], waiting: Dest[]): PushMsg {
     lines.push(`✏️ แก้ไขแพลน${date ? ` ${dm(date)}` : ''}: ${parts.filter(Boolean).join(' · ')}`);
   }
   const tail = waiting.length ? ` — รอ ${waiting.map((d) => SHORT[d]).join(' · ')} รับทราบ` : '';
-  return withAck(msg(`${lines.join('\n')}${tail}`, date), waiting);
+  return msg(`${lines.join('\n')}${tail}`, date);
 }
 
-const withAck = (m: PushMsg, waiting: Dest[]): PushMsg => (waiting.length ? { ...m, ack: true } : m);
-
-/** กด Request Cancellation — บอก BL (ไม่เกิน 3) + เหตุผลถ้ามี · waiting = ปลายทางที่ได้รับรอบแล้ว (แจ้งเตือนมีปุ่มรับทราบ) */
-export function cancelMsg(changes: Change[], reason: string, waiting: Dest[] = []): PushMsg {
+/** กด Request Cancellation — บอก BL (ไม่เกิน 3) + เหตุผลถ้ามี */
+export function cancelMsg(changes: Change[], reason: string): PushMsg {
   const date = oneDate(changes.map((c) => c.transportDate));
   const list = changes.slice(0, 3).map(who).join(' · ') + (changes.length > 3 ? ' …' : '');
   const why = reason.trim() ? ` (${reason.trim()})` : '';
-  return withAck(msg(`⚠️ ขอยกเลิก ${changes.length} BL${onDate(date)}: ${list}${why}`, date), waiting);
+  return msg(`⚠️ ขอยกเลิก ${changes.length} BL${onDate(date)}: ${list}${why}`, date);
 }
 
 /** ปลายทางกดรับทราบรอบการส่ง — รอบที่มีแต่รายการ "ลด" = ยืนยันยกเลิก · detail = สรุปที่ปลายทางรายงานกลับ (เช่น แถวที่คงไว้) */
@@ -73,20 +71,4 @@ export function ackMsg(a: Acked): PushMsg {
 /** ส่งรอบไม่ถึงปลายทาง (รอบค้างไว้ ระบบส่งใหม่ให้เอง) */
 export function failedMsg(dest: Dest): PushMsg {
   return msg(`❗ ส่งไม่ถึง ${DEST_LABEL[dest]} — รอส่งใหม่`, '');
-}
-
-/** ผลการกด "รับทราบและปรับแพลน" ของปลายทางหนึ่ง (hub-ack.ackAll) */
-export type AckLine = { dest: Dest; ok: boolean; summaries: string[]; error: string; stuck: number };
-
-/** ผลการกดรับทราบ → ข้อความสั้น ๆ (แจ้งเตือนผลในเครื่องที่กด / ข้อความใต้ปุ่มที่หน้ากลาง) */
-export function ackText(lines: AckLine[]): { ok: boolean; text: string } {
-  const parts = lines.map((l) => {
-    const stuck = l.stuck ? ` · ส่งไม่ถึงอีก ${l.stuck} รอบ (ระบบส่งใหม่ให้เอง)` : '';
-    if (!l.ok) return `❗ ${SHORT[l.dest]} ปรับแพลนไม่สำเร็จ: ${l.error}${stuck}`;
-    if (!l.summaries.length) return `${SHORT[l.dest]} ไม่มีรอบที่รอรับทราบ${stuck}`;
-    const s = [...new Set(l.summaries.filter(Boolean))].join(' · ');
-    return `✅ ${SHORT[l.dest]} รับทราบ ${l.summaries.length} รอบ${s ? ` — ${s}` : ''}${stuck}`;
-  });
-  const ok = lines.every((l) => l.ok);
-  return { ok, text: parts.length ? parts.join('\n') : 'ไม่มีแพลนที่รอรับทราบ' };
 }
