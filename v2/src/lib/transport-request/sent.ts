@@ -1,4 +1,4 @@
-import { keyOf, type TrPreviewRow, type TrRow } from './parse';
+import { blCandidates, keyOf, type TrPreviewRow, type TrRow } from './parse';
 
 /**
  * แพลนลากตู้ที่ KOLA ส่งแล้ว + แก้ไขหลังส่ง — ฟังก์ชันล้วน (ไม่แตะฐานข้อมูล / SHIPME / TTN / LINE)
@@ -106,10 +106,11 @@ export function goneRows(date: string, readSources: string[], rows: TrRow[], sen
   const here = new Set(rows.map((r) => keyOf(r.bl)));
   return sentOnDate
     .filter((s) => s.transportDate === date && readSources.includes(s.source) && !here.has(s.blKey))
-    .map((s) => ({
-      sent: s,
-      movedTo: sheetAll.find((r) => keyOf(r.bl) === s.blKey && r.transportDate && r.transportDate !== date) ?? null,
-    }));
+    .map((s) => {
+      // ชีตอาจเขียน `KG…(JJ…)` ขณะที่หน้ากลางเก็บเลขสั้นของงาน KOLA — ลองทุกแบบ แล้วใช้เลขของหน้ากลาง (คีย์ตรงกับสถานะ / ป้าย)
+      const hit = sheetAll.find((r) => blCandidates(r.bl).includes(s.blKey) && r.transportDate && r.transportDate !== date);
+      return { sent: s, movedTo: hit ? { ...hit, bl: s.bl } : null };
+    });
 }
 
 export type Change = {

@@ -57,6 +57,13 @@ assert.equal(movedInSheet[0].movedTo?.transportDate, '2026-12-03', 'ชีตเ
 const removed = goneRows('2026-12-02', ['MAESOT FREEZONE'], [], [sent()], []);
 assert.equal(removed[0].movedTo, null);
 assert.deepEqual(goneRows('2026-12-02', ['MAESOT FREEZONE'], [row()], [sent()], [row()]), [], 'ยังอยู่ในหน้า = ไม่ขึ้น');
+{
+  // ชีตเขียน BL(ในวงเล็บ) แต่หน้ากลางเก็บเลขสั้นของงาน KOLA — ยังจับได้ว่าย้ายวัน และใช้เลขของหน้ากลาง
+  const short = sent({ bl: 'KG1062026-76591', blKey: 'KG106202676591' });
+  const mv = goneRows('2026-12-02', ['MAESOT FREEZONE'], [], [short], [row({ bl: 'KG1062026-76591(JJCHALCMNA6YA17)', transportDate: '2026-12-03' })]);
+  assert.equal(mv[0]?.movedTo?.transportDate, '2026-12-03', 'BL วงเล็บ = ย้ายวัน ไม่ใช่หาย');
+  assert.equal(mv[0]?.movedTo?.bl, 'KG1062026-76591', 'ใช้เลข BL ของหน้ากลาง');
+}
 
 // ---- วางแผนเรียก SHIPME ----
 const sentMap = new Map<string, SentRow>([

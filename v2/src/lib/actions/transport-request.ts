@@ -105,7 +105,10 @@ export async function loadSheetTransport(date?: string): Promise<
   const gone = goneRows(want, readTabs.map((x) => x.source), merged, live.sent, readTabs.flatMap((x) => x.t.rows));
   const menu = menuStates(merged, hub);
   const goneMarks = Object.fromEntries(gone.flatMap((g) => (live.marks[g.sent.blKey] ? [[g.sent.blKey, live.marks[g.sent.blKey]]] : [])));
-  return { ok: true, date: want, rows, days, totalKola: all.length, notes, states: menu.states, gone, hub: { ...goneMarks, ...menu.hub } };
+  // เลข BL ของแถว = ของงาน KOLA (เหมือนหลัง "ตรวจกับ SHIPME") — หน้ากลางเก็บป้ายสถานะใต้เลขนี้
+  // ชีตเขียน `KG…(JJ…)` แต่ KOLA / หน้ากลางเป็นเลขสั้น → เดิมหน้าเมนูหาป้ายไม่เจอ ขึ้น "ยังไม่ส่งตารางกลาง" ทั้งที่ส่งแล้ว
+  const outRows = rows.map((r, i) => ({ ...r, bl: merged[i]?.bl || r.bl }));
+  return { ok: true, date: want, rows: outRows, days, totalKola: all.length, notes, states: menu.states, gone, hub: { ...goneMarks, ...menu.hub } };
 }
 
 /** จับคู่งาน KOLA (BL / ตู้ของงานเป็นหลัก) */
