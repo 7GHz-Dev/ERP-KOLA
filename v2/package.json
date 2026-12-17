@@ -36,7 +36,7 @@
     "test:vessel": "tsx --tsconfig tsconfig.json tests/vessel-search.ts && tsx --tsconfig tsconfig.json tests/vessel-options.ts",
     "test:dates": "tsx --tsconfig tsconfig.json tests/arrival-dates.ts",
     "line:check": "tsx scripts/line-check.ts",
-    "test:line": "tsx --tsconfig tsconfig.json tests/line-notify.ts",
+    "test:line": "tsx --tsconfig tsconfig.json tests/line-notify.ts && tsx --tsconfig tsconfig.json tests/shipme-line.ts",
     "test:auth": "tsx --tsconfig tsconfig.json tests/auth-policy.ts && tsx --tsconfig tsconfig.json tests/role-composite.ts",
     "test:letter": "tsx --tsconfig tsconfig.json tests/do-letter-evergreen.ts",
     "worker:do": "tsx --tsconfig tsconfig.json scripts/do-request-worker.ts",

@@ -8,6 +8,7 @@ import { ASSISTANT_ACTION } from '@/lib/usage-log';
 import { lineAccountsOverview, type LineAccountView } from '@/lib/line-accounts';
 import { addLineAccount, removeLineAccount, selectLineAccount, setLineGroup, testLineAccount } from '@/lib/actions/line';
 import { formatDate, formatDateTime } from '@/lib/format';
+import { shipmeLineQuota, type ShipmeLine } from '@/lib/shipme-line';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,8 +25,8 @@ const baht = (v: number) => v.toLocaleString('th-TH', { minimumFractionDigits: 2
  */
 export default async function MonitorPage() {
   await requireUserReady(['ADMIN']);
-  const [counts, ai, line, chat, chatDetail] = await Promise.all([
-    masterCounts(), aiUsage(), lineAccountsOverview(), aiUsage(ASSISTANT_ACTION), assistantDetail(),
+  const [counts, ai, line, chat, chatDetail, shipmeLine] = await Promise.all([
+    masterCounts(), aiUsage(), lineAccountsOverview(), aiUsage(ASSISTANT_ACTION), assistantDetail(), shipmeLineQuota(),
   ]);
   // URL ที่ต้องใส่เป็น Webhook URL ของ OA ใหม่ตอนหา Group ID — โดเมนเดียวกับที่เปิดหน้านี้อยู่
   const host = (await headers()).get('host') ?? 'erp-kola.vercel.app';
@@ -60,6 +61,7 @@ export default async function MonitorPage() {
 
           {/* ---------- LINE ---------- */}
           <LineSection accounts={line} webhookUrl={webhookUrl} />
+          <ShipmeLineSection data={shipmeLine} />
 
           {/* ---------- AI ---------- */}
           <section className="monitor-card">
@@ -284,6 +286,43 @@ function LineAccountCard({ a }: { a: LineAccountView }) {
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * โควต้า LINE ของ ERP SHIPME (การ์ดงานปล่อยตู้เข้ากลุ่มชิปปิ้ง) — ดูอย่างเดียว สลับ OA ที่ SHIPME
+ * ข้อความเข้ากลุ่มนับทุกคนในกลุ่ม แผนฟรีจึงหมดเร็ว (ธ.ค. 69 หมดวันที่ 16)
+ */
+function ShipmeLineSection({ data }: { data: ShipmeLine }) {
+  return (
+    <section className="monitor-card">
+      <h2>ข้อความ LINE ของ SHIPME (การ์ดงานปล่อยตู้เข้ากลุ่มชิปปิ้ง)</h2>
+      <p className="monitor-note">
+        ข้อความเข้ากลุ่มนับทุกคนในกลุ่ม (กลุ่ม 6 คน ส่ง 1 ครั้ง = 6 ข้อความ) · โควต้ารีเซ็ตทุกต้นเดือน ·
+        เพิ่ม / สลับ OA ได้ที่ ERP SHIPME → ตั้งค่าระบบ → LINE OA
+      </p>
+      {!data.configured ? (
+        <p className="monitor-note">ยังไม่ได้ตั้งค่าการเชื่อม SHIPME (SHIPME_API_URL / SHIPME_SYNC_TOKEN)</p>
+      ) : !data.ok ? (
+        <p className="monitor-note bad">อ่านโควต้าจาก SHIPME ไม่ได้ · {data.error}</p>
+      ) : !data.accounts.length ? (
+        <p className="monitor-note">SHIPME ยังไม่มี LINE OA</p>
+      ) : (
+        <div className="line-oas">
+          {data.accounts.map((a, i) => (
+            <div key={`${a.basicId}-${i}`} className={`line-oa${a.active ? ' on' : ''}`}>
+              <div className="line-oa-head">
+                <b>{a.name}</b>
+                {a.basicId ? <small>{a.basicId}</small> : null}
+                {a.fromEnv ? <span className="badge neutral">หลัก (Vercel)</span> : null}
+                {a.active ? <span className="badge approved">ใช้ส่งเข้ากลุ่มอยู่</span> : null}
+              </div>
+              <LineQuotaFigures quota={a.quota} />
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
