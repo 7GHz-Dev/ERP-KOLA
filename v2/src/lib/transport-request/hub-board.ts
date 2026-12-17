@@ -21,8 +21,26 @@ export type JobInfo = {
   doExchangedAt: string | null; doCompletedAt: string | null; eofficeSentAt: string | null;
 };
 
-/** ข้อมูลจาก SHIPME ต่อ BL (hub-store ถาม kolaHubInfo) — eofficeAt = เวลาอัปไฟล์ E-Office ปัจจุบัน ('' = ยังไม่มีไฟล์) */
-export type ShipmeInfo = { shipping: string; eofficeAt: string; eofficeBy: string };
+/**
+ * ข้อมูลจาก SHIPME ต่อ BL (hub-store ถาม kolaHubInfo) — eofficeAt = เวลาอัปไฟล์ E-Office ปัจจุบัน ('' = ยังไม่มีไฟล์)
+ * phone = เบอร์ชิปปิ้ง: ไม่แสดงที่หน้ากลาง ส่งต่อให้ Transport plan ของ ERP TTN เท่านั้น (ttnShippingRows · ผู้ใช้กำหนด 17 ธ.ค. 69)
+ */
+export type ShipmeInfo = { shipping: string; phone: string; eofficeAt: string; eofficeBy: string };
+
+/** แถวที่ส่งให้ ERP TTN (kola_set_shipping_contacts) — ตู้ใน Transport plan ของ TTN จับคู่ด้วย BL + วันรับตู้ */
+export type TtnShippingRow = { bl: string; plan_date: string; name: string; phone: string };
+
+/**
+ * ชื่อ / เบอร์ชิปปิ้งของ BL ที่ TTN มีงานแล้ว = Confirmed · ใช้ค่าที่ปลายทางถืออยู่ (การแก้ไขที่รอคอนเฟิร์มยังไม่ถึง TTN)
+ * ไม่มีทั้งชื่อและเบอร์ = ไม่ส่ง
+ */
+export function ttnShippingRows(rows: HubRow[], info: Map<string, ShipmeInfo>): TtnShippingRow[] {
+  return rows.flatMap((h) => {
+    const s = info.get(h.blKey);
+    if (h.status !== 'confirmed' || !s || (!s.shipping.trim() && !s.phone.trim())) return [];
+    return [{ bl: h.bl, plan_date: h.transportDate, name: s.shipping.trim(), phone: s.phone.trim() }];
+  });
+}
 
 export type HubItem = {
   /** คีย์ของแถวในฐานข้อมูล (ปุ่ม Confirm / ลบ / ขอยกเลิกใช้คีย์นี้) — bl อาจเป็นเลขใหม่ที่รอคอนเฟิร์ม */

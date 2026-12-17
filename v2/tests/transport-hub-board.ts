@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { rowValues, type HubRow, type HubStatus, type PendingEdit } from '../src/lib/transport-request/hub';
-import { hashDay, hubActionKeys, hubDayTabs, hubDays, hubMatch, podShort, statusText, type JobInfo } from '../src/lib/transport-request/hub-board';
+import { hashDay, hubActionKeys, hubDayTabs, hubDays, hubMatch, podShort, statusText, ttnShippingRows, type JobInfo } from '../src/lib/transport-request/hub-board';
 import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, hubHtml, hubTsv, perBoxKg } from '../src/lib/transport-request/hub-copy';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import type { DestState, RoundStatus } from '../src/lib/transport-request/rounds';
@@ -66,13 +66,18 @@ assert.deepEqual(days[0].counts, { waiting: 1, confirmed: 1, cancel_requested: 0
 {
   // เชื่อม SHIPME ไม่ได้ = E-OFFICE ตามงาน KOLA ไม่มีชิปปิ้ง
   assert.deepEqual([a.doReady, a.eofficeReady, a.eofficeText, a.shipping], [true, true, '✓', '']);
-  const info = new Map([['AMP1', { shipping: 'สมชาย', eofficeAt: '2026-12-17T03:05:00.000Z', eofficeBy: 'MAY' }]]);
+  const info = new Map([['AMP1', { shipping: 'สมชาย', phone: '081-111-2222', eofficeAt: '2026-12-17T03:05:00.000Z', eofficeBy: 'MAY' }]]);
   const withFile = hubDays([hub('confirmed')], jobs, new Map(), '2026-12-09', info)[0].items[0];
   assert.deepEqual([withFile.shipping, withFile.eofficeReady, withFile.eofficeText], ['สมชาย', true, 'ส่งไฟล์แล้ว 17/12 10:05']);
   assert.equal(hubCells([withFile], 'bl')[0][16], 'สมชาย', 'ชิปปิ้ง = คอลัมน์ท้าย');
+  assert.ok(!JSON.stringify(withFile).includes('081-111-2222'), 'เบอร์ชิปปิ้งไม่อยู่ในข้อมูลของหน้ากลาง');
+  // ส่ง TTN: เฉพาะ Confirmed · ค่าที่ปลายทางถืออยู่ · ไม่มีชื่อและเบอร์ = ไม่ส่ง
+  assert.deepEqual(ttnShippingRows([hub('confirmed'), hub('waiting', { blKey: 'W1', bl: 'W1' })], new Map([...info, ['W1', info.get('AMP1')!]])),
+    [{ bl: 'AMP1', plan_date: '2026-12-10', name: 'สมชาย', phone: '081-111-2222' }]);
+  assert.deepEqual(ttnShippingRows([hub('confirmed')], new Map([['AMP1', { shipping: ' ', phone: '', eofficeAt: '', eofficeBy: '' }]])), []);
   // SHIPME ไม่มีไฟล์ = ไม่พร้อม แม้งาน KOLA ส่ง E-Office แล้ว · DO ยังไม่อนุมัติ = ไม่พร้อม
   const noFile = hubDays([hub('confirmed')], new Map([['J1', { ...jobs.get('J1')!, doCompletedAt: null }]]), new Map(), '2026-12-09',
-    new Map([['AMP1', { shipping: '', eofficeAt: '', eofficeBy: '' }]]))[0].items[0];
+    new Map([['AMP1', { shipping: '', phone: '', eofficeAt: '', eofficeBy: '' }]]))[0].items[0];
   assert.deepEqual([noFile.doReady, noFile.eofficeReady, noFile.eofficeText], [false, false, 'ยังไม่มีไฟล์']);
   const notInShipme = hubDays([hub('confirmed')], jobs, new Map(), '2026-12-09', new Map())[0].items[0];
   assert.deepEqual([notInShipme.eofficeReady, notInShipme.eofficeText, notInShipme.shipping], [false, 'ยังไม่มีไฟล์', '']);

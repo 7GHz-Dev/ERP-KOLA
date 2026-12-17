@@ -61,7 +61,8 @@ export default async function PlanHubPage({ params, searchParams }: {
   const sync = syncRounds({ minSeconds: 10 });
   after(() => sync);
   await settledWithin(sync, SYNC_WAIT_MS);
-  const days = await hubBoard(addDays(today, -back)).catch(() => null);
+  // ชื่อ / เบอร์ชิปปิ้งจาก SHIPME ส่งต่อให้ Transport plan ของ ERP TTN หลังตอบหน้า (เบอร์ไม่แสดงที่หน้านี้)
+  const days = await hubBoard(addDays(today, -back), { onTtn: (task) => after(() => task) }).catch(() => null);
   const user = await currentUser().catch(() => null);
   const canAct = Boolean(user && roleAllows(user.role, ['NAMKANG']));
   return (

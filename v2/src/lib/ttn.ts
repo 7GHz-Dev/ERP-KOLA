@@ -142,6 +142,22 @@ async function sendRows(load: () => Promise<TtnRow[]>): Promise<TtnResult> {
   return { ok: true, inserted: res.data.inserted ?? 0, updated: res.data.updated ?? 0, locked: res.data.locked ?? 0 };
 }
 
+const SHIPPING_MISSING = 'ERP TTN ยังไม่มีช่องรับชิปปิ้ง (ยังไม่ได้รัน migration kola_shipping_contacts)';
+/** ชุดที่ส่งล่าสุดของ instance นี้ — เหมือนเดิมภายในเวลานี้ = ไม่ส่งซ้ำ (หน้ากลางเปิดถี่ / TTN สะกิดทุกครั้งที่เปิดหน้า) */
+const SHIPPING_SAME_MS = 5 * 60_000;
+let lastShipping = { body: '', at: 0 };
+
+/** ชื่อ / เบอร์ชิปปิ้งจาก SHIPME → plan_shipping_contacts ของตู้ใน Transport plan (ค่าที่ Senior Fleet แก้เองที่ TTN ไม่ถูกทับ) */
+export async function sendTtnShipping(rows: { bl: string; plan_date: string; name: string; phone: string }[]) {
+  if (!rows.length || !ttnConfigured()) return { ok: true as const, skipped: true };
+  const body = JSON.stringify(rows);
+  if (body === lastShipping.body && Date.now() - lastShipping.at < SHIPPING_SAME_MS) return { ok: true as const, skipped: true };
+  const res = await ttnRpc<{ set?: number }>('kola_set_shipping_contacts', { p_rows: rows }, SHIPPING_MISSING);
+  if (res.ok) lastShipping = { body, at: Date.now() };
+  else console.error('[ttn-shipping]', res.error);
+  return res;
+}
+
 const ROUND_MISSING = 'ERP TTN ยังไม่มีช่องรับรอบการส่ง (ยังไม่ได้รัน migration kola_rounds)';
 
 /** ส่งรอบการส่งไปรอที่ ERP TTN (ยังไม่เปลี่ยนงานที่ TTN จนกว่า Sale KOLA กดรับทราบ) — คืนสถานะของรอบที่ TTN */

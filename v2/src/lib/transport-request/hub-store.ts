@@ -3,7 +3,8 @@ import { db } from '@/db';
 import { jobs, masterRecords, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
 import { cancelSettled, hubCurrent, type HubMark, type HubRow, type HubStatus, type Intake, type PendingEdit } from './hub';
 import { shipmeCall, shipmeConfigured } from '@/lib/shipme-client';
-import { hubDays, podShort, type HubDay, type JobInfo, type ShipmeInfo } from './hub-board';
+import { sendTtnShipping } from '@/lib/ttn';
+import { hubDays, podShort, ttnShippingRows, type HubDay, type JobInfo, type ShipmeInfo } from './hub-board';
 import { keyOf } from './parse';
 import { roundStatuses } from './round-store';
 import type { RoundStatus } from './rounds';
@@ -179,20 +180,39 @@ const SHIPME_INFO_MS = 5000;
 async function shipmeHubInfo(rows: HubRow[]): Promise<Map<string, ShipmeInfo> | null> {
   if (!shipmeConfigured()) return null;
   const list = rows.map((h) => ({ key: h.blKey, cur: hubCurrent(h) }));
-  const res = await shipmeCall<{ rows: { shipping?: string; eoffice?: { at?: string; by?: string } | null }[] }>(
+  const res = await shipmeCall<{ rows: { shipping?: string; phone?: string; eoffice?: { at?: string; by?: string } | null }[] }>(
     'kolaHubInfo', { items: list.map(({ cur }) => ({ bl: cur.bl, date: cur.transportDate })) }, SHIPME_INFO_MS,
   ).catch(() => null);
   if (!res?.ok || !Array.isArray(res.rows) || res.rows.length !== list.length) return null;
   return new Map(list.map(({ key }, n) => {
     const r = res.rows[n] ?? {};
-    return [key, { shipping: String(r.shipping ?? ''), eofficeAt: String(r.eoffice?.at ?? ''), eofficeBy: String(r.eoffice?.by ?? '') }];
+    return [key, { shipping: String(r.shipping ?? ''), phone: String(r.phone ?? ''), eofficeAt: String(r.eoffice?.at ?? ''), eofficeBy: String(r.eoffice?.by ?? '') }];
   }));
 }
 
-export async function hubBoard(from: string): Promise<HubDay[]> {
+/**
+ * ส่งชื่อ / เบอร์ชิปปิ้งจาก SHIPME ให้ Transport plan ของ ERP TTN (ไม่ throw) — เรียกจากช่องสะกิด (/api/tr/poke)
+ * ที่หน้า Transport plan ของ TTN เรียกตอนเปิดหน้า · หน้ากลางส่งเองอยู่แล้วตอนเปิด (hubBoard onTtn)
+ */
+export async function syncTtnShipping(from: string): Promise<void> {
+  try {
+    const rows = (await hubFrom(from)).filter((r) => r.status === 'confirmed');
+    if (!rows.length) return;
+    const info = await shipmeHubInfo(rows);
+    if (info) await sendTtnShipping(ttnShippingRows(rows, info));
+  } catch (e) {
+    console.error('[ttn-shipping]', e instanceof Error ? e.message : e);
+  }
+}
+
+/** onTtn = รับงานส่งชื่อ / เบอร์ชิปปิ้งให้ ERP TTN ไปรอต่อหลังตอบหน้า (หน้ากลางส่ง after()) — ไม่ใส่ = ไม่ส่ง */
+export async function hubBoard(from: string, opts: { onTtn?: (task: Promise<unknown>) => void } = {}): Promise<HubDay[]> {
   const rows = await hubFrom(from);
   if (!rows.length) return [];
-  const shipmeInfo = shipmeHubInfo(rows);
+  const shipmeInfo = shipmeHubInfo(rows).then((info) => {
+    if (info && opts.onTtn) opts.onTtn(sendTtnShipping(ttnShippingRows(rows, info)).catch(() => undefined));
+    return info;
+  });
   const jobIds = [...new Set(rows.map((r) => r.jobId).filter((v): v is string => Boolean(v)))];
   const jobRows = jobIds.length ? await db.select({
     id: jobs.id, product: jobs.product, pod: masterRecords.name, podCode: masterRecords.code, podShort: masterRecords.shortName, w: jobs.grossWeight,
