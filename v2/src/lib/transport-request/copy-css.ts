@@ -61,6 +61,10 @@ export const HUB_CSS = `
 .hub-table td.hub-bl{background:#fff;font-weight:600}
 /* สีแถว: Waiting = เหลือง · Request Cancellation = แดง · Confirmed = ขาว (ทับพื้นขาวของคอลัมน์ BL / สถานะที่ตรึงไว้ด้วย) */
 .hub-table tr.waiting td{background:#fff3c4}
+.hub-table td.hub-notready,.hub-table tr.waiting td.hub-notready{background:#ffd43b;color:#4a3500;font-weight:600}
+/* ชิปปิ้ง = คอลัมน์ท้าย ตรึงขวาสุด · สถานะตรึงถัดเข้ามา (กว้างเท่าคอลัมน์ชิปปิ้ง) */
+.hub-table .hub-shipping{box-sizing:border-box;width:110px;min-width:110px;max-width:110px;white-space:normal;text-align:left}
+.hub-table td.hub-shipping{background:#fff}
 .hub-table tr.cancel td{background:#fde2e2}
 .hub-table tr td.chg{background:#ffe1b3;box-shadow:inset 0 0 0 1px #f0b860}
 .hub-table tr.hub-sub td{background:#f7f8fc;color:#3a4358}
@@ -71,7 +75,7 @@ export const HUB_CSS = `
 .hub-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .hub-toggle{border:1px solid #c7cddb;background:#fff;border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer;white-space:nowrap;color:#1c2333}
 .hub-table td.hub-status{text-align:left;white-space:normal;min-width:200px;background:#fff}
-@media (min-width:900px){.hub-table .hub-status{position:sticky;right:0;z-index:1;box-shadow:-6px 0 8px -6px rgba(28,35,51,.25)}}
+@media (min-width:900px){.hub-table .hub-status{position:sticky;right:110px;z-index:1;box-shadow:-6px 0 8px -6px rgba(28,35,51,.25)}.hub-table .hub-shipping{position:sticky;right:0;z-index:1}}
 .hub-status small,.hub-move{display:block;color:#5b6478;margin-top:2px;font-size:12px}
 .hub-status small.hub-pend{color:#8a5a00}
 .hub-legend{display:inline-block;width:12px;height:12px;border:1px solid #e6d27a;vertical-align:-1px;margin-right:4px;background:#fff3c4}

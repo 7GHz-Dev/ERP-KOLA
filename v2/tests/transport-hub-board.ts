@@ -62,6 +62,22 @@ assert.deepEqual(days[0].counts, { waiting: 1, confirmed: 1, cancel_requested: 0
   assert.deepEqual([none.weightKg, none.doText], [null, '']);
 }
 
+// ---- ชิปปิ้ง / E-OFFICE จาก SHIPME · ช่องไม่พร้อม (เน้นสีเหลือง) ----
+{
+  // เชื่อม SHIPME ไม่ได้ = E-OFFICE ตามงาน KOLA ไม่มีชิปปิ้ง
+  assert.deepEqual([a.doReady, a.eofficeReady, a.eofficeText, a.shipping], [true, true, '✓', '']);
+  const info = new Map([['AMP1', { shipping: 'สมชาย', eofficeAt: '2026-12-17T03:05:00.000Z', eofficeBy: 'MAY' }]]);
+  const withFile = hubDays([hub('confirmed')], jobs, new Map(), '2026-12-09', info)[0].items[0];
+  assert.deepEqual([withFile.shipping, withFile.eofficeReady, withFile.eofficeText], ['สมชาย', true, 'ส่งไฟล์แล้ว 17/12 10:05']);
+  assert.equal(hubCells([withFile], 'bl')[0][16], 'สมชาย', 'ชิปปิ้ง = คอลัมน์ท้าย');
+  // SHIPME ไม่มีไฟล์ = ไม่พร้อม แม้งาน KOLA ส่ง E-Office แล้ว · DO ยังไม่อนุมัติ = ไม่พร้อม
+  const noFile = hubDays([hub('confirmed')], new Map([['J1', { ...jobs.get('J1')!, doCompletedAt: null }]]), new Map(), '2026-12-09',
+    new Map([['AMP1', { shipping: '', eofficeAt: '', eofficeBy: '' }]]))[0].items[0];
+  assert.deepEqual([noFile.doReady, noFile.eofficeReady, noFile.eofficeText], [false, false, 'ยังไม่มีไฟล์']);
+  const notInShipme = hubDays([hub('confirmed')], jobs, new Map(), '2026-12-09', new Map())[0].items[0];
+  assert.deepEqual([notInShipme.eofficeReady, notInShipme.eofficeText, notInShipme.shipping], [false, 'ยังไม่มีไฟล์', '']);
+}
+
 // ---- วันก่อน from ไม่แสดง ----
 assert.equal(hubDays([msfz3], jobs, new Map(), '2026-12-11').length, 0);
 
@@ -107,10 +123,10 @@ assert.equal(hubDays([msfz3], jobs, new Map(), '2026-12-11').length, 0);
 
 // ---- แถวคัดลอก: รายชุด BL = BL ละแถว · รายตู้ = ตู้ละแถว น้ำหนักเฉลี่ย ช่องของ BL ซ้ำทุกแถว ----
 assert.deepEqual(HUB_HEADERS, ['ชนิดงาน', 'PIC', 'ETA', 'SHIPPER', 'BL NO.', 'ชนิดสินค้า', 'จำนวนตู้', 'เลขตู้', 'น้ำหนักรวมตามเอกสาร (Kg.)',
-  'SHIPLINE', 'Port', 'PORT OF DISCHARGE', 'ปลายทาง', 'DO', 'E-OFFICE', 'สถานะ']);
+  'SHIPLINE', 'Port', 'PORT OF DISCHARGE', 'ปลายทาง', 'DO', 'E-OFFICE', 'สถานะ', 'ชิปปิ้ง']);
 assert.equal(hubCells([a], 'bl').length, 1);
 assert.deepEqual(hubCells([a], 'bl')[0], ['MSFZ', 'AOM', '08/12/2026', 'ABC CO.', 'AMP1', 'รถยนต์เก่า', '3', 'AAAU1000001, AAAU1000002, AAAU1000003', '40180',
-  'CNC', 'A0', 'LCH', 'MSFZ', 'อนุมัติเรียบร้อย', '✓', 'Confirmed']);
+  'CNC', 'A0', 'LCH', 'MSFZ', 'อนุมัติเรียบร้อย', '✓', 'Confirmed', '']);
 assert.equal(hubCells([a], 'box').length, 3);
 assert.equal(hubCells([a], 'box')[1][7], 'AAAU1000002');
 assert.equal(hubCells([a], 'box')[1][8], '13393');

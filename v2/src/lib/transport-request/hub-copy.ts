@@ -10,7 +10,7 @@ import { statusText, type HubItem } from './hub-board';
 export type HubView = 'bl' | 'box';
 
 export const HUB_HEADERS = ['ชนิดงาน', 'PIC', 'ETA', 'SHIPPER', 'BL NO.', 'ชนิดสินค้า', 'จำนวนตู้', 'เลขตู้', 'น้ำหนักรวมตามเอกสาร (Kg.)',
-  'SHIPLINE', 'Port', 'PORT OF DISCHARGE', 'ปลายทาง', 'DO', 'E-OFFICE', 'สถานะ'];
+  'SHIPLINE', 'Port', 'PORT OF DISCHARGE', 'ปลายทาง', 'DO', 'E-OFFICE', 'สถานะ', 'ชิปปิ้ง'];
 
 /** น้ำหนักต่อตู้ = น้ำหนักรวมเฉลี่ยตามจำนวนตู้ (ปัดเป็นกิโลกรัม) · ตู้เดียว / ไม่รู้จำนวน = น้ำหนักรวม */
 export function perBoxKg(total: number | null, boxes: number): number | null {
@@ -30,7 +30,7 @@ function cell(v: string): string {
 
 function row(i: HubItem, box: string, weight: number | null): string[] {
   return [i.kind, i.pic, dmy(i.eta), i.shipper, i.bl, i.product, String(i.quantity), box, num(weight), i.shipline, i.port, i.pod, i.destination,
-    i.doText, i.eoffice ? '✓' : '', statusText(i)].map(cell);
+    i.doText, i.eofficeText, statusText(i), i.shipping].map(cell);
 }
 
 /** ลำดับคอลัมน์ตาม HUB_HEADERS · รายตู้ที่ BL ยังไม่มีเลขตู้ = 1 แถว เลขตู้ว่าง น้ำหนักรวมทั้ง BL */

@@ -10,7 +10,9 @@ import { dm, fieldText } from './sent';
  * คอลัมน์ตามที่ผู้ใช้กำหนด 8 ธ.ค. 69 — ที่มาของแต่ละช่อง:
  *   ชนิดงาน = ไฟล์งานของชีต (MSFZ / TRANSIT) · PIC = คอลัมน์ CUSTOMER ของชีต · ชนิดสินค้า / PORT OF DISCHARGE = งาน KOLA
  *   น้ำหนักรวมตามเอกสาร = WEIGHT ของชีต ไม่มี = น้ำหนักรวมของงาน KOLA · ปลายทาง = MSFZ เสมอสำหรับงาน MSFZ นอกนั้น "ท่าส่งออก" ของชีต
- *   DO / E-OFFICE = สถานะของงาน KOLA (ไม่ส่งให้ ERP TTN)
+ *   DO = สถานะของงาน KOLA · E-OFFICE = ไฟล์ E-Office ที่อัปให้ SHIPME (เชื่อม SHIPME ไม่ได้ = ใช้สถานะส่ง E-Office ของงาน KOLA) (ไม่ส่งให้ ERP TTN)
+ *   ชิปปิ้ง = ชิปปิ้งที่รับผิดชอบในแพลนงานของ SHIPME (คอลัมน์ท้ายตาราง — ผู้ใช้กำหนด 17 ธ.ค. 69)
+ *   DO ยังไม่อนุมัติ / ยังไม่มีไฟล์ E-Office = ช่องเน้นสีเหลือง (doReady / eofficeReady)
  * แถวอยู่ที่วันลากที่ปลายทางถือ · การแก้ไขที่รอคอนเฟิร์มแสดงเป็นค่าใหม่ + บอกช่องที่เปลี่ยน
  */
 
@@ -19,11 +21,20 @@ export type JobInfo = {
   doExchangedAt: string | null; doCompletedAt: string | null; eofficeSentAt: string | null;
 };
 
+/** ข้อมูลจาก SHIPME ต่อ BL (hub-store ถาม kolaHubInfo) — eofficeAt = เวลาอัปไฟล์ E-Office ปัจจุบัน ('' = ยังไม่มีไฟล์) */
+export type ShipmeInfo = { shipping: string; eofficeAt: string; eofficeBy: string };
+
 export type HubItem = {
   /** คีย์ของแถวในฐานข้อมูล (ปุ่ม Confirm / ลบ / ขอยกเลิกใช้คีย์นี้) — bl อาจเป็นเลขใหม่ที่รอคอนเฟิร์ม */
   blKey: string; bl: string; kind: 'MSFZ' | 'TRANSIT'; pic: string; eta: string; shipper: string; product: string;
   quantity: number; containers: string[]; weightKg: number | null; shipline: string; port: string; pod: string; destination: string;
   doText: '' | 'รอสายเรืออนุมัติ' | 'อนุมัติเรียบร้อย'; eoffice: boolean;
+  /** DO อนุมัติเรียบร้อย · มีไฟล์ E-Office (ไม่พร้อม = เน้นสีเหลือง) */
+  doReady: boolean; eofficeReady: boolean;
+  /** สถานะ E-OFFICE ที่แสดง เช่น 'ส่งไฟล์แล้ว 17/12 10:05' · 'ยังไม่มีไฟล์' */
+  eofficeText: string;
+  /** ชิปปิ้งจาก SHIPME ('' = ยังไม่กำหนด / เชื่อม SHIPME ไม่ได้) */
+  shipping: string;
   status: HubStatus;
   /** สถานะที่ปลายทางของรอบล่าสุด เช่น 'SHIPME ✓ 9/12 14:05' · 'TTN ⏳' · 'TTN: รอเลขตู้' */
   dests: string[];
@@ -72,7 +83,8 @@ function destLabel(dest: Dest, s: DestStatus): string {
 
 const kg = (v: string | number | null | undefined) => { const n = Number(v); return v != null && v !== '' && Number.isFinite(n) && n > 0 ? n : null; };
 
-function itemOf(h: HubRow, job: JobInfo | undefined, round: RoundStatus | undefined): HubItem {
+/** shipme: undefined = เชื่อม SHIPME ไม่ได้ (ใช้สถานะของงาน KOLA) · null = SHIPME ไม่มีข้อมูลของ BL นี้ */
+function itemOf(h: HubRow, job: JobInfo | undefined, round: RoundStatus | undefined, shipme: ShipmeInfo | null | undefined): HubItem {
   const v = h.pending?.values ?? h;
   const kind = v.source === 'MAESOT FREEZONE' ? 'MSFZ' : 'TRANSIT';
   const fields = h.pending?.fields ?? {};
@@ -80,11 +92,15 @@ function itemOf(h: HubRow, job: JobInfo | undefined, round: RoundStatus | undefi
   const dests = h.status === 'waiting' || !round ? []
     : (['shipme', 'ttn'] as const).filter((d) => round[d].state !== 'none').map((d) => destLabel(d, round[d]));
   if (h.status === 'confirmed' && !h.containers.length && (!round || round.ttn.state === 'none')) dests.push('TTN: รอเลขตู้');
+  const eofficeReady = shipme === undefined ? Boolean(job?.eofficeSentAt) : Boolean(shipme?.eofficeAt);
+  const eofficeText = shipme === undefined ? (eofficeReady ? '✓' : '')
+    : shipme?.eofficeAt ? ['ส่งไฟล์แล้ว', when(shipme.eofficeAt)].filter(Boolean).join(' ') : 'ยังไม่มีไฟล์';
   return {
     blKey: h.blKey, bl: v.bl, kind, pic: (v.sheetCustomer ?? '').trim(), eta: v.eta, shipper: v.customer, product: job?.product ?? '',
     quantity: v.containers.length || v.quantity, containers: v.containers, weightKg: kg(v.weightKg) ?? kg(job?.grossWeight),
     shipline: v.vessel, port: v.port, pod: job?.pod ?? '', destination: kind === 'MSFZ' ? 'MSFZ' : (v.destination ?? '').trim(),
     doText: job?.doCompletedAt ? 'อนุมัติเรียบร้อย' : job?.doExchangedAt ? 'รอสายเรืออนุมัติ' : '', eoffice: Boolean(job?.eofficeSentAt),
+    doReady: Boolean(job?.doCompletedAt), eofficeReady, eofficeText, shipping: shipme?.shipping ?? '',
     status: h.status, dests,
     pending: Object.entries(fields).map(([k, f]) => fieldText(k, f)),
     changed: Object.keys(fields).flatMap((k) => (CHANGED[k] ? [CHANGED[k]] : [])),
@@ -97,7 +113,8 @@ function itemOf(h: HubRow, job: JobInfo | undefined, round: RoundStatus | undefi
  * rows = แถวของหน้ากลาง (hub-store.hubFrom) · jobs = jobId → ข้อมูลงาน KOLA · rounds = blKey → รอบการส่งล่าสุดของ BL นั้น
  * วันก่อน from ไม่แสดง — ยกเว้นแถวที่รอคอนเฟิร์มย้ายเข้ามาในช่วง: ไปอยู่ที่วันใหม่ (ไม่งั้นไม่มีที่ให้กด Confirm)
  */
-export function hubDays(rows: HubRow[], jobs: Map<string, JobInfo>, rounds: Map<string, RoundStatus>, from: string): HubDay[] {
+export function hubDays(rows: HubRow[], jobs: Map<string, JobInfo>, rounds: Map<string, RoundStatus>, from: string,
+  shipme: Map<string, ShipmeInfo> | null = null): HubDay[] {
   const days = new Map<string, HubDay>();
   const day = (date: string) => {
     let d = days.get(date);
@@ -105,7 +122,7 @@ export function hubDays(rows: HubRow[], jobs: Map<string, JobInfo>, rounds: Map<
     return d;
   };
   for (const h of rows) {
-    const item = itemOf(h, h.jobId ? jobs.get(h.jobId) : undefined, rounds.get(h.blKey));
+    const item = itemOf(h, h.jobId ? jobs.get(h.jobId) : undefined, rounds.get(h.blKey), shipme ? shipme.get(h.blKey) ?? null : undefined);
     const here = h.transportDate >= from ? h.transportDate : item.moveTo >= from ? item.moveTo : '';
     if (!here) continue;
     const d = day(here);

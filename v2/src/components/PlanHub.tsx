@@ -12,6 +12,7 @@ import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, perB
  *   แสดงทีละวัน: ปุ่ม วันนี้ / พรุ่งนี้ / 2 วันหน้า + เลือกวันอื่นจากปฏิทิน (ผู้ใช้กำหนด 14 ธ.ค. 69) (เปิดหน้า = พรุ่งนี้เสมอ · ลิงก์ #d-YYYY-MM-DD จากการแจ้งเตือน / เมนูส่ง เปิดที่วันนั้น) — ผู้ใช้กำหนด 8 ธ.ค. 69
  *   ดูได้ 2 แบบ: รายชุด BL (หุบ / ขยายตามจำนวนตู้ แบบแพลนงานของ SHIPME) · รายตู้ (น้ำหนักรวมเฉลี่ยตามจำนวนตู้)
  *   หัวตารางของวัน: 📋 คัดลอก (ต่อท้ายชีต) = 6 คอลัมน์ของชีต SHIPME ตู้ละแถว (ปุ่มเดียวกับหน้า /tr/<ชุดที่ส่ง>) — ปุ่มคัดลอกตาราง 16 คอลัมน์เอาออกแล้ว (ผู้ใช้กำหนด 13 ธ.ค. 69)
+ *   DO ยังไม่อนุมัติเรียบร้อย / E-OFFICE ยังไม่มีไฟล์ที่อัปให้ SHIPME = ช่องเน้นสีเหลืองเข้ม (ยกเว้นแถวขอยกเลิก) · ชิปปิ้ง (จากแพลนงาน SHIPME) = คอลัมน์ท้ายตาราง — ผู้ใช้กำหนด 17 ธ.ค. 69
  *   สีแถว: Waiting = เหลือง · Request Cancellation = แดง · Confirmed = ขาว (เลิกไฮไลต์แถวที่ส่งล่าสุด — ผู้ใช้กำหนด 13 ธ.ค. 69)
  *   สถานะ: Waiting (ให้เตรียมล่วงหน้า ยังไม่ส่งปลายทาง) · Confirmed (ส่งแพลนไป SHIPME + TTN แล้ว) · Request Cancellation (ขอให้ทั้งสองระบบยกเลิก)
  *   ปุ่ม Confirm / ลบ / ขอยกเลิก มีเฉพาะ Head Officer ของ KOLA ที่ล็อกอิน (canAct) — คนอื่นดูและคัดลอกอย่างเดียว
@@ -33,8 +34,8 @@ const dm = (iso: string) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.sli
 const kg = (n: number | null) => (n == null ? '' : n.toLocaleString('en-US'));
 const FILTERS: [HubFilter, string][] = [['all', 'ทั้งหมด'], ['waiting', STATUS_LABEL.waiting], ['confirmed', STATUS_LABEL.confirmed], ['cancel_requested', STATUS_LABEL.cancel_requested]];
 const VIEW_KEY = 'plan-hub-view';
-/** หัวคอลัมน์ที่มีสไตล์เฉพาะ: BL NO. ตรึงซ้าย · หัวยาว (น้ำหนัก / PORT OF DISCHARGE) ตัดบรรทัดได้ · สถานะ ตรึงขวาบนจอกว้าง */
-const HEAD_CLASS: Record<number, string> = { 4: 'hub-bl', 8: 'hub-wrap', 11: 'hub-wrap', 15: 'hub-status' };
+/** หัวคอลัมน์ที่มีสไตล์เฉพาะ: BL NO. ตรึงซ้าย · หัวยาว (น้ำหนัก / PORT OF DISCHARGE) ตัดบรรทัดได้ · สถานะ + ชิปปิ้ง ตรึงขวาบนจอกว้าง */
+const HEAD_CLASS: Record<number, string> = { 4: 'hub-bl', 8: 'hub-wrap', 11: 'hub-wrap', 15: 'hub-status', 16: 'hub-shipping' };
 type Kind = 'confirm' | 'delete' | 'cancel';
 
 function Status({ i }: { i: HubItem }) {
@@ -271,6 +272,7 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
                       {items.flatMap((i) => {
                         const ch = (name: string, more = '') => [more, i.changed.includes(name) ? 'chg' : ''].filter(Boolean).join(' ') || undefined;
                         const rowClass = i.status === 'waiting' ? 'waiting' : i.status === 'cancel_requested' ? 'cancel' : undefined;
+                        const notReady = (ready: boolean) => (ready || i.status === 'cancel_requested' ? undefined : 'hub-notready');
                         const pick = (first: boolean) => (canAct ? (
                           <td className="hub-pick">{first ? <input type="checkbox" checked={picked.has(i.blKey)} aria-label={`เลือก ${i.bl}`}
                             onChange={(e) => setPicked((cur) => toggle(cur, [i.blKey], e.target.checked))} /> : null}</td>
@@ -290,9 +292,10 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
                           <td className={ch('port')}>{i.port}</td>
                           <td>{i.pod}</td>
                           <td className={ch('destination')}>{i.destination}{i.moveTo ? <small className="hub-move">→ ขอเลื่อนไป {dm(i.moveTo)}</small> : null}</td>
-                          <td>{i.doText}</td>
-                          <td>{i.eoffice ? '✓' : ''}</td>
+                          <td className={notReady(i.doReady)} title={i.doReady ? undefined : 'DO ยังไม่อนุมัติเรียบร้อย'}>{i.doText}</td>
+                          <td className={notReady(i.eofficeReady)} title={i.eofficeReady ? undefined : 'ยังไม่มีไฟล์ E-Office ที่อัปให้ SHIPME'}>{i.eofficeText}</td>
                           <Status i={i} />
+                          <td className="hub-shipping">{i.shipping}</td>
                         </>;
                         if (view === 'box') {
                           const per = perBoxKg(i.weightKg, i.containers.length);
@@ -317,7 +320,7 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
                               <td colSpan={7} />
                               <td className="hub-mono">{box}</td>
                               <td className="num">{kg(per)}</td>
-                              <td colSpan={7} />
+                              <td colSpan={8} />
                             </tr>
                           )) : []),
                         ];

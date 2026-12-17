@@ -2,7 +2,8 @@ import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle
 import { db } from '@/db';
 import { jobs, masterRecords, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
 import { cancelSettled, hubCurrent, type HubMark, type HubRow, type HubStatus, type Intake, type PendingEdit } from './hub';
-import { hubDays, podShort, type HubDay, type JobInfo } from './hub-board';
+import { shipmeCall, shipmeConfigured } from '@/lib/shipme-client';
+import { hubDays, podShort, type HubDay, type JobInfo, type ShipmeInfo } from './hub-board';
 import { keyOf } from './parse';
 import { roundStatuses } from './round-store';
 import type { RoundStatus } from './rounds';
@@ -171,9 +172,27 @@ const isoOf = (d: Date | null) => (d ? d.toISOString() : null);
  * ข้อมูลของหน้ากลาง (/tr/plan/<key>) ตั้งแต่วันลาก from — แถวของหน้ากลาง + ข้อมูลงาน KOLA (ชนิดสินค้า · POD · น้ำหนักรวม · DO · E-Office)
  * + รอบการส่งล่าสุดของแต่ละ BL (สถานะรับทราบของปลายทาง: BL ที่ขอยกเลิก = รอบที่ขอยกเลิก นอกนั้น = รอบล่าสุดในประวัติ)
  */
+/** SHIPME ตอบช้ากว่านี้ = แสดงหน้ากลางโดยไม่มีชื่อชิปปิ้ง / ไฟล์ E-Office (ใช้สถานะ E-Office ของงาน KOLA แทน) */
+const SHIPME_INFO_MS = 5000;
+
+/** ชื่อชิปปิ้ง + ไฟล์ E-Office จาก SHIPME (kolaHubInfo) — คีย์ = blKey ของแถว · null = เชื่อม SHIPME ไม่ได้ */
+async function shipmeHubInfo(rows: HubRow[]): Promise<Map<string, ShipmeInfo> | null> {
+  if (!shipmeConfigured()) return null;
+  const list = rows.map((h) => ({ key: h.blKey, cur: hubCurrent(h) }));
+  const res = await shipmeCall<{ rows: { shipping?: string; eoffice?: { at?: string; by?: string } | null }[] }>(
+    'kolaHubInfo', { items: list.map(({ cur }) => ({ bl: cur.bl, date: cur.transportDate })) }, SHIPME_INFO_MS,
+  ).catch(() => null);
+  if (!res?.ok || !Array.isArray(res.rows) || res.rows.length !== list.length) return null;
+  return new Map(list.map(({ key }, n) => {
+    const r = res.rows[n] ?? {};
+    return [key, { shipping: String(r.shipping ?? ''), eofficeAt: String(r.eoffice?.at ?? ''), eofficeBy: String(r.eoffice?.by ?? '') }];
+  }));
+}
+
 export async function hubBoard(from: string): Promise<HubDay[]> {
   const rows = await hubFrom(from);
   if (!rows.length) return [];
+  const shipmeInfo = shipmeHubInfo(rows);
   const jobIds = [...new Set(rows.map((r) => r.jobId).filter((v): v is string => Boolean(v)))];
   const jobRows = jobIds.length ? await db.select({
     id: jobs.id, product: jobs.product, pod: masterRecords.name, podCode: masterRecords.code, podShort: masterRecords.shortName, w: jobs.grossWeight,
@@ -197,5 +216,5 @@ export async function hubBoard(from: string): Promise<HubDay[]> {
   const statuses = await roundStatuses([...batchOf.values()]);
   const rounds = new Map<string, RoundStatus>();
   for (const [k, id] of batchOf) { const st = statuses.get(id); if (st) rounds.set(k, st); }
-  return hubDays(rows, info, rounds, from);
+  return hubDays(rows, info, rounds, from, await shipmeInfo);
 }
