@@ -30,6 +30,12 @@ export const SHIPPING_LINES = [
 export const EVERGREEN = 'EVERGREEN';
 
 /**
+ * YANG MING ก็ไม่รับจดหมายโครงกลาง — ใช้ LETTER OF UNDERTAKING + Letter of Indemnity ของสายเรือเอง
+ * มีสองแบบตาม BL TYPE ของงาน (Sea Waybill / OBL แบบ Telex Release) ดู do-letter-yangming.ts
+ */
+export const YANG_MING = 'KOLA YANG MING';
+
+/**
  * ชื่อบริษัทตัวแทนสายเรือ — ต่อท้าย "ผู้จัดการแผนกขาเข้า บริษัท" บนบรรทัด "เรียน"
  *
  * คัดจากไฟล์ต้นทางของผู้ใช้ ชีตละสายเรือ จึงเป็นชื่อที่ใช้ยื่นจริงกับแต่ละสาย
@@ -84,6 +90,8 @@ export type FormField = {
   evergreenOnly?: boolean;
   /** ค่าที่ชุด EVERGREEN ใช้เมื่อเว้นว่าง ถ้าต่างจากค่ากลางของจดหมายสายอื่น */
   evergreenFallback?: string;
+  /** มีเฉพาะในแท็บ YANG MING — ชุด YANG MING ยังอ่านช่องที่ติด evergreen (ชื่อ ที่อยู่ ผู้ลงนาม) ด้วย */
+  yangMingOnly?: boolean;
 };
 
 export const DO_LETTER_GROUPS = [
@@ -148,6 +156,9 @@ export const customNoteBlock = (n: CustomNoteNo) => `note${n}`;
 /** คีย์ของช่องที่มีเฉพาะชุด EVERGREEN — เก็บแบบสายเรือ (EVERGREEN::<คีย์>) เหมือนช่องอื่น */
 export const EG_DEPOSIT_PER_CONTAINER = 'eg.depositPerContainer';
 export const EG_DEPOSIT_PHONE = 'eg.depositPhone';
+/** ช่องของชุด YANG MING — อีเมลและเบอร์โทรของผู้รับใบปล่อยสินค้าบน LETTER OF UNDERTAKING */
+export const YM_RECIPIENT_EMAIL = 'ym.recipientEmail';
+export const YM_RECIPIENT_PHONE = 'ym.recipientPhone';
 
 export const DO_LETTER_FIELDS: FormField[] = [
   { key: companyKey(1, 'companyName'), label: 'ชื่อบริษัท ใบที่ 1', group: 'หัวจดหมาย',
@@ -204,6 +215,13 @@ export const DO_LETTER_FIELDS: FormField[] = [
     hint: 'คูณจำนวนตู้ของงาน แล้วกรอกในช่อง "เป็นผู้ที่สำรองจ่ายค่ามัดจำตู้ไปจริง เป็นจำนวนเงิน"' },
   { key: EG_DEPOSIT_PHONE, label: 'เบอร์โทรท้ายจดหมายยืนยันค่ามัดจำ', group: 'ผู้ลงนาม',
     fallback: '091-8585681', evergreenOnly: true },
+
+  // ---- ใช้เฉพาะชุดเอกสาร YANG MING ----
+  { key: YM_RECIPIENT_EMAIL, label: 'อีเมลผู้รับใบปล่อยสินค้า (D/O)', group: 'เนื้อความ',
+    fallback: 'shipme.doc@gmail.com', yangMingOnly: true,
+    hint: 'ช่อง E-Mail address บน LETTER OF UNDERTAKING' },
+  { key: YM_RECIPIENT_PHONE, label: 'เบอร์โทรผู้รับใบปล่อยสินค้า (D/O)', group: 'เนื้อความ',
+    fallback: '083-6924619', yangMingOnly: true },
 
   ...CUSTOM_NOTES.map((n) => ({
     key: customNoteKey(n),
@@ -330,17 +348,38 @@ export const EVERGREEN_BLOCKS: LetterBlock[] = [
   })),
 ];
 
-const BLOCK_BY_KEY = new Map([...LETTER_BLOCKS, ...EVERGREEN_BLOCKS].map((b) => [b.key, b]));
+/**
+ * ชุด YANG MING จัดหน้าตามแบบฟอร์ม Word ของสายเรือ ข้อความไหลต่อกันเอง
+ * ตั้งได้แค่ขนาดตราและลายเซ็น — วางข้างชื่อผู้ลงนามของแต่ละหน้าให้เอง
+ */
+export const YANG_MING_BLOCKS: LetterBlock[] = [
+  ...LETTER_COMPANIES.map((co) => ({
+    key: `ym.stamp${co}`, label: `ตราประทับ ใบที่ ${co} (gap = ความกว้าง)`, x: 0, y: 0, gap: 90,
+    parts: ['gap' as const],
+  })),
+  ...LETTER_COMPANIES.map((co) => ({
+    key: `ym.sign${co}`, label: `ลายเซ็น ใบที่ ${co} (gap = ความกว้าง)`, x: 0, y: 0, gap: 80,
+    parts: ['gap' as const],
+  })),
+];
 
-/** ตารางตำแหน่งของแท็บนั้น — EVERGREEN ใช้ชุดของตัวเอง */
+const BLOCK_BY_KEY = new Map(
+  [...LETTER_BLOCKS, ...EVERGREEN_BLOCKS, ...YANG_MING_BLOCKS].map((b) => [b.key, b]),
+);
+
+/** ตารางตำแหน่งของแท็บนั้น — EVERGREEN และ YANG MING ใช้ชุดของตัวเอง */
 export function blocksFor(line: string): LetterBlock[] {
-  return line === EVERGREEN ? EVERGREEN_BLOCKS : LETTER_BLOCKS;
+  if (line === EVERGREEN) return EVERGREEN_BLOCKS;
+  if (line === YANG_MING) return YANG_MING_BLOCKS;
+  return LETTER_BLOCKS;
 }
 
-/** ช่องตั้งค่าของแท็บนั้น — แท็บ EVERGREEN ขึ้นเฉพาะช่องที่ชุดเอกสารนั้นอ่านจริง */
+/** ช่องตั้งค่าของแท็บนั้น — แท็บ EVERGREEN / YANG MING ขึ้นเฉพาะช่องที่ชุดเอกสารนั้นอ่านจริง */
 export function fieldsFor(line: string): FormField[] {
   if (line === EVERGREEN) return DO_LETTER_FIELDS.filter((f) => f.evergreen || f.evergreenOnly);
-  return DO_LETTER_FIELDS.filter((f) => !f.evergreenOnly && (!line || !f.sharedOnly));
+  // ชื่อบริษัท ที่อยู่ ผู้ลงนาม ตำแหน่ง (ติด evergreen) ใช้ร่วม · ช่องค่ามัดจำของ EVERGREEN ไม่เกี่ยว
+  if (line === YANG_MING) return DO_LETTER_FIELDS.filter((f) => f.evergreen || f.yangMingOnly);
+  return DO_LETTER_FIELDS.filter((f) => !f.evergreenOnly && !f.yangMingOnly && (!line || !f.sharedOnly));
 }
 
 /** ช่องที่ตั้งได้ของบล็อกนั้น */

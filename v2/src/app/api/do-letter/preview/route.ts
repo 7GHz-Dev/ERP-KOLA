@@ -13,6 +13,7 @@ export const dynamic = 'force-dynamic';
  *
  * ?line=<สายเรือ> ดูของสายเรือนั้น ถ้าไม่ส่งมาจะใช้ค่ากลาง
  * ?grid=1 วาดเส้นพิกัดทับให้ด้วย ใช้ตอนตั้งตำแหน่งบล็อกบนกระดาษ
+ * ?bl=<BL TYPE> ดูแบบที่ขึ้นกับ BL TYPE (YANG MING: SWB = Sea Waybill · OBL = Telex Release)
  */
 const SAMPLE = {
   blNo: 'AMP0555061',
@@ -28,6 +29,9 @@ const SAMPLE = {
   consigneeName: 'MAESOT FREEZONE CO.,LTD',
   depositAmount: null,
   blType: 'SWB',
+  // ใช้เฉพาะชุดของ YANG MING แบบ OBL
+  shipperName: 'ACHAKZAI INTERNATIONAL INDUSTRIES FZ',
+  goods: 'CIGARETTES',
 };
 
 export async function GET(request: Request) {
@@ -44,7 +48,7 @@ export async function GET(request: Request) {
 
   try {
     const bytes = await renderDoLetterPdf(
-      { ...SAMPLE, shippingLine: line },
+      { ...SAMPLE, shippingLine: line, blType: params.get('bl') || SAMPLE.blType },
       await loadDoLetterForm(),
       { grid },
     );

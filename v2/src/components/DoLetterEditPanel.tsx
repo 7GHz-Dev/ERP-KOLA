@@ -19,6 +19,8 @@ export type DetailValues = {
   destination: string | null;
   vessel: string | null;
   eta: string | null;
+  /** ยอดมัดจำบนจดหมายยืนยันค่ามัดจำ — มีเฉพาะชุด EVERGREEN */
+  deposit?: string | null;
 };
 
 const ROWS: Array<{ key: keyof DetailValues; label: string; hint: string }> = [
@@ -28,6 +30,13 @@ const ROWS: Array<{ key: keyof DetailValues; label: string; hint: string }> = [
   { key: 'vessel', label: 'เรือ / เที่ยว', hint: 'เช่น SITC HAIPHONG  V. 2404N' },
   { key: 'eta', label: 'ETA', hint: 'วันที่เรือเข้า' },
 ];
+
+/** EVERGREEN หน้า 3 (ยืนยันชื่อบริษัทในการออกใบค่ามัดจำตู้) */
+const DEPOSIT_ROW: { key: keyof DetailValues; label: string; hint: string } = {
+  key: 'deposit',
+  label: 'เป็นผู้ที่สำรองจ่ายค่ามัดจำตู้ไปจริง เป็นจำนวนเงิน (บาท)',
+  hint: 'จดหมายยืนยันค่ามัดจำตู้ (หน้า 3) · ว่างไว้ = ค่ามัดจำต่อตู้ × จำนวนตู้',
+};
 
 function SubmitButton({ hasLetter }: { hasLetter: boolean }) {
   const { pending } = useFormStatus();
@@ -69,7 +78,7 @@ export function DoLetterEditPanel({
           การแก้ตรงนี้มีผลกับจดหมายฉบับนี้เท่านั้น ไม่เปลี่ยนข้อมูลงาน
         </p>
 
-        {ROWS.map((row) => {
+        {(line === 'EVERGREEN' ? [...ROWS, DEPOSIT_ROW] : ROWS).map((row) => {
           const auto = fromJob[row.key];
           const current = values[row.key] ?? '';
           return (
@@ -99,7 +108,7 @@ export function DoLetterEditPanel({
             type="button"
             className="button ghost"
             onClick={() => setValues({
-              blNo: '', origin: '', destination: '', vessel: '', eta: '',
+              blNo: '', origin: '', destination: '', vessel: '', eta: '', deposit: '',
             })}
           >
             กลับไปใช้ค่าจากงานทั้งหมด

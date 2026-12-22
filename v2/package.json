@@ -70,6 +70,7 @@
     "test:plan-hub-db": "tsx --tsconfig tsconfig.json scripts/test-plan-hub.ts",
     "backfill:transport-sent": "tsx scripts/backfill-transport-sent.ts",
     "migrate:do-charges": "tsx scripts/migrate-do-charges.ts",
+    "migrate:do-letter-deposit": "tsx scripts/migrate-do-letter-deposit.ts",
     "test:total-cost": "tsx --tsconfig tsconfig.json tests/total-cost.ts",
     "test:haul": "tsx --tsconfig tsconfig.json tests/haul-risk.ts",
     "test:free-time": "tsx --tsconfig tsconfig.json tests/free-time.ts",

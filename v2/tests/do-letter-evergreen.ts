@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import * as pdfLib from '@cantoo/pdf-lib';
 import {
-  DO_LETTER_FIELDS, EVERGREEN_BLOCKS, LETTER_BLOCKS, blocksFor, fieldsFor, matchShippingLine,
+  DO_LETTER_FIELDS, EVERGREEN_BLOCKS, LETTER_BLOCKS, YANG_MING, YANG_MING_BLOCKS, blocksFor, fieldsFor,
+  matchShippingLine,
   type DoLetterForm,
 } from '../src/lib/do-letter';
 import { renderDoLetterPdf } from '../src/lib/do-letter-pdf';
 import {
   amountText, blChoice, depositTotal, slashDate, thaiLetterDate,
 } from '../src/lib/do-letter-evergreen';
+import { winAnsiSafe, yangMingForm } from '../src/lib/do-letter-yangming';
 
 /** แบบฟอร์มที่ใช้แต่ค่าตั้งต้นในโค้ด — ไม่ต้องต่อฐานข้อมูล */
 function defaultForm(): DoLetterForm {
@@ -18,7 +20,7 @@ function defaultForm(): DoLetterForm {
     coValue: (co, k) => fallback.get(`co${co}.${k}`) ?? '',
     attentionCompany: () => '',
     block: (k) => {
-      const b = [...LETTER_BLOCKS, ...EVERGREEN_BLOCKS].find((x) => x.key === k)!;
+      const b = [...LETTER_BLOCKS, ...EVERGREEN_BLOCKS, ...YANG_MING_BLOCKS].find((x) => x.key === k)!;
       return { ...b, gap: b.gap ?? 21 };
     },
   };
@@ -72,6 +74,31 @@ async function main() {
   assert.ok(!fieldsFor('').some((f) => f.key === 'eg.depositPerContainer'));
   // สายอื่นยังเป็นจดหมายสองใบเหมือนเดิม
   assert.equal(await pages({ ...base, shippingLine: 'WAN HAI' }), 2);
+
+  // ยอดมัดจำที่แก้เองบนหน้า 3 ยังออกครบ 7 หน้า
+  assert.equal(await pages({ ...base, containers: ['TRHU6287406'], overrides: { deposit: '12,345 บาท' } }), 7);
+
+  // ---------- YANG MING ----------
+  assert.equal(matchShippingLine('YANG MING'), YANG_MING);
+  assert.equal(yangMingForm('SWB'), 'SWB');
+  assert.equal(yangMingForm('S'), 'OBL');
+  assert.equal(yangMingForm('OBL'), 'OBL');
+  assert.equal(yangMingForm(null), 'OBL');
+  // อักษรนอก WinAnsi ในข้อมูลงานต้องไม่ทำให้ออก PDF ไม่ได้
+  assert.equal(winAnsiSafe('上海 FOODS\nCO'), '?? FOODS CO');
+  const ym = {
+    ...base, shippingLine: YANG_MING, blNo: 'YMJAZ580088019', originName: 'KHOR AL FAKKAN',
+    shipperName: 'ACHAKZAI 上海 INDUSTRIES', goods: 'CIGARETTES', containers: ['SEGU1392667'],
+  };
+  // LETTER OF UNDERTAKING + Letter of Indemnity ในนาม MAESOT FREEZONE และ KOLA
+  assert.equal(await pages({ ...ym, blType: 'SWB' }), 3);
+  assert.equal(await pages({ ...ym, blType: 'S' }), 3);
+  assert.equal(await pages({ ...ym, blType: 'S', containers: many }), 3);
+  assert.ok(blocksFor(YANG_MING).every((b) => b.key.startsWith('ym.')));
+  assert.ok(fieldsFor(YANG_MING).some((f) => f.key === 'ym.recipientEmail'));
+  assert.ok(fieldsFor(YANG_MING).some((f) => f.key === 'co1.signerName'));
+  assert.ok(!fieldsFor(YANG_MING).some((f) => f.key === 'eg.depositPerContainer'));
+  assert.ok(!fieldsFor('').some((f) => f.key === 'ym.recipientEmail'));
 
   console.log('do-letter-evergreen ok');
 }

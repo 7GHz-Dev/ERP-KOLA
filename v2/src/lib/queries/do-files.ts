@@ -1,8 +1,11 @@
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { automationTasks, files, jobs, masterRecords } from '@/db/schema';
-import { EVERGREEN, letterDate, matchShippingLine, normalizeDestination } from '@/lib/do-letter';
-import { slashDate } from '@/lib/do-letter-evergreen';
+import { automationTasks, containers, files, jobs, masterRecords } from '@/db/schema';
+import {
+  EG_DEPOSIT_PER_CONTAINER, EVERGREEN, letterDate, lineKey, loadDoLetterForm, matchShippingLine,
+  normalizeDestination,
+} from '@/lib/do-letter';
+import { amountText, depositTotal, slashDate } from '@/lib/do-letter-evergreen';
 import { notPartnerRelease, sentToPartner } from '@/lib/queries/jobs';
 import type { SlipChoice } from '@/lib/do-slip-match';
 import {
@@ -168,6 +171,8 @@ export async function loadDoLetterText(jobId: string) {
       doLetterDestination: jobs.doLetterDestination,
       doLetterVessel: jobs.doLetterVessel,
       doLetterEta: jobs.doLetterEta,
+      doLetterDeposit: jobs.doLetterDeposit,
+      doDepositAmount: jobs.doDepositAmount,
     })
     .from(jobs)
     .where(eq(jobs.id, jobId))
@@ -193,6 +198,23 @@ export async function loadDoLetterText(jobId: string) {
   // ชุดของ EVERGREEN เขียนเรือกับเที่ยวติดกันและใช้วันที่แบบ 01/10/2026
   const evergreen = line === EVERGREEN;
 
+  /*
+   * ยอดมัดจำบนจดหมายยืนยันของ EVERGREEN (หน้า 3) — สูตรเดียวกับตอนออกจดหมาย
+   * ค่ามัดจำต่อตู้ (แท็บ EVERGREEN) × จำนวนตู้ของงาน · ยังไม่มีเลขตู้ใช้ยอดที่บันทึกไว้กับงาน
+   */
+  let deposit: string | null = null;
+  if (evergreen) {
+    const [form, boxes] = await Promise.all([
+      loadDoLetterForm(),
+      db.select({ no: containers.containerNo }).from(containers).where(eq(containers.jobId, jobId)),
+    ]);
+    deposit = amountText(depositTotal(
+      form.raw(lineKey(EVERGREEN, EG_DEPOSIT_PER_CONTAINER)),
+      boxes.filter((c) => (c.no ?? '').trim()).length,
+      job.doDepositAmount,
+    )) || null;
+  }
+
   return {
     job,
     letter,
@@ -209,6 +231,7 @@ export async function loadDoLetterText(jobId: string) {
       destination: normalizeDestination(port?.name ?? null) || null,
       vessel: [job.vessel, job.voyage].filter(Boolean).join(evergreen ? ' ' : '  V. ') || null,
       eta: (evergreen ? slashDate(job.eta) : letterDate(job.eta ?? null)) || null,
+      deposit,
     },
     edited: {
       blNo: job.doLetterBlNo,
@@ -216,6 +239,7 @@ export async function loadDoLetterText(jobId: string) {
       destination: job.doLetterDestination,
       vessel: job.doLetterVessel,
       eta: job.doLetterEta,
+      deposit: job.doLetterDeposit,
     },
   };
 }

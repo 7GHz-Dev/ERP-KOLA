@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  CUSTOM_NOTES, DETAIL_ROWS, EVERGREEN, LETTER_COMPANIES, customNoteBlock, customNoteKey,
+  CUSTOM_NOTES, DETAIL_ROWS, EVERGREEN, LETTER_COMPANIES, YANG_MING, customNoteBlock, customNoteKey,
   labelKey, letterDate, loadDoLetterForm, signBlock, signerBlock, signerTitleBlock, stampBlock,
   type CompanyNo, type DoLetterForm,
 } from '@/lib/do-letter';
 import { drawCoordinateGrid } from '@/lib/pdf-grid';
 import { renderEvergreenDoLetterPdf } from '@/lib/do-letter-evergreen';
+import { renderYangMingDoLetterPdf } from '@/lib/do-letter-yangming';
 
 /**
  * ออกไฟล์ PDF จดหมายขอแลก D/O
@@ -76,7 +77,7 @@ export type DoLetterData = {
    * ข้อความที่ผู้ใช้แก้เองทีละบรรทัด — ทับค่าที่คำนวณจากข้อมูลงาน
    * ช่องไหนว่างหรือไม่ส่งมา ใช้ค่าจากงานตามเดิม
    */
-  overrides?: Partial<Record<(typeof DETAIL_ROWS)[number], string | null>>;
+  overrides?: Partial<Record<(typeof DETAIL_ROWS)[number] | 'deposit', string | null>>;
   /*
    * ช่องที่ใช้เฉพาะชุดเอกสารของ EVERGREEN — สายอื่นไม่ได้อ่าน
    * ไม่ส่งมาก็เว้นบรรทัดว่างไว้ให้เขียนด้วยมือ
@@ -89,8 +90,12 @@ export type DoLetterData = {
   consigneeName?: string | null;
   /** ยอดมัดจำตู้ (บาท) */
   depositAmount?: string | number | null;
-  /** ชนิด B/L ของงาน — ใช้ติ๊กช่อง SURRENDER / SEAWAY-BILL ให้ */
+  /** ชนิด B/L ของงาน — ใช้ติ๊กช่อง SURRENDER / SEAWAY-BILL ให้ · YANG MING ใช้เลือกแบบ SWB / OBL */
   blType?: string | null;
+  /** ชื่อผู้ส่งสินค้า — Letter of Indemnity แบบ OBL ของ YANG MING */
+  shipperName?: string | null;
+  /** ชื่อสินค้า — Letter of Indemnity แบบ OBL ของ YANG MING */
+  goods?: string | null;
 };
 
 /**
@@ -293,6 +298,8 @@ export async function renderDoLetterPdf(
   const line = data.shippingLine;
   // EVERGREEN ใช้ชุดเอกสารของสายเรือเอง 4 หน้า ไม่ใช่จดหมายสองใบแบบสายอื่น
   if (line === EVERGREEN) return renderEvergreenDoLetterPdf(data, f, options);
+  // YANG MING ใช้ LETTER OF UNDERTAKING + Letter of Indemnity ของสายเรือเอง (แบบ SWB / OBL)
+  if (line === YANG_MING) return renderYangMingDoLetterPdf(data, f, options);
 
   const kit = await createLetterKit();
   const { latin, size, widthOf, rgb } = kit;

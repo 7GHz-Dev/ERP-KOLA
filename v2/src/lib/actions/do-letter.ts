@@ -77,6 +77,8 @@ async function saveDoLetterTextImpl(formData: FormData) {
     doLetterDestination: field('destination'),
     doLetterVessel: field('vessel'),
     doLetterEta: field('eta'),
+    // ช่องยอดมัดจำมีเฉพาะงาน EVERGREEN — ฟอร์มสายอื่นไม่ได้ส่งมา จึงไม่ไปล้างค่าเดิม
+    ...(formData.has('deposit') ? { doLetterDeposit: field('deposit') } : {}),
     updatedAt: new Date(),
   }).where(eq(jobs.id, jobId));
 

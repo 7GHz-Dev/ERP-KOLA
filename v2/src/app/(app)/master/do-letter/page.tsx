@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { requireUserReady } from '@/lib/auth';
 import { masterCounts } from '@/lib/queries/master';
 import {
-  DO_LETTER_GROUPS, EVERGREEN, LETTER_COMPANIES, SHIPPING_LINES,
+  DO_LETTER_GROUPS, EVERGREEN, LETTER_COMPANIES, SHIPPING_LINES, YANG_MING,
   blockCode, blockParts, blocksFor, fieldsFor, lineKey, loadDoLetterForm,
   signKey, signNameKey, stampKey, stampNameKey,
 } from '@/lib/do-letter';
@@ -33,6 +33,7 @@ export default async function DoLetterFormPage({
   // เปลี่ยนทุกครั้งที่หน้าถูกเรนเดอร์ใหม่ (คือหลังกดบันทึก) ให้แผงตัวอย่างโหลดเอง
   const reloadKey = Date.now();
   const evergreen = line === EVERGREEN;
+  const yangMing = line === YANG_MING;
   const fields = fieldsFor(line);
   const blocks = blocksFor(line);
   const groups = DO_LETTER_GROUPS.filter((g) => fields.some((f) => f.group === g));
@@ -127,7 +128,9 @@ export default async function DoLetterFormPage({
               <span>
                 {evergreen
                   ? 'ชุดเอกสารของ EVERGREEN · จดหมายขอรับ D/O 2 ใบ · ยืนยันค่ามัดจำตู้ · ใบลากตู้ 4 แผ่น'
-                  : 'ฟอนต์ Angsana New · กระดาษ A4 แนวตั้ง · ออกครั้งละ 2 ใบ (KOLA · MAESOT FREEZONE)'}
+                  : yangMing
+                    ? 'ชุดเอกสารของ YANG MING · LETTER OF UNDERTAKING + Letter of Indemnity 2 ใบ · BL TYPE = SWB ใช้แบบ Sea Waybill นอกนั้นแบบ OBL (Telex Release)'
+                    : 'ฟอนต์ Angsana New · กระดาษ A4 แนวตั้ง · ออกครั้งละ 2 ใบ (KOLA · MAESOT FREEZONE)'}
               </span>
               <FormPreviewPane
                 src={`/api/do-letter/preview?grid=1${line ? `&line=${encodeURIComponent(line)}` : ''}`}
@@ -138,9 +141,17 @@ export default async function DoLetterFormPage({
               <FormPreviewPane
                 src={`/api/do-letter/preview${line ? `?line=${encodeURIComponent(line)}` : ''}`}
                 title={`ตัวอย่างจดหมาย${line ? ` · ${line}` : ' (ค่ากลาง)'}`}
-                label="ดูตัวอย่าง PDF"
+                label={yangMing ? 'ดูตัวอย่างแบบ Seawaybill' : 'ดูตัวอย่าง PDF'}
                 reloadKey={reloadKey}
               />
+              {yangMing ? (
+                <FormPreviewPane
+                  src={`/api/do-letter/preview?line=${encodeURIComponent(line)}&bl=OBL`}
+                  title={`ตัวอย่างจดหมาย · ${line} แบบ OBL`}
+                  label="ดูตัวอย่างแบบ OBL"
+                  reloadKey={reloadKey}
+                />
+              ) : null}
               <button className="button primary" type="submit">บันทึก</button>
             </div>
             {groups.map((group) => (

@@ -458,9 +458,14 @@ export async function renderEvergreenDoLetterPdf(
     y += gap;
     w.draw('เป็นตัวแทนดำเนินพิธีการนำเข้าสินค้าให้กับทางบริษัทฯ หรือ เป็นบริษัทของลูกค้าที่ผ่านมากับทางบริษัทฯ', { x: L0, y }, { bold: true });
     y += gap;
-    // ค่ามัดจำต่อตู้ × จำนวนตู้ — ตั้งค่าต่อตู้ได้ที่แท็บ EVERGREEN
+    /*
+     * ค่ามัดจำต่อตู้ × จำนวนตู้ — ตั้งค่าต่อตู้ได้ที่แท็บ EVERGREEN
+     * ยอดจริงบางงานไม่ตรงสูตร (ตู้ไม่เท่ากัน · จ่ายบางตู้) จึงแก้เองได้ที่หน้าแก้ข้อความจดหมายของงาน
+     * พิมพ์ "บาท" ต่อท้ายมาด้วยก็ตัดออก เพราะท้ายบรรทัดมีคำว่าบาทอยู่แล้ว
+     */
+    const depositEdited = edited('deposit').replace(/\s*บาท\s*$/, '');
     const label = 'และเป็นผู้ที่สำรองจ่ายค่ามัดจำตู้ไปจริง เป็นจำนวนเงิน';
-    const end = labelFill(w, label, amountText(deposit), { x: L0, y },
+    const end = labelFill(w, label, depositEdited || amountText(deposit), { x: L0, y },
       RIGHT - L0 - widthOf(label, size(16), true) - widthOf('บาท', size(16), true) - 12, true);
     w.draw('บาท', { x: end, y }, { bold: true });
     y += gap;

@@ -217,6 +217,8 @@ export const jobs = pgTable('jobs', {
   doLetterDestination: text('do_letter_destination'),
   doLetterVessel: text('do_letter_vessel'),
   doLetterEta: text('do_letter_eta'),
+  /** ยอด "เป็นผู้ที่สำรองจ่ายค่ามัดจำตู้ไปจริง เป็นจำนวนเงิน …" บนจดหมายยืนยันค่ามัดจำของ EVERGREEN */
+  doLetterDeposit: text('do_letter_deposit'),
 
   draftRefNo: text('draft_ref_no'),
   draftStatus: text('draft_status'),

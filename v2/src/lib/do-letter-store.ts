@@ -5,10 +5,11 @@ import { buildKey, downloadFile, ensureBucket, uploadFile } from '@/lib/storage'
 import { logActivity, newId } from '@/lib/actions/common';
 import { renderDoLetterPdf } from '@/lib/do-letter-pdf';
 import {
-  EVERGREEN, LETTER_COMPANIES, loadDoLetterForm, matchShippingLine, normalizeDestination,
+  EVERGREEN, LETTER_COMPANIES, YANG_MING, loadDoLetterForm, matchShippingLine, normalizeDestination,
   signKey, stampKey, type CompanyNo,
 } from '@/lib/do-letter';
 import { extractPdfTextServer, parsePortOfLoading } from '@/lib/port-of-loading';
+import { yangMingForm } from '@/lib/do-letter-yangming';
 
 /**
  * เมืองต้นทางของงาน — ที่กรอกไว้ก่อน แล้วค่อยอ่านจากไฟล์ BL / Arrival Notice
@@ -104,17 +105,28 @@ export async function storeDoLetterPdf(jobId: string, userId: string, withStamp 
 
   const originName = await resolveOriginPort(jobId, job.originPort);
 
+  const masterName = async (id: string | null) => (id
+    ? (await db.select({ name: masterRecords.name }).from(masterRecords)
+        .where(eq(masterRecords.id, id)).limit(1))[0]?.name ?? null
+    : null);
+  const jobContainers = async () => (await db.select({ no: containers.containerNo }).from(containers)
+    .where(eq(containers.jobId, jobId)).orderBy(containers.runningNo))
+    .map((c) => c.no ?? '').filter(Boolean);
+
   // ชุดของ EVERGREEN ต้องใช้เลขตู้ (ใบลากตู้ตู้ละหน้า) และชื่อผู้รับสินค้า สายอื่นไม่ต้องโหลด
   const evergreen = line === EVERGREEN ? {
-    containers: (await db.select({ no: containers.containerNo }).from(containers)
-      .where(eq(containers.jobId, jobId)).orderBy(containers.runningNo))
-      .map((c) => c.no ?? '').filter(Boolean),
-    consigneeName: job.consigneeId
-      ? (await db.select({ name: masterRecords.name }).from(masterRecords)
-          .where(eq(masterRecords.id, job.consigneeId)).limit(1))[0]?.name ?? null
-      : null,
+    containers: await jobContainers(),
+    consigneeName: await masterName(job.consigneeId),
     grossWeight: job.grossWeight,
     depositAmount: job.doDepositAmount,
+    blType: job.blType,
+  } : {};
+
+  // YANG MING — เลขตู้ทุกงาน · แบบ OBL ใช้ผู้ส่งสินค้ากับชื่อสินค้าด้วย · BL TYPE เลือกแบบ SWB / OBL
+  const yangMing = line === YANG_MING ? {
+    containers: await jobContainers(),
+    shipperName: await masterName(job.shipperId),
+    goods: job.product,
     blType: job.blType,
   } : {};
 
@@ -124,6 +136,7 @@ export async function storeDoLetterPdf(jobId: string, userId: string, withStamp 
     destination: job.doLetterDestination,
     vessel: job.doLetterVessel,
     eta: job.doLetterEta,
+    deposit: job.doLetterDeposit,
   };
   const editedRows = Object.values(overrides).filter((v) => (v ?? '').trim()).length;
 
@@ -139,6 +152,7 @@ export async function storeDoLetterPdf(jobId: string, userId: string, withStamp 
     // ข้อความที่ผู้ใช้แก้ไว้บนจดหมายฉบับนี้ ทับค่าที่มาจากข้อมูลงาน
     overrides,
     ...evergreen,
+    ...yangMing,
   }, undefined, withStamp ? { stamps: await loadStampAssets() } : {});
 
   /*
@@ -147,7 +161,8 @@ export async function storeDoLetterPdf(jobId: string, userId: string, withStamp 
    */
   const category = withStamp ? 'DO_LETTER_SIGNED' : 'DO_LETTER';
   // ไฟล์เดียวมีสองหน้า — ใบของ KOLA และใบของ MAESOT FREEZONE (EVERGREEN เป็นชุด 4 แบบ)
-  const fileName = `${job.jobNo} [จดหมายแลก DO ${line}${withStamp ? ' ประทับตรา' : ''}].pdf`;
+  const variant = line === YANG_MING ? ` ${yangMingForm(job.blType)}` : '';
+  const fileName = `${job.jobNo} [จดหมายแลก DO ${line}${variant}${withStamp ? ' ประทับตรา' : ''}].pdf`;
   const id = newId('FIL');
   const key = buildKey(jobId, category, id, fileName);
 
