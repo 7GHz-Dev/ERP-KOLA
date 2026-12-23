@@ -1,6 +1,7 @@
+import { carryLabel, type CarryOp, type CarryRecord, type CarryState } from './carry';
 import { keyOf, type TrPreviewRow, type TrRow } from './parse';
 import type { RoundStatus } from './rounds';
-import { compareRow, sentDrift, sheetCustomerText, weightText, type Change, type FieldDiff, type RowState, type SentRow } from './sent';
+import { compareRow, dm, sentDrift, sheetCustomerText, weightText, type Change, type FieldDiff, type RowState, type SentRow } from './sent';
 
 /**
  * หน้ากลางแพลนลากตู้ KOLA (/tr/plan/<key>) — กติกาสถานะ · ฟังก์ชันล้วน (ไม่แตะฐานข้อมูล / เครือข่าย)
@@ -27,6 +28,8 @@ export type HubRow = SentRow & {
   /** ติ๊ก "ลดออกจากแพลน" ที่เมนูส่ง — ไม่อยู่ในชีตแล้ว (ยังไม่ได้ขอยกเลิก) */
   missing: boolean;
   cancelReason: string; cancelBatchId: string | null;
+  /** ตู้ตกค้างที่ยังนับอยู่ (carry.ts · hub-store เติมจาก plan_carryovers) — ไม่มี = ไม่ตกค้าง */
+  carry?: CarryState | null;
 };
 
 type Extra = 'sheetCustomer' | 'weightKg' | 'destination' | 'jobId';
@@ -113,12 +116,21 @@ export function hubFinder(hub: Map<string, HubRow>): (blKey: string) => HubRow |
 /** ค่าปัจจุบันของแถว = การแก้ไขที่รอ (ถ้ามี) ทับค่าที่ปลายทางถือ — สิ่งที่เมนูส่งใช้เทียบว่าชีตเปลี่ยนอีกหรือยัง */
 export function hubCurrent(h: HubRow): SentRow {
   const v = h.pending?.values;
-  const { status: _s, pending: _p, missing: _m, cancelReason: _r, cancelBatchId: _b, ...sent } = h;
+  const { status: _s, pending: _p, missing: _m, cancelReason: _r, cancelBatchId: _b, carry: _c, ...sent } = h;
   return v ? { ...sent, ...v, blKey: keyOf(v.bl) } : sent;
 }
 
-/** ป้ายสถานะของ BL ที่เมนูส่งแสดง (คีย์ = เลข BL ที่เมนูใช้) */
-export type HubMark = { status: HubStatus; pending: boolean; missing: boolean };
+/**
+ * BL ที่กดตกค้างแล้ว แต่ชีตยังอยู่วันเก่าที่เคยค้าง = ใช้วันของหน้ากลาง (ไม่ใช่ชีตเลื่อนวัน ไม่พา BL ย้อนกลับ)
+ * ชีตอยู่วันอื่นที่ไม่เคยค้าง = เลื่อนวันตามปกติ · ช่องอื่นที่เปลี่ยนยังเทียบตามเดิม
+ */
+export function holdCarry<T extends TrRow>(row: T, h: HubRow | undefined): T {
+  if (!h?.carry || row.transportDate === h.transportDate || !h.carry.oldDates.includes(row.transportDate)) return row;
+  return { ...row, transportDate: h.transportDate };
+}
+
+/** ป้ายสถานะของ BL ที่เมนูส่งแสดง (คีย์ = เลข BL ที่เมนูใช้) · carry = ชีตยังอยู่วันเก่าของ BL ที่ตกค้าง */
+export type HubMark = { status: HubStatus; pending: boolean; missing: boolean; carry?: string };
 
 /**
  * แถวของเมนูส่งเทียบกับหน้ากลาง — states: คีย์ = เลขแถว (new = ยังไม่เข้าหน้ากลาง · นอกนั้นเทียบกับค่าปัจจุบันของแถว)
@@ -132,9 +144,10 @@ export function menuStates(merged: TrPreviewRow[], hub: Map<string, HubRow>, ext
     if (key && h) marks[key] = { status: h.status, pending: Boolean(h.pending), missing: h.missing };
   };
   for (const r of merged) {
-    const key = keyOf(r.bl), h = find(key);
-    states[r.line] = compareRow(r, h ? hubCurrent(h) : undefined);
+    const key = keyOf(r.bl), h = find(key), held = holdCarry(r, h);
+    states[r.line] = compareRow(held, h ? hubCurrent(h) : undefined);
     mark(key, h);
+    if (h && held !== r) marks[key].carry = `ตกค้าง → ลาก ${dm(h.transportDate)}`;
   }
   for (const k of extraKeys.map(keyOf)) mark(k, find(k));
   return { states, hub: marks };
@@ -189,12 +202,12 @@ export function planIntake(merged: TrPreviewRow[], hub: Map<string, HubRow>, rem
   const remove = new Set(removeKeys.map(keyOf).filter((k) => find(k)));
   const seen = new Set<string>();
 
-  for (const r of merged) {
-    const key = keyOf(r.bl);
-    if (r.error || !key || remove.has(key)) continue;
-    if (seen.has(key)) { out.dupes.push({ line: r.line, bl: r.bl }); continue; }
+  for (const sheetRow of merged) {
+    const key = keyOf(sheetRow.bl);
+    if (sheetRow.error || !key || remove.has(key)) continue;
+    if (seen.has(key)) { out.dupes.push({ line: sheetRow.line, bl: sheetRow.bl }); continue; }
     seen.add(key);
-    const h = find(key);
+    const h = find(key), r = holdCarry(sheetRow, h);
     if (!h) {
       const values = rowValues(r);
       out.upserts.push({ blKey: key, values, isNew: true });
@@ -267,6 +280,9 @@ const changeOf = (action: Change['action'], v: RowValues, more: Partial<Change> 
   boxes: boxesOf(v), customer: (v.customer ?? '').trim(), port: (v.port ?? '').trim(), ...more,
 });
 
+/** การแก้ไขที่รอเปลี่ยนเลข BL = บอกเลขเดิมไปกับรายการ */
+const renamedFrom = (h: HubRow, v: RowValues): Partial<Change> => (keyOf(v.bl) !== h.blKey ? { prevBlKey: h.blKey, prevBl: h.bl } : {});
+
 /**
  * กด Confirm ที่หน้ากลาง → รายการของรอบการส่ง + แถวล่าสุดของแต่ละ BL (ให้ round-send สร้างรายการของปลายทาง)
  * Waiting = เพิ่ม · Confirmed ที่มีการแก้ไขรอ = แก้ / ย้ายวัน (เลข BL เปลี่ยน = บอกเลขเดิม) · นอกนั้นรายงานใน skipped
@@ -282,11 +298,61 @@ export function confirmChanges(rows: HubRow[]): { changes: Change[]; merged: TrP
       const v = h.pending.values, moved = Boolean(h.pending.fields.transportDate);
       take(changeOf(moved ? 'move' : 'edit', v, {
         fromDate: moved ? h.transportDate : '', fields: h.pending.fields,
-        ...(keyOf(v.bl) !== h.blKey ? { prevBlKey: h.blKey, prevBl: h.bl } : {}),
+        ...renamedFrom(h, v),
       }), v);
     }
   }
   return { changes, merged, skipped };
+}
+
+/** ย้ายวันของ BL ตกค้าง / ยกเลิกตกค้าง — การแก้ไขที่รอ (ถ้ามี) ไปพร้อมกัน ใช้วันที่กำหนดแทนวันที่ชีตขอ */
+function carryMove(h: HubRow, toDate: string, next: CarryOp): { change: Change; values: RowValues } {
+  const values: RowValues = { ...(h.pending?.values ?? hubValues(h)), transportDate: toDate };
+  const fields: FieldDiff = { ...diffFields(values, h), carry: [h.carry ? carryLabel(h.carry) : '', carryLabel(next)] };
+  return { change: changeOf('move', values, { fromDate: h.transportDate, fields, carry: next, ...renamedFrom(h, values) }), values };
+}
+
+/**
+ * กด "ตกค้าง" ที่หน้ากลาง = ลากไม่ทันวันแพลน ย้ายทั้ง BL ไป toDate (ผู้ใช้กำหนด 23 ธ.ค. 69) · ได้เฉพาะ Confirmed ที่ถึงวันลากแล้ว
+ * records = แถวประวัติที่ต้องเขียนพร้อมรอบการส่ง (คีย์ = เลข BL หลังรอบนี้) · values = ค่าของแถวที่วันเดิม
+ */
+export function carryChanges(rows: HubRow[], toDate: string, reason: string, today: string):
+  { changes: Change[]; merged: TrPreviewRow[]; skipped: Skip[]; records: CarryRecord[] } {
+  const changes: Change[] = [], merged: TrPreviewRow[] = [], skipped: Skip[] = [], records: CarryRecord[] = [];
+  for (const h of rows) {
+    const from = h.transportDate;
+    const why = h.status === 'cancel_requested' ? 'ขอยกเลิกอยู่ — รอปลายทางยืนยัน'
+      : h.status === 'waiting' ? 'ยังไม่ได้ Confirm — แก้วันที่ชีตได้เลย'
+        : from > today ? `ยังไม่ถึงวันลาก (${dm(from)}) — เลื่อนวันที่ชีต`
+          : toDate <= from ? `วันใหม่ต้องหลังวันเดิม (${dm(from)})` : '';
+    if (why) { skipped.push({ bl: h.bl, reason: why }); continue; }
+    const { change, values } = carryMove(h, toDate, { count: (h.carry?.count ?? 0) + 1, first: h.carry?.first ?? from, from, reason });
+    changes.push(change);
+    merged.push(previewOf(values, merged.length + 1));
+    records.push({ blKey: change.blKey, bl: values.bl, fromDate: from, toDate, reason, values: { ...values, transportDate: from } });
+  }
+  return { changes, merged, skipped, records };
+}
+
+/** BL นี้กด "ยกเลิกตกค้าง" ได้ไหม — ยังอยู่วันที่ย้ายไปครั้งล่าสุด และชีตไม่ได้ขอเลื่อนต่อ */
+export const canUndoCarry = (h: HubRow): boolean => h.status === 'confirmed' && Boolean(h.carry) && h.transportDate === h.carry!.to
+  && (!h.pending || h.pending.values.transportDate === h.transportDate);
+
+/** กด "ยกเลิกตกค้าง" → ย้ายกลับวันเดิมของครั้งล่าสุด · undoIds = แถวประวัติที่ต้องลบพร้อมรอบการส่ง */
+export function undoCarryChanges(rows: HubRow[]): { changes: Change[]; merged: TrPreviewRow[]; skipped: Skip[]; undoIds: string[] } {
+  const changes: Change[] = [], merged: TrPreviewRow[] = [], skipped: Skip[] = [], undoIds: string[] = [];
+  for (const h of rows) {
+    if (!h.carry || !canUndoCarry(h)) {
+      skipped.push({ bl: h.bl, reason: h.status === 'cancel_requested' ? 'ขอยกเลิกอยู่ — รอปลายทางยืนยัน'
+        : h.carry ? 'เลื่อนวันต่อจากวันที่ตกค้างแล้ว — แก้วันที่ชีต' : 'ไม่ได้ตกค้าง' });
+      continue;
+    }
+    const { change, values } = carryMove(h, h.carry.from, h.carry.prev);
+    changes.push(change);
+    merged.push(previewOf(values, merged.length + 1));
+    undoIds.push(h.carry.lastId);
+  }
+  return { changes, merged, skipped, undoIds };
 }
 
 /** กด Request Cancellation → รายการ "ลด" ด้วยค่าที่ปลายทางถืออยู่ (การแก้ไขที่รอทิ้งไป) · ได้เฉพาะ Confirmed */

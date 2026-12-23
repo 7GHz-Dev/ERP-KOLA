@@ -1,3 +1,4 @@
+import type { CarryOp } from './carry';
 import { keyOf, type TrPreviewRow } from './parse';
 import type { Change, FieldDiff } from './sent';
 
@@ -24,6 +25,8 @@ type OpBase = {
   prevBl?: string;
   /** เหตุผลขอยกเลิก (เฉพาะรายการ remove จากปุ่ม Request Cancellation ที่หน้ากลาง) — ปลายทางแสดงให้คนกดรับทราบเห็น */
   reason?: string;
+  /** ตู้ตกค้าง (เฉพาะ move) — TTN ย้ายวันได้แม้ยืนยันแพลนวันเดิมแล้ว · SHIPME เก็บเป็นเหตุผลการเลื่อนวัน · count 0 = ยกเลิกตกค้าง */
+  carry?: CarryOp;
 };
 /** แถวแบบเดียวกับที่ kolaTransportPush รับ (ตู้คั่นด้วย ,) */
 export type ShipmeRow = {
@@ -38,6 +41,7 @@ const base = (c: Change): OpBase => ({
   action: c.action, bl: c.bl, source: c.source, transportDate: c.transportDate, fromDate: c.fromDate, fields: c.fields,
   customer: c.customer ?? '', boxes: c.boxes || 0,
   ...(c.prevBl && keyOf(c.prevBl) !== keyOf(c.bl) ? { prevBl: c.prevBl } : {}),
+  ...(c.carry ? { carry: c.carry } : {}),
 });
 
 export const shipmeRow = (r: TrPreviewRow): ShipmeRow => ({

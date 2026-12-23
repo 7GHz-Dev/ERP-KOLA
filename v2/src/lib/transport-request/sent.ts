@@ -1,3 +1,4 @@
+import type { CarryOp } from './carry';
 import { blCandidates, keyOf, type TrPreviewRow, type TrRow } from './parse';
 
 /**
@@ -33,6 +34,8 @@ export const FIELD_LABEL: Record<string, string> = {
   transportDate: 'วันที่ TRANSPORT', source: 'ไฟล์งาน', containers: 'ตู้', quantity: 'จำนวนตู้', eta: 'ETA',
   port: 'ท่า', customer: 'ชิปเปอร์', vessel: 'สายเรือ', vesselName: 'เรือ',
   sheetCustomer: 'CUSTOMER', weightKg: 'WEIGHT', destination: 'ปลายทาง',
+  // carry ไม่อยู่ใน valuesOf — มีเฉพาะในรายการย้ายวันจากปุ่ม "ตกค้าง" / "ยกเลิกตกค้าง" (hub.carryChanges)
+  carry: 'ตกค้าง',
 };
 
 const boxesText = (list: string[]) => [...new Set(list.map(keyOf).filter(Boolean))].sort().join(', ');
@@ -101,15 +104,20 @@ export type Gone = { sent: SentRow; movedTo: TrRow | null };
 /**
  * BL ที่ส่งไปแล้วสำหรับวันนี้ แต่ไม่อยู่ในแถวที่ดึงมา — เฉพาะไฟล์งานของแท็บที่อ่านได้รอบนี้
  * ชีตเลื่อน BL ไปวันอื่น = movedTo (เสนอย้ายวัน แทนการลบ ค่าใช้จ่ายที่ SHIPME กรอกไว้จะได้ไม่หาย)
+ * carriedFrom = blKey → วันที่ BL นั้นเคยตกค้าง: ชีตยังอยู่วันเก่าเหล่านั้น = ยังไม่หาย และไม่เสนอย้ายกลับ
  */
-export function goneRows(date: string, readSources: string[], rows: TrRow[], sentOnDate: SentRow[], sheetAll: TrRow[]): Gone[] {
+export function goneRows(date: string, readSources: string[], rows: TrRow[], sentOnDate: SentRow[], sheetAll: TrRow[],
+  carriedFrom: Map<string, string[]> = new Map()): Gone[] {
   const here = new Set(rows.map((r) => keyOf(r.bl)));
   return sentOnDate
     .filter((s) => s.transportDate === date && readSources.includes(s.source) && !here.has(s.blKey))
-    .map((s) => {
+    .flatMap((s) => {
+      const old = carriedFrom.get(s.blKey) ?? [];
       // ชีตอาจเขียน `KG…(JJ…)` ขณะที่หน้ากลางเก็บเลขสั้นของงาน KOLA — ลองทุกแบบ แล้วใช้เลขของหน้ากลาง (คีย์ตรงกับสถานะ / ป้าย)
-      const hit = sheetAll.find((r) => blCandidates(r.bl).includes(s.blKey) && r.transportDate && r.transportDate !== date);
-      return { sent: s, movedTo: hit ? { ...hit, bl: s.bl } : null };
+      const hits = sheetAll.filter((r) => blCandidates(r.bl).includes(s.blKey) && r.transportDate && r.transportDate !== date);
+      const hit = hits.find((r) => !old.includes(r.transportDate));
+      if (!hit && hits.length) return [];
+      return [{ sent: s, movedTo: hit ? { ...hit, bl: s.bl } : null }];
     });
 }
 
@@ -120,6 +128,8 @@ export type Change = {
   customer?: string; port?: string;
   /** KOLA แก้เลข BL หลังส่ง (sync.ts) — คีย์ / เลข BL เดิมของสำเนา */
   prevBlKey?: string; prevBl?: string;
+  /** ย้ายวันเพราะตกค้าง / ยกเลิกตกค้าง (carry.ts) */
+  carry?: CarryOp;
 };
 export type Planned = {
   moves: { bl: string; fromDate: string; toDate: string }[];
@@ -190,6 +200,7 @@ export function fieldText(k: string, [before, after]: [string, string]): string 
     const detail = [...plus.map((x) => `+${x}`), ...minus.map((x) => `−${x}`)].join(' ');
     return `ตู้ ${a.length}→${b.length}${detail ? ` (${detail})` : ''}`;
   }
+  if (k === 'carry') return after || 'ยกเลิกตกค้าง';
   const show = (v: string) => (k === 'transportDate' || k === 'eta' ? dm(v)
     : k === 'weightKg' && v ? Number(v).toLocaleString('en-US') : SRC_SHORT[v] ?? (v || '-'));
   return `${FIELD_LABEL[k] ?? k} ${show(before)} → ${show(after)}`;

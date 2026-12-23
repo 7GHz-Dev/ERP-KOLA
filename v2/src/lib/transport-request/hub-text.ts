@@ -48,8 +48,23 @@ export function confirmMsg(changes: Change[], waiting: Dest[]): PushMsg {
     const parts = [edits.length === 1 ? one : edits.length ? `แก้ไข ${edits.length} BL` : '', moves.length ? `เลื่อนวัน ${moves.length} BL` : ''];
     lines.push(`✏️ แก้ไขแพลน${date ? ` ${dm(date)}` : ''}: ${parts.filter(Boolean).join(' · ')}`);
   }
-  const tail = waiting.length ? ` — รอ ${waiting.map((d) => SHORT[d]).join(' · ')} รับทราบ` : '';
-  return msg(`${lines.join('\n')}${tail}`, date);
+  return msg(`${lines.join('\n')}${waitTail(waiting)}`, date);
+}
+
+const waitTail = (waiting: Dest[]) => (waiting.length ? ` — รอ ${waiting.map((d) => SHORT[d]).join(' · ')} รับทราบ` : '');
+const boxesOf = (changes: Change[]) => changes.reduce((n, c) => n + (c.boxes || 0), 0);
+const days = (dates: string[]) => [...new Set(dates)].sort().map(dm).join(', ');
+
+/** กด "ตกค้าง" — ลากไม่ทัน ย้ายทั้ง BL ไปวันใหม่ (วันใหม่เดียวกันทุก BL) */
+export function carryMsg(changes: Change[], reason: string, waiting: Dest[]): PushMsg {
+  const to = oneDate(changes.map((c) => c.transportDate));
+  return msg(`🟠 ตกค้าง ${changes.length} BL · ${boxesOf(changes)} ตู้ จาก ${days(changes.map((c) => c.fromDate))} → ลาก ${dm(to)} (${reason.trim()})${waitTail(waiting)}`, to);
+}
+
+/** กด "ยกเลิกตกค้าง" */
+export function undoCarryMsg(changes: Change[], waiting: Dest[]): PushMsg {
+  const back = changes.map((c) => c.transportDate);
+  return msg(`↩️ ยกเลิกตกค้าง ${changes.length} BL · ${boxesOf(changes)} ตู้ กลับไปลาก ${days(back)}${waitTail(waiting)}`, oneDate(back));
 }
 
 /** กด Request Cancellation — บอก BL (ไม่เกิน 3) + เหตุผลถ้ามี */
