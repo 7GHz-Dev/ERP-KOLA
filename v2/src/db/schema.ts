@@ -739,6 +739,26 @@ export const shipmeTransportSent = pgTable('shipme_transport_sent', {
   statusBy: text('status_by').default('').notNull(),
 }, (t) => ({ dateIdx: index('shipme_transport_sent_date_idx').on(t.transportDate) }));
 
+/**
+ * ตู้ตกค้าง — กด "ตกค้าง" ที่หน้ากลาง 1 ครั้งต่อ BL = 1 แถว (transport-request/carry.ts · สเปก 2026-12-23-plan-carryover-design.md)
+ * เขียน / ลบใน transaction เดียวกับรอบการส่ง (sent-store.recordChanges) · "ยกเลิกตกค้าง" = ลบแถวล่าสุดของ BL
+ */
+export const planCarryovers = pgTable('plan_carryovers', {
+  id: id(),
+  blKey: text('bl_key').notNull(),
+  bl: text('bl').notNull(),
+  fromDate: text('from_date').notNull(),
+  toDate: text('to_date').notNull(),
+  reason: text('reason').notNull(),
+  /** JSON RowValues — ค่าของแถวที่วันเดิมตอนที่ค้าง (แถวเทา) */
+  row: text('row').notNull(),
+  batchId: text('batch_id').notNull(),
+  by: text('by').notNull(),
+  at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+  /** false = ปลายทางยืนยันยกเลิก BL แล้ว ไม่นับเป็นครั้งที่ตกค้างอีก (แถวเทายังแสดง) */
+  open: boolean('open').default(true).notNull(),
+}, (t) => ({ keyIdx: index('plan_carryovers_bl_key_idx').on(t.blKey), fromIdx: index('plan_carryovers_from_date_idx').on(t.fromDate) }));
+
 /** เครื่องที่กด "เปิดการแจ้งเตือน" ที่หน้ากลางแพลนลากตู้ (Web push · lib/push/plan-push.ts) */
 export const planPushSubscriptions = pgTable('plan_push_subscriptions', {
   endpoint: text('endpoint').primaryKey(),

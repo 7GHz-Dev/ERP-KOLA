@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { FieldDiff } from '../src/lib/transport-request/sent';
 import { CARRY_REASONS, carryLabel, carryStates, carryText, checkCarry, defaultCarryDate, minCarryDate, type CarryRow, type CarryState } from '../src/lib/transport-request/carry';
 import { carryChanges, hubValues, menuStates, menuTab, planIntake, rowValues, undoCarryChanges, type HubRow, type HubStatus } from '../src/lib/transport-request/hub';
 import { carryMsg, undoCarryMsg } from '../src/lib/transport-request/hub-text';
@@ -66,7 +67,7 @@ assert.match(checkCarry('2026-12-24', '   ', TODAY), /เหตุผล/);
   // ไปถึงทั้งสองระบบ
   assert.deepEqual(shipmeOps(changes, rowFinder(merged))[0].carry, c.carry);
   assert.deepEqual(ttnOps(changes, () => [{ a: 1 }], true).ops[0].carry, c.carry);
-  assert.equal(fieldText('carry', c.fields.carry), 'ตกค้างครั้งที่ 1 · รถไม่พอ');
+  assert.equal(fieldText('carry', changes[0].fields.carry), 'ตกค้างครั้งที่ 1 · รถไม่พอ');
 }
 // ---- ค้างซ้ำ: ครั้งที่ 2 วันแรกคงเดิม ----
 {
@@ -75,7 +76,7 @@ assert.match(checkCarry('2026-12-24', '   ', TODAY), /เหตุผล/);
 }
 // ---- การแก้ไขที่รอไปพร้อมกัน รวมถึงเลข BL ใหม่ (วันที่ชีตขอถูกแทนด้วยวันที่เลือก) ----
 {
-  const h = hub({ pending: { values: rowValues(row({ bl: 'AMP1X', port: 'B4', transportDate: '2026-12-26' })), fields: { bl: ['AMP1', 'AMP1X'], port: ['A0', 'B4'], transportDate: ['2026-12-23', '2026-12-26'] }, at: '', by: 'MAY' } });
+  const h = hub({ pending: { values: rowValues(row({ bl: 'AMP1X', port: 'B4', transportDate: '2026-12-26' })), fields: { bl: ['AMP1', 'AMP1X'], port: ['A0', 'B4'], transportDate: ['2026-12-23', '2026-12-26'] } as FieldDiff, at: '', by: 'MAY' } });
   const { changes: [c], records: [r] } = carryChanges([h], '2026-12-24', 'รถไม่พอ', TODAY);
   assert.deepEqual([c.blKey, c.prevBlKey, c.prevBl, c.port, c.transportDate], ['AMP1X', 'AMP1', 'AMP1', 'B4', '2026-12-24']);
   assert.deepEqual(c.fields.port, ['A0', 'B4']);

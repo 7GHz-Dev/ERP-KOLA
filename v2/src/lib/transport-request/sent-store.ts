@@ -1,7 +1,8 @@
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { jobs, shipmeTransportChanges, shipmeTransportSent, transportRounds } from '@/db/schema';
+import { jobs, planCarryovers, shipmeTransportChanges, shipmeTransportSent, transportRounds } from '@/db/schema';
 import { newId } from '@/lib/actions/common';
+import type { CarryRecord } from './carry';
 import { keyOf, type TrPreviewRow } from './parse';
 import type { ShipmeOp, TtnOp } from './rounds';
 import { sheetCustomerText, weightText, type Change, type FieldDiff, type SentRow } from './sent';
@@ -48,13 +49,16 @@ export class StaleStatusError extends Error {
  * รอบเกิดจากปุ่มที่หน้ากลางเท่านั้น (hub.confirmChanges / cancelChanges):
  *   add          Waiting → Confirmed
  *   edit / move  Confirmed ที่มีการแก้ไขรอ → ค่าใหม่เป็นค่าปัจจุบัน (เลข BL เปลี่ยน = ย้ายคีย์)
+ *                (ย้ายวันต้องยังอยู่วันเดิมที่เห็นตอนกด — กันกดตกค้างซ้ำแล้วเลื่อน 2 ครั้ง)
  *   remove       Confirmed → Request Cancellation — ไม่ลบแถว (ลบเมื่อปลายทางรับทราบครบ · hub-store.settleCancels)
  * ทุกคำสั่งมีเงื่อนไขสถานะ: แถวที่ไม่อยู่ในสถานะนั้นแล้ว = StaleStatusError (กันสองคนกดพร้อมกันเกิด 2 รอบ)
+ * opts.carry = แถวประวัติตู้ตกค้างที่เพิ่ม · opts.undoCarry = แถวที่ลบ (ยกเลิกตกค้าง) — ถูกลบไปแล้ว = StaleStatusError
  * คืน batchId (ไม่มีรายการ = '') · round.shipme / round.ttn ว่าง = รอบนี้ไม่มีอะไรให้ปลายทางนั้น (สถานะ none)
  * KOLA เป็นหลัก: บันทึกก่อนแล้วจึงส่ง (round-store.ts deliverQueued) — ส่งไม่ถึงยังส่งใหม่ได้จากสิ่งที่บันทึกไว้
  */
 export async function recordChanges(changes: Change[], merged: TrPreviewRow[], by: string,
-  round: { shipme: ShipmeOp[]; ttn: TtnOp[] } = { shipme: [], ttn: [] }, opts: { reason?: string } = {}): Promise<string> {
+  round: { shipme: ShipmeOp[]; ttn: TtnOp[] } = { shipme: [], ttn: [] }, 
+  opts: { reason?: string; carry?: CarryRecord[]; undoCarry?: string[] } = {}): Promise<string> {
   if (!changes.length) return '';
   const batchId = newId('TRB');
   const byKey = new Map(merged.map((r) => [keyOf(r.bl), r]));
@@ -78,6 +82,7 @@ export async function recordChanges(changes: Change[], merged: TrPreviewRow[], b
           // ประวัติเดิมของ BL นี้ = BL ใหม่ ลิงก์ตารางคัดลอกที่ส่งไปแล้ว (/tr/<batch>) จะแสดงเลขที่ถูก ไม่ขึ้นเป็นยกเลิก
           await tx.update(shipmeTransportChanges).set({ bl: r.bl })
             .where(sql`upper(regexp_replace(${shipmeTransportChanges.bl}, '[^A-Za-z0-9]', '', 'g')) = ${c.prevBlKey}`);
+          await tx.update(planCarryovers).set({ blKey: c.blKey, bl: r.bl }).where(eq(planCarryovers.blKey, c.prevBlKey!));
         }
         // CUSTOMER / WEIGHT / ปลายทาง: ที่มาไม่มีคอลัมน์ (undefined) = คงค่าที่จำไว้
         const sc = sheetCustomerText(r.sheetCustomer), kg = weightText(r.weightKg), dest = sheetCustomerText(r.destination);
@@ -91,13 +96,21 @@ export async function recordChanges(changes: Change[], merged: TrPreviewRow[], b
         };
         const fromKey = c.action !== 'add' && renamed ? c.prevBlKey! : c.blKey;
         const hit = await tx.update(T).set(values)
-          .where(and(eq(T.blKey, fromKey), eq(T.status, c.action === 'add' ? 'waiting' : 'confirmed'))).returning({ k: T.blKey });
+          .where(and(eq(T.blKey, fromKey), eq(T.status, c.action === 'add' ? 'waiting' : 'confirmed'),
+            c.action === 'move' ? eq(T.transportDate, c.fromDate) : undefined)).returning({ k: T.blKey });
         if (!hit.length) throw new StaleStatusError();
       }
       await tx.insert(shipmeTransportChanges).values({
         id: newId('TRC'), batchId, at, by, action: c.action, bl: c.bl, source: c.source,
         transportDate: c.transportDate, fromDate: c.fromDate, fields: JSON.stringify(c.fields),
       });
+    }
+    if (opts.carry?.length) {
+      await tx.insert(planCarryovers).values(opts.carry.map(({ values, ...r }) => ({ id: newId('PCO'), ...r, row: JSON.stringify(values), batchId, by, at })));
+    }
+    if (opts.undoCarry?.length) {
+      const gone = await tx.delete(planCarryovers).where(and(inArray(planCarryovers.id, opts.undoCarry), eq(planCarryovers.open, true))).returning({ id: planCarryovers.id });
+      if (gone.length !== opts.undoCarry.length) throw new StaleStatusError();
     }
     await tx.insert(transportRounds).values({
       batchId, at, by, shipmeOps: JSON.stringify(round.shipme), ttnOps: JSON.stringify(round.ttn),

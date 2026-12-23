@@ -17,11 +17,19 @@ const BY = 'ZZHUB-TEST';
 
 async function main() {
   const { db } = await import('../src/db');
-  const { planHubState, shipmeTransportChanges, shipmeTransportSent, transportRounds } = await import('../src/db/schema');
+  const { planCarryovers, planHubState, shipmeTransportChanges, shipmeTransportSent, transportRounds } = await import('../src/db/schema');
   const { cancelChanges, confirmChanges, planIntake, planJobDrift } = await import('../src/lib/transport-request/hub');
   const store = await import('../src/lib/transport-request/hub-store');
   const { recordChanges, StaleStatusError } = await import('../src/lib/transport-request/sent-store');
+  const { keyOf } = await import('../src/lib/transport-request/parse');
   type Row = import('../src/lib/transport-request/parse').TrPreviewRow;
+
+  // src/db โหลด .env.local เอง — ถ้ามีค่าเชื่อมของจริงติดมา ปุ่มที่ทดสอบจะส่งแพลนไปหาปลายทางจริง
+  const { shipmeConfigured } = await import('../src/lib/shipme-client');
+  const { ttnConfigured } = await import('../src/lib/ttn');
+  if (shipmeConfigured() || ttnConfigured() || process.env.VAPID_PRIVATE_KEY) {
+    throw new Error('หยุด: ค่าเชื่อม SHIPME / TTN / Web push ของจริงถูกโหลดมา — ตั้ง SHIPME_API_URL= TTN_SUPABASE_URL= VAPID_PRIVATE_KEY= (ค่าว่าง) ก่อนรัน');
+  }
 
   const row = (bl: string, over: Partial<Row> = {}): Row => ({
     line: 1, eta: '2026-12-08', kind: '', transportDate: '2026-12-10', customer: 'ZZHUB CO.', quantity: 1, bl,
@@ -33,6 +41,7 @@ async function main() {
     await db.delete(shipmeTransportSent).where(like(shipmeTransportSent.blKey, 'ZZHUB%'));
     await db.delete(shipmeTransportChanges).where(like(shipmeTransportChanges.bl, 'ZZHUB%'));
     await db.delete(transportRounds).where(eq(transportRounds.by, BY));
+    await db.delete(planCarryovers).where(like(planCarryovers.blKey, 'ZZHUB%'));
   };
   const get = async (key: string) => (await store.hubByKeys([key])).get(key);
   const rounds = async () => (await db.select({ id: transportRounds.batchId }).from(transportRounds).where(eq(transportRounds.by, BY))).length;
@@ -179,6 +188,67 @@ async function main() {
       const c3 = await act.confirmHub(['ZZHUBG'], BY);
       assert.deepEqual([c3.ok && c3.done, c3.ok && c3.skipped[0]?.reason], [0, 'ขอยกเลิกอยู่ — รอปลายทางยืนยัน']);
       assert.deepEqual(await act.confirmHub([], BY), { ok: false, detail: 'ยังไม่ได้เลือก BL' });
+    }
+
+    // ---- ตู้ตกค้าง: ย้ายทั้ง BL + ประวัติใน transaction เดียวกับรอบการส่ง ----
+    {
+      const act = await import('../src/lib/transport-request/hub-actions');
+      const { carryChanges } = await import('../src/lib/transport-request/hub');
+      const D10 = '2026-12-10', D11 = '2026-12-11', D14 = '2026-12-14';
+      const hist = async () => (await db.select().from(planCarryovers).where(like(planCarryovers.blKey, 'ZZHUB%')).orderBy(planCarryovers.at));
+      const board = async () => new Map((await store.hubBoard('2026-12-09')).map((d) => [d.date, d]));
+      const mineOut = async (d: string) => ((await board()).get(d)?.carriedOut ?? []).filter((o) => keyOf(o.bl).startsWith('ZZHUB'));
+      await store.applyIntake(planIntake([row('ZZHUBK'), row('ZZHUBL', { line: 2 })], new Map(), []), BY);
+      await confirm('ZZHUBK');
+      const before = (await get('ZZHUBK'))!;
+      assert.equal(before.carry ?? null, null);
+      const n = await rounds();
+
+      assert.equal((await act.carryHub(['ZZHUBK'], D11, '  ', BY, D10)).ok, false, 'ต้องมีเหตุผล');
+      assert.equal((await act.carryHub(['ZZHUBK'], '2026-12-09', 'รถไม่พอ', BY, D10)).ok, false, 'วันใหม่ก่อนวันนี้');
+      const r1 = await act.carryHub(['ZZHUBK', 'ZZHUBL'], D11, ' รถไม่พอ ', BY, D10);
+      assert.deepEqual(r1, { ok: true, done: 1, skipped: [{ bl: 'ZZHUBL', reason: 'ยังไม่ได้ Confirm — แก้วันที่ชีตได้เลย' }], notes: [] });
+      assert.equal(await rounds(), n + 1);
+      const k1 = (await get('ZZHUBK'))!;
+      assert.deepEqual([k1.transportDate, k1.status, k1.carry?.count, k1.carry?.from, k1.carry?.reason], [D11, 'confirmed', 1, D10, 'รถไม่พอ']);
+      const [h1] = await hist();
+      assert.deepEqual([h1.fromDate, h1.toDate, h1.by, h1.open, JSON.parse(h1.row).containers], [D10, D11, BY, true, before.containers]);
+
+      // กดซ้ำด้วยข้อมูลเก่า (สองคนกดพร้อมกัน) → ปฏิเสธทั้งรอบ ไม่มีประวัติค้าง
+      const stale = carryChanges([before], D11, 'รถไม่พอ', D10);
+      await assert.rejects(() => recordChanges(stale.changes, stale.merged, BY, undefined, { carry: stale.records }), StaleStatusError);
+      assert.deepEqual([(await hist()).length, await rounds()], [1, n + 1]);
+
+      // วันเดิมมีแถวเทา · วันใหม่มีป้าย
+      assert.deepEqual((await mineOut(D10)).map((o) => [o.bl, o.toDate, o.boxes]), [['ZZHUBK', D11, 1]]);
+      assert.match((await board()).get(D11)!.items.find((i) => i.blKey === 'ZZHUBK')!.carry!.text, /^ตกค้างจาก 10\/12 · รถไม่พอ$/);
+
+      // ดึงชีตวันเดิมซ้ำ → ไม่มีการแก้ไขที่รอ · เมนูของวันใหม่รู้ว่าวันเดิมคือวันที่ค้าง
+      await store.applyIntake(planIntake([row('ZZHUBK')], await store.hubForRows([{ bl: 'ZZHUBK', jobId: null }]), []), BY);
+      assert.equal((await get('ZZHUBK'))?.pending, null);
+      assert.deepEqual((await store.hubLiveOnDate(D11)).carriedFrom.get('ZZHUBK'), [D10]);
+
+      // ค้างครั้งที่ 2 แล้วยกเลิก → กลับไปครั้งที่ 1
+      await act.carryHub(['ZZHUBK'], D14, 'คิวท่าเรือ', BY, D11);
+      assert.deepEqual([(await get('ZZHUBK'))?.carry?.count, (await get('ZZHUBK'))?.carry?.first], [2, D10]);
+      const u1 = await act.undoCarryHub(['ZZHUBK'], BY);
+      assert.deepEqual([u1.ok && u1.done, (await get('ZZHUBK'))?.transportDate, (await get('ZZHUBK'))?.carry?.count, (await hist()).length], [1, D11, 1, 1]);
+
+      // เลข BL เปลี่ยน (ไปพร้อมการตกค้าง) → ประวัติตามไปอยู่ใต้เลขใหม่
+      await db.update(shipmeTransportSent).set({ jobId: 'ZZHUB-JOB3' }).where(eq(shipmeTransportSent.blKey, 'ZZHUBK'));
+      await store.applyIntake(planJobDrift(await store.hubByJobIds(['ZZHUB-JOB3']), new Map([['ZZHUB-JOB3', { blNo: 'ZZHUBKX', containers: ['ZZHU1111111'] }]])), BY);
+      await act.carryHub(['ZZHUBK'], D14, 'รถไม่พอ', BY, D11);
+      const kx = await get('ZZHUBKX');
+      assert.deepEqual([kx?.transportDate, kx?.carry?.count, (await hist()).map((h) => h.blKey)], [D14, 2, ['ZZHUBKX', 'ZZHUBKX']]);
+
+      // ยกเลิก BL ครบทั้งสองระบบ → เลิกนับ แต่แถวเทาของวันเก่ายังอยู่ · BL เดิมเข้ามาใหม่ = ไม่ตกค้าง
+      await act.cancelHub(['ZZHUBKX'], 'ทดสอบ', BY);
+      await store.settleCancels();
+      assert.equal(await get('ZZHUBKX'), undefined);
+      assert.deepEqual((await hist()).map((h) => h.open), [false, false]);
+      assert.equal((await mineOut(D10)).length, 1);
+      await store.applyIntake(planIntake([row('ZZHUBKX', { transportDate: D14 })], new Map(), []), BY);
+      assert.equal((await get('ZZHUBKX'))?.carry ?? null, null);
     }
 
     // ---- syncRounds: ในช่วงเว้นระยะไม่ทำอะไร · พ้นช่วง = BL ที่ขอยกเลิกและปลายทางไม่มีรายการค้างถูกลบออก ----

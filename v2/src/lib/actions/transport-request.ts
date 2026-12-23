@@ -4,7 +4,7 @@ import { requireUser } from '@/lib/auth';
 import { pushAfter } from '@/lib/push/plan-push';
 import { shipmeCall } from '@/lib/shipme-client';
 import { aiConfigured, readTransportImage } from '@/lib/transport-request/ai-read';
-import { menuStates, planIntake, type HubMark, type HubRow, type Intake } from '@/lib/transport-request/hub';
+import { holdCarry, hubFinder, menuStates, planIntake, type HubMark, type HubRow, type Intake } from '@/lib/transport-request/hub';
 import { boardPath } from '@/lib/transport-request/board';
 import { applyIntake, hubForRows, hubLiveOnDate } from '@/lib/transport-request/hub-store';
 import { intakeMsg } from '@/lib/transport-request/hub-text';
@@ -100,9 +100,9 @@ export async function loadSheetTransport(date?: string): Promise<
   const readTabs = tabs.map((t, i) => ({ t, source: SHEETS[i].source })).filter(({ t }) => !t.error);
   const merged = await mergeAll(rows);
   const [hub, live] = await Promise.all([
-    safeHub(merged), hubLiveOnDate(want).catch(() => ({ sent: [] as SentRow[], marks: {} as Record<string, HubMark> })),
+    safeHub(merged), hubLiveOnDate(want).catch(() => ({ sent: [] as SentRow[], marks: {} as Record<string, HubMark>, carriedFrom: new Map<string, string[]>() })),
   ]);
-  const gone = goneRows(want, readTabs.map((x) => x.source), merged, live.sent, readTabs.flatMap((x) => x.t.rows));
+  const gone = goneRows(want, readTabs.map((x) => x.source), merged, live.sent, readTabs.flatMap((x) => x.t.rows), live.carriedFrom);
   const menu = menuStates(merged, hub);
   const goneMarks = Object.fromEntries(gone.flatMap((g) => (live.marks[g.sent.blKey] ? [[g.sent.blKey, live.marks[g.sent.blKey]]] : [])));
   // เลข BL ของแถว = ของงาน KOLA (เหมือนหลัง "ตรวจกับ SHIPME") — หน้ากลางเก็บป้ายสถานะใต้เลขนี้
@@ -183,8 +183,10 @@ export async function previewTransport(input: TrRow[]) {
   const rows = cleanRows(input);
   if (!rows.length) return fail('ไม่มีแถวให้ตรวจ');
   const merged = markDuplicates(await mergeAll(rows));
-  const menu = menuStates(merged, await safeHub(merged));
-  const sendable = merged.filter((r) => !r.error);
+  const hub = await safeHub(merged), find = hubFinder(hub);
+  const menu = menuStates(merged, hub);
+  // BL ที่ตกค้างแต่ชีตยังอยู่วันเดิม: ให้ SHIPME ตรวจที่วันใหม่ (วันที่แพลนอยู่จริง)
+  const sendable = merged.filter((r) => !r.error).map((r) => holdCarry(r, find(keyOf(r.bl))));
   if (!sendable.length) return { ok: true as const, rows: merged, ...menu, shipme: null, shipmeError: 'ทุกแถวมีข้อผิดพลาด แก้ก่อนส่ง' };
   const { shipme, errors } = await checkBySource(sendable, user.displayName);
   return { ok: true as const, rows: merged, ...menu, shipme, shipmeError: errors.join(' · ') };

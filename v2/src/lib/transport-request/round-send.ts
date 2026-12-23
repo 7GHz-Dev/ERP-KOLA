@@ -4,6 +4,7 @@ import { ttnConfigured } from '@/lib/ttn';
 import { ttnRowsForSheetRows } from '@/lib/ttn-plan-rows';
 import { ttnTestRow } from '@/lib/ttn-test-row';
 import { failedMsg } from './hub-text';
+import type { CarryRecord } from './carry';
 import type { TrPreviewRow } from './parse';
 import { deliverQueued, roundStatuses } from './round-store';
 import { concerns, DEST_LABEL, rowFinder, shipmeOps, TTN_FIELDS, ttnOps, ttnRoundRow, withReason, type RoundStatus, type TtnOp } from './rounds';
@@ -42,15 +43,17 @@ async function buildTtnOps(changes: Change[], rowOf: (c: Change) => TrPreviewRow
  * merged = แถวล่าสุดของทุก BL ในรอบนี้ (จับคู่งาน KOLA แล้ว · line ไม่ซ้ำ) · บันทึกไม่ได้ = throw (ยังไม่มีอะไรถูกส่ง)
  *   StaleStatusError = แถวไม่อยู่ในสถานะที่ปุ่มต้องการแล้ว (มีคนกดไปก่อน) — ทั้งรอบถูกย้อน
  * opts.reason = เหตุผลขอยกเลิก (เก็บที่แถว + ติดไปกับรายการ "ลด" ของทั้งสองปลายทาง)
+ * opts.carry / undoCarry = ประวัติตู้ตกค้างที่บันทึกพร้อมรอบ (recordChanges)
  * ส่งไม่ถึงปลายทางไม่ throw — รอบถูกบันทึกแล้ว ระบบส่งใหม่ให้เอง (hub-sync.ts) + แจ้ง Web push ว่าส่งไม่ถึง
  */
-export async function sendRound(changes: Change[], merged: TrPreviewRow[], by: string, opts: { reason?: string } = {}): Promise<RoundSent> {
+export async function sendRound(changes: Change[], merged: TrPreviewRow[], by: string,
+  opts: { reason?: string; carry?: CarryRecord[]; undoCarry?: string[] } = {}): Promise<RoundSent> {
   if (!changes.length) return { batchId: '', status: null, notes: [] };
   const rowOf = rowFinder(merged);
   const ttn = await buildTtnOps(changes, rowOf);
   const batchId = await recordChanges(changes, merged, by, {
     shipme: shipmeConfigured() ? withReason(shipmeOps(changes, rowOf), opts.reason) : [], ttn: withReason(ttn.ops, opts.reason),
-  }, { reason: opts.reason });
+  }, opts);
   await deliverQueued().catch(() => undefined);
   const status = (await roundStatuses([batchId]).catch(() => new Map<string, RoundStatus>())).get(batchId) ?? null;
   const notes = [...ttn.notes];

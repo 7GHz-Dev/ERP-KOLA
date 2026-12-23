@@ -1,7 +1,8 @@
 import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { jobs, masterRecords, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
-import { cancelSettled, hubCurrent, type HubMark, type HubRow, type HubStatus, type Intake, type PendingEdit } from './hub';
+import { jobs, masterRecords, planCarryovers, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
+import { carryStates, type CarryRow } from './carry';
+import { cancelSettled, hubCurrent, type HubMark, type HubRow, type HubStatus, type Intake, type PendingEdit, type RowValues } from './hub';
 import { shipmeCall, shipmeConfigured } from '@/lib/shipme-client';
 import { sendTtnShipping } from '@/lib/ttn';
 import { hubDays, podShort, ttnShippingRows, type HubDay, type JobInfo, type ShipmeInfo } from './hub-board';
@@ -40,12 +41,25 @@ export function toHub(r: SentDb): HubRow {
 }
 
 const keysOf = (keys: string[]) => [...new Set(keys.map(keyOf).filter(Boolean))];
-const mapOf = (rows: SentDb[]) => new Map(rows.map((r) => [r.blKey, toHub(r)]));
+
+function toCarry(r: typeof planCarryovers.$inferSelect): CarryRow {
+  const { row, batchId: _b, at, ...rest } = r;
+  return { ...rest, at: at.toISOString(), values: JSON.parse(row) as RowValues };
+}
+/** ใส่สถานะตู้ตกค้างที่ยังนับอยู่ (carry.ts) ให้แถวที่อ่านมา */
+async function withCarry(rows: HubRow[]): Promise<HubRow[]> {
+  const keys = rows.filter((r) => r.status !== 'waiting').map((r) => r.blKey);
+  if (!keys.length) return rows;
+  const states = carryStates((await db.select().from(planCarryovers)
+    .where(and(inArray(planCarryovers.blKey, keys), eq(planCarryovers.open, true)))).map(toCarry));
+  return states.size ? rows.map((r) => (states.has(r.blKey) ? { ...r, carry: states.get(r.blKey) } : r)) : rows;
+}
 
 /** blKey → แถวในหน้ากลาง */
 export async function hubByKeys(keys: string[]): Promise<Map<string, HubRow>> {
   const want = keysOf(keys);
-  return want.length ? mapOf(await db.select().from(T).where(inArray(T.blKey, want))) : new Map();
+  if (!want.length) return new Map();
+  return new Map((await withCarry((await db.select().from(T).where(inArray(T.blKey, want))).map(toHub))).map((r) => [r.blKey, r]));
 }
 
 /**
@@ -59,8 +73,9 @@ export async function hubForRows(rows: { bl: string; jobId: string | null }[]): 
   // แถวที่มีการแก้ไขรอมีไม่กี่แถว — ดึงมาทั้งหมดแล้วคัดด้วยเลข BL ใหม่ (BL ที่ติ๊กลดออกส่งมาแต่เลข ไม่รู้งาน)
   const where = [keys.size ? inArray(T.blKey, [...keys]) : undefined, jobIds.size ? inArray(T.jobId, [...jobIds]) : undefined, isNotNull(T.pending)];
   const found = (await db.select().from(T).where(or(...where.filter(Boolean)))).map(toHub);
-  return new Map(found.filter((h) => keys.has(h.blKey) || (h.jobId != null && jobIds.has(h.jobId))
-    || (h.pending != null && keys.has(keyOf(h.pending.values.bl)))).map((h) => [h.blKey, h]));
+  const mine = found.filter((h) => keys.has(h.blKey) || (h.jobId != null && jobIds.has(h.jobId))
+    || (h.pending != null && keys.has(keyOf(h.pending.values.bl))));
+  return new Map((await withCarry(mine)).map((h) => [h.blKey, h]));
 }
 
 export async function hubByJobIds(jobIds: string[]): Promise<HubRow[]> {
@@ -76,23 +91,26 @@ export async function hubOnDate(date: string): Promise<HubRow[]> {
 /**
  * BL ที่ยังนับว่าอยู่ในแพลนของวันลากนี้ ตามค่าปัจจุบัน (การแก้ไขที่รอย้ายวันแล้ว = อยู่วันใหม่)
  * ไม่รวมที่ขอยกเลิกอยู่ / ติดป้าย "ไม่อยู่ในชีตแล้ว" — เมนูส่งใช้หา BL ที่หายจากชีต (sent.goneRows) · marks = ป้ายสถานะ (คีย์ = เลข BL ปัจจุบัน)
+ * carriedFrom = วันที่ BL นั้นเคยตกค้าง (ชีตที่ยังอยู่วันเหล่านั้น = ไม่ได้หายจากชีต)
  */
-export async function hubLiveOnDate(date: string): Promise<{ sent: SentRow[]; marks: Record<string, HubMark> }> {
-  const rows = (await db.select().from(T).where(or(eq(T.transportDate, date), isNotNull(T.pending)))).map(toHub);
+export async function hubLiveOnDate(date: string): Promise<{ sent: SentRow[]; marks: Record<string, HubMark>; carriedFrom: Map<string, string[]> }> {
+  const rows = await withCarry((await db.select().from(T).where(or(eq(T.transportDate, date), isNotNull(T.pending)))).map(toHub));
+  const carriedFrom = new Map<string, string[]>();
   const sent: SentRow[] = [], marks: Record<string, HubMark> = {};
   for (const h of rows) {
     const cur = hubCurrent(h);
     if (h.status === 'cancel_requested' || h.missing || cur.transportDate !== date) continue;
     sent.push(cur);
     marks[cur.blKey] = { status: h.status, pending: Boolean(h.pending), missing: h.missing };
+    if (h.carry) carriedFrom.set(cur.blKey, h.carry.oldDates);
   }
-  return { sent, marks };
+  return { sent, marks, carriedFrom };
 }
 
 /** หน้ากลาง: แถวที่วันลาก ≥ from + แถวที่การแก้ไขที่รอย้ายเข้ามาในช่วง */
 export async function hubFrom(from: string): Promise<HubRow[]> {
   const rows = (await db.select().from(T).where(or(gte(T.transportDate, from), isNotNull(T.pending)))).map(toHub);
-  return rows.filter((r) => r.transportDate >= from || (r.pending?.values.transportDate ?? '') >= from);
+  return withCarry(rows.filter((r) => r.transportDate >= from || (r.pending?.values.transportDate ?? '') >= from));
 }
 
 const dbValues = (v: Intake['upserts'][number]['values']) => ({
@@ -152,6 +170,7 @@ export async function deleteWaiting(blKeys: string[]): Promise<HubRow[]> {
 
 /**
  * BL ที่ขอยกเลิกและปลายทางรับทราบครบแล้ว (hub.cancelSettled) → ลบออกจากหน้ากลาง · คืนแถวที่ลบ
+ * ประวัติตู้ตกค้างของ BL นั้นปิด (open = false) — เข้ามาใหม่เริ่มนับใหม่ · แถวเทาของวันเก่ายังอยู่
  * เรียกหลังถามสถานะรับทราบ (hub-sync.syncRounds) — หลังจากนี้เมนูส่งจึงรับ BL นั้นเข้ามาใหม่ได้ (เริ่มที่ Waiting)
  */
 export async function settleCancels(): Promise<HubRow[]> {
@@ -162,6 +181,7 @@ export async function settleCancels(): Promise<HubRow[]> {
   for (const r of rows) {
     if (!cancelSettled(rounds.get(r.cancelBatchId!))) continue;
     const hit = await db.delete(T).where(and(eq(T.blKey, r.blKey), eq(T.status, 'cancel_requested'))).returning();
+    if (hit.length) await db.update(planCarryovers).set({ open: false }).where(eq(planCarryovers.blKey, r.blKey));
     done.push(...hit.map(toHub));
   }
   return done;
@@ -207,8 +227,10 @@ export async function syncTtnShipping(from: string): Promise<void> {
 
 /** onTtn = รับงานส่งชื่อ / เบอร์ชิปปิ้งให้ ERP TTN ไปรอต่อหลังตอบหน้า (หน้ากลางส่ง after()) — ไม่ใส่ = ไม่ส่ง */
 export async function hubBoard(from: string, opts: { onTtn?: (task: Promise<unknown>) => void } = {}): Promise<HubDay[]> {
-  const rows = await hubFrom(from);
-  if (!rows.length) return [];
+  const [rows, carried] = await Promise.all([
+    hubFrom(from), db.select().from(planCarryovers).where(gte(planCarryovers.fromDate, from)).then((list) => list.map(toCarry)),
+  ]);
+  if (!rows.length) return hubDays([], new Map(), new Map(), from, null, carried);
   const shipmeInfo = shipmeHubInfo(rows).then((info) => {
     if (info && opts.onTtn) opts.onTtn(sendTtnShipping(ttnShippingRows(rows, info)).catch(() => undefined));
     return info;
@@ -236,5 +258,5 @@ export async function hubBoard(from: string, opts: { onTtn?: (task: Promise<unkn
   const statuses = await roundStatuses([...batchOf.values()]);
   const rounds = new Map<string, RoundStatus>();
   for (const [k, id] of batchOf) { const st = statuses.get(id); if (st) rounds.set(k, st); }
-  return hubDays(rows, info, rounds, from, await shipmeInfo);
+  return hubDays(rows, info, rounds, from, await shipmeInfo, carried);
 }

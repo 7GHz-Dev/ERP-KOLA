@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { rowValues, type HubRow, type HubStatus, type PendingEdit } from '../src/lib/transport-request/hub';
-import { hashDay, hubActionKeys, hubDayTabs, hubDays, hubMatch, podShort, statusText, ttnShippingRows, type JobInfo } from '../src/lib/transport-request/hub-board';
+import { carryStates, type CarryRow } from '../src/lib/transport-request/carry';
+import { hubValues, rowValues, type HubRow, type HubStatus, type PendingEdit } from '../src/lib/transport-request/hub';
+import { hashDay, hubActionKeys, hubDayTabs, hubDays, hubMatch, outMatch, podShort, statusText, ttnShippingRows, type JobInfo } from '../src/lib/transport-request/hub-board';
 import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, hubHtml, hubTsv, perBoxKg } from '../src/lib/transport-request/hub-copy';
 import type { TrPreviewRow, TrRow } from '../src/lib/transport-request/parse';
 import type { DestState, RoundStatus } from '../src/lib/transport-request/rounds';
@@ -171,8 +172,8 @@ assert.equal(hubMatch(a, 'waiting', 'amp1'), false, 'ต้องผ่านท
     hub('waiting', { blKey: 'W1', bl: 'W1' }), hub('confirmed', { blKey: 'C1', bl: 'C1' }),
     pend(hub('confirmed', { blKey: 'C2', bl: 'C2' }), { port: 'B4' }, { port: ['A0', 'B4'] }), hub('cancel_requested', { blKey: 'X1', bl: 'X1' }),
   ], jobs, new Map(), '2026-12-09')[0].items;
-  assert.deepEqual(hubActionKeys(items), { confirm: ['C2', 'W1'], remove: ['W1'], cancel: ['C1', 'C2'] });
-  assert.deepEqual(hubActionKeys([]), { confirm: [], remove: [], cancel: [] });
+  assert.deepEqual(hubActionKeys(items, '2026-12-09'), { confirm: ['C2', 'W1'], remove: ['W1'], cancel: ['C1', 'C2'], carry: [] });
+  assert.deepEqual(hubActionKeys([], '2026-12-09'), { confirm: [], remove: [], cancel: [], carry: [] });
 }
 
 // ---- PORT OF DISCHARGE แสดงแบบย่อ (ผู้ใช้กำหนด 8 ธ.ค. 69: "ให้แสดงเป็น LCH พอ") ----
@@ -194,11 +195,11 @@ assert.equal(podShort({ code: null, name: null, shortName: null }), '');
   ], jobs, new Map(), '2026-12-01');
   const tabs = hubDayTabs(days, '2026-12-08');
   assert.deepEqual(tabs.main, [
-    { date: '2026-12-08', label: 'วันนี้', bls: 0, boxes: 0 },
-    { date: '2026-12-09', label: 'พรุ่งนี้', bls: 2, boxes: 5 },
-    { date: '2026-12-10', label: '2 วันหน้า', bls: 0, boxes: 0 },
+    { date: '2026-12-08', label: 'วันนี้', bls: 0, boxes: 0, carried: 0 },
+    { date: '2026-12-09', label: 'พรุ่งนี้', bls: 2, boxes: 5, carried: 0 },
+    { date: '2026-12-10', label: '2 วันหน้า', bls: 0, boxes: 0, carried: 0 },
   ]);
-  assert.deepEqual(tabs.others, [{ date: '2026-12-07', label: '', bls: 1, boxes: 1 }, { date: '2026-12-12', label: '', bls: 1, boxes: 2 }]);
+  assert.deepEqual(tabs.others, [{ date: '2026-12-07', label: '', bls: 1, boxes: 1, carried: 0 }, { date: '2026-12-12', label: '', bls: 1, boxes: 2, carried: 0 }]);
   assert.equal(tabs.first, '2026-12-09');                                    // เปิดครั้งแรก = พรุ่งนี้เสมอ
   assert.equal(hubDayTabs([], '2026-12-31').first, '2027-01-01');            // ข้ามปี
   assert.deepEqual(hubDayTabs([], '2026-12-31').main.map((t) => t.date), ['2026-12-31', '2027-01-01', '2027-01-02']);
@@ -234,6 +235,49 @@ for (const bad of ['', '#', '#d-2026-13-40', '#d-20261209', '#x-2026-12-09', '#d
   assert.equal(hubAppendHtml(items).match(/<tr>/g)?.length, 4);
   assert.ok(!hubAppendHtml(items).includes('<th>'));                           // ต่อท้ายชีต = ไม่มีหัวตาราง
   assert.equal(hubAppendTsv([]), '');
+}
+
+// ---- ตู้ตกค้าง (สเปก 2026-12-23): แถวส้มบนสุดของวันใหม่ + แถวเทาที่วันเดิม ----
+{
+  const rec = (over: Partial<CarryRow> = {}): CarryRow => ({
+    id: 'P1', blKey: 'ZZZ1', bl: 'ZZZ1', fromDate: '2026-12-09', toDate: '2026-12-10', reason: 'รถไม่พอ', by: 'NAM', at: '2026-12-09T10:00:00.000Z', open: true,
+    values: { ...hubValues(hub('confirmed', { bl: 'ZZZ1', customer: 'ZED', port: 'C3', containers: ['OLD1', 'OLD2'], quantity: 2 })), transportDate: '2026-12-09' }, ...over,
+  });
+  const carried = hub('confirmed', { blKey: 'ZZZ1', bl: 'ZZZ1', customer: 'ZED', carry: carryStates([rec()]).get('ZZZ1') });
+  const days = hubDays([hub('confirmed'), carried], jobs, new Map(), '2026-12-09', null, [rec()]);
+  assert.deepEqual(days.map((d) => [d.date, d.bls, d.boxes]), [['2026-12-09', 0, 0], ['2026-12-10', 2, 6]], 'วันเดิมไม่นับยอด แต่ยังมีให้เห็น · วันใหม่นับ');
+  const [d9, d10] = days;
+  assert.deepEqual(d10.items.map((i) => i.blKey), ['ZZZ1', 'AMP1'], 'ตกค้างอยู่บนสุด ไม่เรียงตามชิปเปอร์');
+  assert.deepEqual(d10.carriedIn, { bls: 1, boxes: 3 });
+  assert.deepEqual(d10.items[0].carry, { text: 'ตกค้างจาก 9/12 · รถไม่พอ', canUndo: true });
+  assert.equal(d10.items[1].carry, null);
+  assert.match(statusText(d10.items[0]), /^ตกค้างจาก 9\/12 · รถไม่พอ · Confirmed/);
+  const [grey] = d9.carriedOut;
+  assert.deepEqual([d9.items.length, d9.carriedOut.length, grey.bl, grey.shipper, grey.port, grey.boxes, grey.containers, grey.toDate, grey.text],
+    [0, 1, 'ZZZ1', 'ZED', 'C3', 2, ['OLD1', 'OLD2'], '2026-12-10', 'ตกค้าง → ลาก 10/12 · รถไม่พอ'], 'ค่าตอนที่ค้าง ไม่ใช่ค่าตอนนี้');
+  // แถวเทาไม่อยู่ในสิ่งที่คัดลอก · วันใหม่คัดลอกรวม BL ที่ตกค้าง
+  assert.equal(hubAppendRows(d9.items).length, 0);
+  assert.equal(hubAppendRows(d10.items).length, 6);
+  // ปุ่มวัน: จำนวนที่ค้างมา · วันอื่นที่มีแต่แถวเทายังเลือกได้
+  const tabs = hubDayTabs(days, '2026-12-10');
+  assert.deepEqual([tabs.main[0].carried, tabs.main[1].carried, tabs.others.map((t) => t.date)], [1, 0, ['2026-12-09']]);
+  // ตัวกรอง
+  assert.deepEqual(d10.items.filter((i) => hubMatch(i, 'carry', '')).map((i) => i.blKey), ['ZZZ1']);
+  assert.deepEqual([outMatch(grey, 'all', ''), outMatch(grey, 'carry', 'old 1'), outMatch(grey, 'carry', 'xx'), outMatch(grey, 'confirmed', '')], [true, true, false, false]);
+  // ปุ่มตกค้าง: Confirmed ที่ถึงวันลากแล้ว
+  assert.deepEqual(hubActionKeys(d10.items, '2026-12-10').carry, ['ZZZ1', 'AMP1']);
+  assert.deepEqual(hubActionKeys(d10.items, '2026-12-09').carry, []);
+  // ประวัติก่อนวันแรกที่โหลดไม่แสดง · BL กลับมาอยู่วันเดิมแล้ว (ชีตเลื่อนกลับ) = ไม่มีแถวเทาซ้อน
+  assert.equal(hubDays([carried], jobs, new Map(), '2026-12-10', null, [rec()]).length, 1);
+  assert.equal(hubDays([{ ...carried, transportDate: '2026-12-09' }], jobs, new Map(), '2026-12-09', null, [rec()])[0].carriedOut.length, 0);
+  // มีแต่แถวเทา (BL ถูกยกเลิกไปแล้ว)
+  assert.deepEqual(hubDays([], new Map(), new Map(), '2026-12-09', null, [rec({ open: false })]).map((d) => [d.date, d.carriedOut.length]), [['2026-12-09', 1]]);
+  // TTN รับทราบแต่มีตู้ที่รับไปแล้วไม่ย้าย → เตือนเฉพาะ BL นั้น
+  const kept = (bls: string): RoundStatus => ({ ...round('acked', 'acked'), ttn: { ...dest('acked', '2026-12-09T07:05:00.000Z'), detail: `อัปเดต 3 · ตกค้างย้ายวัน 2 · รับตู้แล้วไม่ย้าย 1 (${bls}) · โอนเงินทดรองแล้ว 1 ตู้ ให้ Fleet ตรวจคนขับ` } });
+  const warn = (bls: string) => hubDays([carried], jobs, new Map([['ZZZ1', kept(bls)]]), '2026-12-09')[0].items[0].carryWarn;
+  assert.match(warn('AAA9, ZZZ1'), /TTN.*รับตู้แล้ว/);
+  assert.equal(warn('ZZZ12'), '');
+  assert.equal(hubDays([carried], jobs, new Map([['ZZZ1', round('acked', 'pending')]]), '2026-12-09')[0].items[0].carryWarn, '');
 }
 
 console.log('transport-hub-board: PASS');

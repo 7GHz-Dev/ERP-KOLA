@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { hubCancel, hubConfirm, hubDelete } from '@/lib/actions/plan-hub';
+import { hubCancel, hubCarry, hubConfirm, hubDelete, hubUndoCarry } from '@/lib/actions/plan-hub';
+import { CARRY_REASONS, defaultCarryDate, MAX_REASON, minCarryDate } from '@/lib/transport-request/carry';
 import { STATUS_LABEL } from '@/lib/transport-request/hub';
-import { hashDay, hubActionKeys, hubDayTabs, hubMatch, statusText, type HubDay, type HubFilter, type HubItem } from '@/lib/transport-request/hub-board';
+import { hashDay, hubActionKeys, hubDayTabs, hubMatch, outMatch, statusText, type HubDay, type HubFilter, type HubItem } from '@/lib/transport-request/hub-board';
 import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, perBoxKg, type HubView } from '@/lib/transport-request/hub-copy';
 
 /**
@@ -15,7 +16,9 @@ import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, perB
  *   DO ยังไม่อนุมัติเรียบร้อย / E-OFFICE ยังไม่มีไฟล์ที่อัปให้ SHIPME = ช่องเน้นสีเหลืองเข้ม (ยกเว้นแถวขอยกเลิก) · ชิปปิ้ง (จากแพลนงาน SHIPME) = คอลัมน์ท้ายตาราง — ผู้ใช้กำหนด 17 ธ.ค. 69
  *   สีแถว: Waiting = เหลือง · Request Cancellation = แดง · Confirmed = ขาว (เลิกไฮไลต์แถวที่ส่งล่าสุด — ผู้ใช้กำหนด 13 ธ.ค. 69)
  *   สถานะ: Waiting (ให้เตรียมล่วงหน้า ยังไม่ส่งปลายทาง) · Confirmed (ส่งแพลนไป SHIPME + TTN แล้ว) · Request Cancellation (ขอให้ทั้งสองระบบยกเลิก)
- *   ปุ่ม Confirm / ลบ / ขอยกเลิก มีเฉพาะ Head Officer ของ KOLA ที่ล็อกอิน (canAct) — คนอื่นดูและคัดลอกอย่างเดียว
+ *   ตู้ตกค้าง (ผู้ใช้กำหนด 23 ธ.ค. 69): ลากไม่ทันวันแพลน → ปุ่ม "ตกค้าง" ย้ายทั้ง BL ไปวันใหม่พร้อมเหตุผล · วันใหม่ = แถวส้มบนสุด (กดยกเลิกตกค้างได้ที่แถว)
+ *     วันเดิม = แถวเทาท้ายตาราง ไม่นับยอด ไม่คัดลอก
+ *   ปุ่ม Confirm / ลบ / ขอยกเลิก / ตกค้าง มีเฉพาะ Head Officer ของ KOLA ที่ล็อกอิน (canAct) — คนอื่นดูและคัดลอกอย่างเดียว
  * ค่าในตารางแก้ที่นี่ไม่ได้: มาจากชีต Transport Request / งาน KOLA ผ่านเมนูส่ง (การแก้ไขของ BL ที่ Confirmed แล้วขึ้นเป็น "แก้ไขรอคอนเฟิร์ม")
  */
 const WD = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
@@ -32,16 +35,20 @@ const hm = (iso: string) => {
 const dmy = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
 const dm = (iso: string) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}` : '');
 const kg = (n: number | null) => (n == null ? '' : n.toLocaleString('en-US'));
-const FILTERS: [HubFilter, string][] = [['all', 'ทั้งหมด'], ['waiting', STATUS_LABEL.waiting], ['confirmed', STATUS_LABEL.confirmed], ['cancel_requested', STATUS_LABEL.cancel_requested]];
+const FILTERS: [HubFilter, string][] = [['all', 'ทั้งหมด'], ['waiting', STATUS_LABEL.waiting], ['confirmed', STATUS_LABEL.confirmed], ['cancel_requested', STATUS_LABEL.cancel_requested], ['carry', 'ตกค้าง']];
 const VIEW_KEY = 'plan-hub-view';
 /** หัวคอลัมน์ที่มีสไตล์เฉพาะ: BL NO. ตรึงซ้าย · หัวยาว (น้ำหนัก / PORT OF DISCHARGE) ตัดบรรทัดได้ · สถานะ + ชิปปิ้ง ตรึงขวาบนจอกว้าง */
 const HEAD_CLASS: Record<number, string> = { 4: 'hub-bl', 8: 'hub-wrap', 11: 'hub-wrap', 15: 'hub-status', 16: 'hub-shipping' };
-type Kind = 'confirm' | 'delete' | 'cancel';
+type Kind = 'confirm' | 'delete' | 'cancel' | 'carry' | 'undo';
+const OTHER = 'อื่น ๆ';
 
-function Status({ i }: { i: HubItem }) {
+function Status({ i, onUndo, busy }: { i: HubItem; /** มีเฉพาะผู้ที่กดได้ */ onUndo?: () => void; busy: boolean }) {
   return (
     <td className="hub-status" title={statusText(i)}>
       <span className={`hub-badge ${i.status}`}>{STATUS_LABEL[i.status]}</span>
+      {i.carry ? <span className="hub-carry">🟠 {i.carry.text}</span> : null}
+      {i.carry?.canUndo && onUndo ? <button type="button" className="hub-undo" disabled={busy} onClick={onUndo}>ยกเลิกตกค้าง</button> : null}
+      {i.carryWarn ? <small className="hub-pend">⚠ {i.carryWarn}</small> : null}
       {i.status === 'waiting' ? <small>รอ KOLA คอนเฟิร์ม — ยังไม่ส่ง SHIPME / TTN</small> : null}
       {i.dests.map((d) => <small key={d}>{d}</small>)}
       {i.pending.length ? <small className="hub-pend">✏️ แก้ไขรอคอนเฟิร์ม: {i.pending.join(', ')}</small> : null}
@@ -77,6 +84,11 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
   const [day, setDay] = useState(tabs.first);
   const [reason, setReason] = useState('');
   const cancelDialog = useRef<HTMLDialogElement>(null);
+  /** หน้าต่างตกค้าง: วันลากใหม่ + เหตุผล (เลือก หรือพิมพ์เองเมื่อเลือก อื่น ๆ) */
+  const [carryTo, setCarryTo] = useState('');
+  const [carryWhy, setCarryWhy] = useState('');
+  const [carryOther, setCarryOther] = useState('');
+  const carryDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     try { const v = window.localStorage.getItem(VIEW_KEY); if (v === 'bl' || v === 'box') setView(v); } catch { /* โหมดส่วนตัว */ }
@@ -114,7 +126,18 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
   const counts = useMemo(() => Object.fromEntries(FILTERS.map(([f]) => [f, (cur?.items ?? []).filter((i) => hubMatch(i, f, '')).length])) as Record<HubFilter, number>, [cur]);
   // แถวที่ติ๊กไว้แต่ไม่อยู่แล้ว (ถูกลบ / ยกเลิกครบ หลังโหลดใหม่) ไม่นับ
   const chosen = useMemo(() => all.filter((i) => picked.has(i.blKey)), [all, picked]);
-  const can = useMemo(() => hubActionKeys(chosen), [chosen]);
+  const can = useMemo(() => hubActionKeys(chosen, today), [chosen, today]);
+  const late = useMemo(() => chosen.filter((i) => can.carry.includes(i.blKey)), [chosen, can]);
+  const lateFrom = late.reduce((d, i) => (i.date > d ? i.date : d), '');
+  const carryReason = (carryWhy === OTHER ? carryOther : carryWhy).trim();
+  function openCarry() {
+    if (!late.length) return;
+    // ชีตขอเลื่อนไว้วันเดียวกันทุก BL แล้ว = ตั้งต้นที่วันนั้น
+    const asked = [...new Set(late.map((i) => i.moveTo))];
+    setCarryTo(defaultCarryDate(lateFrom, today, asked.length === 1 ? asked[0] : ''));
+    setCarryWhy(''); setCarryOther('');
+    carryDialog.current?.showModal();
+  }
 
   // โหลดใหม่เองทุก 60 วินาที — เฉพาะตอนเปิดหน้าอยู่ และไม่มีแถวที่ติ๊กค้าง (กันรายการขยับตอนกำลังเลือก)
   const idle = useRef(true);
@@ -132,21 +155,24 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
     return next;
   };
 
-  async function act(kind: Kind) {
-    const keys = kind === 'confirm' ? can.confirm : kind === 'delete' ? can.remove : can.cancel;
+  async function act(kind: Kind, one?: HubItem) {
+    const keys = one ? [one.blKey] : kind === 'confirm' ? can.confirm : kind === 'delete' ? can.remove : kind === 'carry' ? can.carry : can.cancel;
     if (!keys.length || busy) return;
     if (kind === 'confirm' && !window.confirm(`Confirm ${keys.length} BL — ส่งแพลนไปรอที่ ERP SHIPME และ ERP TTN ใช่ไหม`)) return;
     if (kind === 'delete' && !window.confirm(`ลบ ${keys.length} BL ที่ยัง Waiting ออกจากแพลนใช่ไหม\n(ยังไม่เคยส่ง SHIPME / TTN — ลบได้เลย)`)) return;
-    cancelDialog.current?.close();
+    if (kind === 'undo' && !window.confirm(`ยกเลิกตกค้าง ${one?.bl ?? ''} — ย้ายกลับไปวันเดิม แล้วส่งไป SHIPME / TTN ใช่ไหม`)) return;
+    cancelDialog.current?.close(); carryDialog.current?.close();
     setBusy(kind); setResult(null);
-    const call = kind === 'confirm' ? hubConfirm(boardKey, keys) : kind === 'delete' ? hubDelete(boardKey, keys) : hubCancel(boardKey, keys, reason);
+    const call = kind === 'confirm' ? hubConfirm(boardKey, keys) : kind === 'delete' ? hubDelete(boardKey, keys)
+      : kind === 'carry' ? hubCarry(boardKey, keys, carryTo, carryReason) : kind === 'undo' ? hubUndoCarry(boardKey, keys) : hubCancel(boardKey, keys, reason);
     const res = await call.catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้ — ลองใหม่อีกครั้ง' }));
     setBusy('');
     if (!res.ok) {
       setResult({ tone: 'warn', text: res.detail });
     } else {
-      const verb = kind === 'confirm' ? '✓ Confirm แล้ว' : kind === 'delete' ? '🗑 ลบแล้ว' : '⚠️ ส่งคำขอยกเลิกแล้ว';
-      const tail = kind === 'confirm' ? ' — แพลนไปรอที่ SHIPME / TTN จนปลายทางกดรับทราบ' : kind === 'cancel' ? ' — BL จะหายจากรายการเมื่อ SHIPME และ TTN ยืนยันครบ' : '';
+      const verb = kind === 'confirm' ? '✓ Confirm แล้ว' : kind === 'delete' ? '🗑 ลบแล้ว'
+        : kind === 'carry' ? `🟠 ตกค้าง — ย้ายไปลาก ${dm(carryTo)} แล้ว` : kind === 'undo' ? '↩️ ยกเลิกตกค้างแล้ว' : '⚠️ ส่งคำขอยกเลิกแล้ว';
+      const tail = kind === 'confirm' || kind === 'carry' || kind === 'undo' ? ' — แพลนไปรอที่ SHIPME / TTN จนปลายทางกดรับทราบ' : kind === 'cancel' ? ' — BL จะหายจากรายการเมื่อ SHIPME และ TTN ยืนยันครบ' : '';
       const skipped = res.skipped.length
         ? ` · ข้าม ${res.skipped.length} BL: ${res.skipped.slice(0, 5).map((s) => `${s.bl} (${s.reason})`).join(' · ')}${res.skipped.length > 5 ? ' …' : ''}` : '';
       const notes = res.notes.length ? ` · ⚠ ${res.notes.join(' · ')}` : '';
@@ -180,6 +206,7 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
 
   const filtering = filter !== 'all' || q.trim() !== '';
   const items = (cur?.items ?? []).filter((i) => hubMatch(i, filter, q));
+  const outs = (cur?.carriedOut ?? []).filter((o) => outMatch(o, filter, q));
   // ค้นหาแล้วเจอในวันอื่น — บอกให้กดไปดูได้ (หน้านี้แสดงทีละวัน)
   const elsewhere = q.trim() ? days.filter((d) => d.date !== day).map((d) => ({ date: d.date, n: d.items.filter((i) => hubMatch(i, 'all', q)).length })).filter((x) => x.n) : [];
   const dayName = tabs.main.find((t) => t.date === day)?.label ?? '';
@@ -189,7 +216,7 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
       <div className="hub-days" role="group" aria-label="เลือกวันลากตู้">
         {tabs.main.map((t) => (
           <button key={t.date} type="button" className="hub-day" aria-pressed={day === t.date} onClick={() => chooseDay(t.date)}>
-            <b>{t.label}</b> {dm(t.date)}<small>{t.bls} BL · {t.boxes} ตู้</small>
+            <b>{t.label}</b> {dm(t.date)}<small>{t.bls} BL · {t.boxes} ตู้{t.carried ? ` · 🟠 ค้างมา ${t.carried}` : ''}</small>
           </button>
         ))}
         <label className="hub-day-more">📅 เลือกวัน
@@ -218,6 +245,10 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
           <button type="button" className="trc-btn" disabled={!can.remove.length || !!busy} onClick={() => void act('delete')} title="ลบได้เฉพาะ BL ที่ยัง Waiting">
             {busy === 'delete' ? 'กำลังลบ…' : `🗑 ลบที่เลือก${can.remove.length ? ` (${can.remove.length})` : ''}`}
           </button>
+          <button type="button" className="trc-btn carry" disabled={!can.carry.length || !!busy} onClick={openCarry}
+            title="ลากไม่ทันวันแพลน — ย้ายทั้ง BL ไปลากวันใหม่ (เฉพาะ Confirmed ที่ถึงวันลากแล้ว)">
+            {busy === 'carry' ? 'กำลังส่ง…' : `🟠 ตกค้าง${can.carry.length ? ` (${can.carry.length})` : ''}`}
+          </button>
           <button type="button" className="trc-btn danger" disabled={!can.cancel.length || !!busy} onClick={() => cancelDialog.current?.showModal()}
             title="ขอให้ SHIPME และ TTN ยกเลิก BL ที่ Confirmed ไปแล้ว">
             {busy === 'cancel' ? 'กำลังส่ง…' : `ขอยกเลิกที่เลือก${can.cancel.length ? ` (${can.cancel.length})` : ''}`}
@@ -233,7 +264,7 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
         </p>
       ) : null}
 
-      {[cur ?? { date: day, items: [], bls: 0, boxes: 0, counts: { waiting: 0, confirmed: 0, cancel_requested: 0 }, lastAt: '', lastBy: '', notes: [] }].map((d) => {
+      {[cur ?? { date: day, items: [], bls: 0, boxes: 0, counts: { waiting: 0, confirmed: 0, cancel_requested: 0 }, lastAt: '', lastBy: '', notes: [], carriedIn: { bls: 0, boxes: 0 }, carriedOut: [] }].map((d) => {
         const keys = items.map((i) => i.blKey);
         const allPicked = keys.length > 0 && keys.every((k) => picked.has(k));
         const withBoxes = items.filter((i) => i.containers.length).map((i) => i.blKey);
@@ -243,10 +274,12 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
               📅 {dayLabel(d.date)}{dayName ? ` (${dayName})` : ''}{' '}
               <span>{d.bls} BL · {d.boxes} ตู้ · Waiting {d.counts.waiting} · Confirmed {d.counts.confirmed}
                 {d.counts.cancel_requested ? ` · ขอยกเลิก ${d.counts.cancel_requested}` : ''}
+                {d.carriedIn.bls ? ` · 🟠 ตกค้างมา ${d.carriedIn.bls} BL (${d.carriedIn.boxes} ตู้)` : ''}
+                {d.carriedOut.length ? ` · ตกค้างไปวันอื่น ${d.carriedOut.length} BL (${d.carriedOut.reduce((n, o) => n + o.boxes, 0)} ตู้)` : ''}
                 {d.lastAt ? ` · อัปเดตล่าสุด ${hm(d.lastAt)}${d.lastBy ? ` โดย ${d.lastBy}` : ''}` : ''}</span>
             </h2>
             {!filtering ? d.notes.map((n) => <p key={n} className="hub-note">↪ {n}</p>) : null}
-            {items.length ? (
+            {items.length || outs.length ? (
               <div className="trc-block">
                 <div className="trc-bar">
                   <h2>{view === 'bl' ? 'รายชุด BL' : 'รายตู้'} <span>{hubCells(items, view).length} แถว{filtering ? ' (ตามตัวกรอง)' : ''}</span></h2>
@@ -271,7 +304,7 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
                     <tbody>
                       {items.flatMap((i) => {
                         const ch = (name: string, more = '') => [more, i.changed.includes(name) ? 'chg' : ''].filter(Boolean).join(' ') || undefined;
-                        const rowClass = i.status === 'waiting' ? 'waiting' : i.status === 'cancel_requested' ? 'cancel' : undefined;
+                        const rowClass = i.status === 'waiting' ? 'waiting' : i.status === 'cancel_requested' ? 'cancel' : i.carry ? 'carried' : undefined;
                         const notReady = (ready: boolean) => (ready || i.status === 'cancel_requested' ? undefined : 'hub-notready');
                         const pick = (first: boolean) => (canAct ? (
                           <td className="hub-pick">{first ? <input type="checkbox" checked={picked.has(i.blKey)} aria-label={`เลือก ${i.bl}`}
@@ -294,7 +327,7 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
                           <td className={ch('destination')}>{i.destination}{i.moveTo ? <small className="hub-move">→ ขอเลื่อนไป {dm(i.moveTo)}</small> : null}</td>
                           <td className={notReady(i.doReady)} title={i.doReady ? undefined : 'DO ยังไม่อนุมัติเรียบร้อย'}>{i.doText}</td>
                           <td className={notReady(i.eofficeReady)} title={i.eofficeReady ? undefined : 'ยังไม่มีไฟล์ E-Office ที่อัปให้ SHIPME'}>{i.eofficeText}</td>
-                          <Status i={i} />
+                          <Status i={i} busy={!!busy} onUndo={canAct ? () => void act('undo', i) : undefined} />
                           <td className="hub-shipping">{i.shipping}</td>
                         </>;
                         if (view === 'box') {
@@ -325,14 +358,56 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
                           )) : []),
                         ];
                       })}
+                      {outs.map((o) => (
+                        <tr key={o.id} className="hub-out">
+                          {canAct ? <td className="hub-pick" /> : null}
+                          <td>{o.kind}</td>
+                          <td>{o.pic}</td>
+                          <td>{dmy(o.eta)}</td>
+                          <td className="hub-left">{o.shipper}</td>
+                          <td className="hub-bl hub-mono">{o.bl}</td>
+                          <td />
+                          <td>{o.boxes}</td>
+                          <td title={o.containers.join(', ')}>{o.containers.length ? `${o.containers.length} ตู้` : '–'}</td>
+                          <td className="num">{kg(o.weightKg)}</td>
+                          <td>{o.shipline}</td>
+                          <td>{o.port}</td>
+                          <td />
+                          <td>{o.destination}</td>
+                          <td /><td />
+                          <td className="hub-status">{o.text}<small>ไม่นับในยอดของวันนี้</small></td>
+                          <td className="hub-shipping" />
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
               </div>
-            ) : <p className="trc-sub">{filtering && d.items.length ? 'ไม่พบรายการตามตัวกรอง / คำค้นในวันนี้' : 'ยังไม่มีแพลนของวันนี้'}</p>}
+            ) : <p className="trc-sub">{filtering && (d.items.length || d.carriedOut.length) ? 'ไม่พบรายการตามตัวกรอง / คำค้นในวันนี้' : 'ยังไม่มีแพลนของวันนี้'}</p>}
           </section>
         );
       })}
+
+      <dialog ref={carryDialog} className="hub-dialog" aria-labelledby="carry-title">
+        <b id="carry-title">🟠 ตกค้าง {late.length} BL · {late.reduce((n, i) => n + i.quantity, 0)} ตู้</b>
+        <p className="trc-note">ลากไม่ทันวันแพลน — ย้ายทั้ง BL ไปลากวันใหม่ แล้วส่งไปรอรับทราบที่ ERP SHIPME และ ERP TTN{late.some((i) => i.pending.length) ? ' (การแก้ไขที่รอคอนเฟิร์มไปพร้อมกัน)' : ''}</p>
+        <p className="trc-note">{late.slice(0, 8).map((i) => `${i.bl} (${dm(i.date)})`).join(' · ')}{late.length > 8 ? ' …' : ''}</p>
+        <label>ลากใหม่วันที่
+          <input type="date" value={carryTo} min={lateFrom ? minCarryDate(lateFrom, today) : today} onChange={(e) => setCarryTo(e.target.value)} />
+          {carryTo ? <small>{dayLabel(carryTo)}</small> : null}
+        </label>
+        <fieldset className="hub-why">
+          <legend>เหตุผล</legend>
+          {[...CARRY_REASONS, OTHER].map((r) => (
+            <label key={r}><input type="radio" name="carry-why" checked={carryWhy === r} onChange={() => setCarryWhy(r)} /> {r}</label>
+          ))}
+        </fieldset>
+        {carryWhy === OTHER ? <input className="hub-why-text" value={carryOther} maxLength={MAX_REASON} onChange={(e) => setCarryOther(e.target.value)} placeholder="พิมพ์เหตุผล" aria-label="เหตุผลอื่น ๆ" /> : null}
+        <div className="row">
+          <button type="button" className="trc-btn" onClick={() => carryDialog.current?.close()}>ปิด</button>
+          <button type="button" className="trc-btn carry" disabled={!late.length || !carryTo || !carryReason || !!busy} onClick={() => void act('carry')}>ย้ายไปลากวันใหม่</button>
+        </div>
+      </dialog>
 
       <dialog ref={cancelDialog} className="hub-dialog">
         <b>ขอยกเลิก {can.cancel.length} BL ที่ Confirmed แล้ว</b>

@@ -64,6 +64,7 @@ function StatusCell({ st, mark }: { st: RowState | undefined; mark: HubMark | un
   const then = mark.status === 'waiting' ? 'ส่งแล้วแก้ในหน้ากลางทันที' : 'ส่งแล้วเป็นแก้ไขรอคอนเฟิร์ม';
   return <>
     <span className={`badge ${mark.status === 'waiting' ? 'pending' : 'approved'}`}>{STATUS_LABEL[mark.status]}{mark.pending ? ' · มีแก้ไขรอคอนเฟิร์ม' : ''}</span>
+    {mark.carry ? <small className="tr-sub" title="กดตกค้างที่หน้ากลางแล้ว — ใช้วันของหน้ากลาง ไม่ใช่วันในชีต">🟠 {mark.carry}</small> : null}
     {mark.missing ? <span className="badge neutral" title="ติ๊กลดออกจากแพลนไว้ — ขอยกเลิกที่หน้ากลาง หรือส่งแถวนี้อีกครั้งเพื่อเอาป้ายออก">ไม่อยู่ในชีตแล้ว</span> : null}
     {st.kind === 'move' ? <small className="tr-sub" title={then}>ชีตย้ายวัน {dm(st.sent.transportDate)} → {dm(st.fields.transportDate[1])}
       {changeDetail(st.fields, true) ? ` · ${changeDetail(st.fields, true)}` : ''}</small> : null}
