@@ -5,9 +5,11 @@ import { pushAfter } from '@/lib/push/plan-push';
 import { settleCancels } from './hub-store';
 import { ackMsg } from './hub-text';
 import { deliverQueued, refreshAcks } from './round-store';
+import { pullCarries, reportCarries } from './shipme-carry-store';
 
 /**
  * ตามรอบการส่งของหน้ากลางแพลนลากตู้ให้ทันปลายทาง — เรียกเมื่อเปิดหน้ากลาง / ดูประวัติที่เมนู / ปลายทางสะกิดหลังกดรับทราบ (/api/tr/poke)
+ *   0) ดึงตู้ตกค้างที่ ERP SHIPME กด → เกิดรอบของ TTN + แจ้ง KOLA · ปิดท้ายด้วยการรายงานกลับว่าใครรับทราบแล้ว (shipme-carry-store.ts)
  *   1) ส่งรอบที่ยังไม่ถึงปลายทางอีกครั้ง (queued / failed)
  *   2) ถามปลายทางว่ารอบไหนรับทราบแล้ว → แจ้ง Web push 1 ครั้งต่อรอบต่อปลายทาง (refreshAcks คืนเฉพาะที่เพิ่งเปลี่ยน)
  *   3) BL ที่ขอยกเลิกและปลายทางยืนยันครบ → ลบออกจากหน้ากลาง (ผู้ใช้กำหนด 8 ธ.ค. 69: หายจากรายการของวันนั้น)
@@ -24,10 +26,12 @@ export async function syncRounds(opts: { minSeconds?: number } = {}): Promise<vo
         .returning({ id: planHubState.id });
       if (!hit.length) return;
     }
+    await pullCarries().catch(() => 0);
     await deliverQueued().catch(() => undefined);
     const acked = await refreshAcks().catch(() => []);
     await settleCancels().catch(() => []);
     for (const a of acked) pushAfter(ackMsg(a));
+    await reportCarries().catch(() => undefined);
   } catch (e) {
     console.error('[plan-hub-sync]', e instanceof Error ? e.message : e);
   }

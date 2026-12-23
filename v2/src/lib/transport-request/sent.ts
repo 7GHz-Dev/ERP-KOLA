@@ -34,7 +34,7 @@ export const FIELD_LABEL: Record<string, string> = {
   transportDate: 'วันที่ TRANSPORT', source: 'ไฟล์งาน', containers: 'ตู้', quantity: 'จำนวนตู้', eta: 'ETA',
   port: 'ท่า', customer: 'ชิปเปอร์', vessel: 'สายเรือ', vesselName: 'เรือ',
   sheetCustomer: 'CUSTOMER', weightKg: 'WEIGHT', destination: 'ปลายทาง',
-  // carry ไม่อยู่ใน valuesOf — มีเฉพาะในรายการย้ายวันจากปุ่ม "ตกค้าง" / "ยกเลิกตกค้าง" (hub.carryChanges)
+  // carry ไม่อยู่ใน valuesOf — มีเฉพาะในรายการย้ายวันที่ SHIPME แจ้งตกค้าง / ยกเลิกตกค้าง (shipme-carry.carryChange)
   carry: 'ตกค้าง',
 };
 

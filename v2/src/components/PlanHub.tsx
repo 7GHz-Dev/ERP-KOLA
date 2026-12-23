@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { hubCancel, hubCarry, hubConfirm, hubDelete, hubUndoCarry } from '@/lib/actions/plan-hub';
-import { CARRY_REASONS, defaultCarryDate, MAX_REASON, minCarryDate } from '@/lib/transport-request/carry';
+import { hubAckCarry, hubCancel, hubConfirm, hubDelete } from '@/lib/actions/plan-hub';
 import { STATUS_LABEL } from '@/lib/transport-request/hub';
 import { hashDay, hubActionKeys, hubDayTabs, hubMatch, outMatch, statusText, type HubDay, type HubFilter, type HubItem } from '@/lib/transport-request/hub-board';
 import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, perBoxKg, type HubView } from '@/lib/transport-request/hub-copy';
+import type { CarryAsk } from '@/lib/transport-request/shipme-carry';
 
 /**
  * หน้ากลางแพลนลากตู้ KOLA — ERP KOLA / ERP SHIPME / ERP TTN ดูร่วมกัน (ผู้ใช้กำหนด 8 ธ.ค. 69)
@@ -16,9 +16,9 @@ import { HUB_HEADERS, hubAppendHtml, hubAppendRows, hubAppendTsv, hubCells, perB
  *   DO ยังไม่อนุมัติเรียบร้อย / E-OFFICE ยังไม่มีไฟล์ที่อัปให้ SHIPME = ช่องเน้นสีเหลืองเข้ม (ยกเว้นแถวขอยกเลิก) · ชิปปิ้ง (จากแพลนงาน SHIPME) = คอลัมน์ท้ายตาราง — ผู้ใช้กำหนด 17 ธ.ค. 69
  *   สีแถว: Waiting = เหลือง · Request Cancellation = แดง · Confirmed = ขาว (เลิกไฮไลต์แถวที่ส่งล่าสุด — ผู้ใช้กำหนด 13 ธ.ค. 69)
  *   สถานะ: Waiting (ให้เตรียมล่วงหน้า ยังไม่ส่งปลายทาง) · Confirmed (ส่งแพลนไป SHIPME + TTN แล้ว) · Request Cancellation (ขอให้ทั้งสองระบบยกเลิก)
- *   ตู้ตกค้าง (ผู้ใช้กำหนด 23 ธ.ค. 69): ลากไม่ทันวันแพลน → ปุ่ม "ตกค้าง" ย้ายทั้ง BL ไปวันใหม่พร้อมเหตุผล · วันใหม่ = แถวส้มบนสุด (กดยกเลิกตกค้างได้ที่แถว)
- *     วันเดิม = แถวเทาท้ายตาราง ไม่นับยอด ไม่คัดลอก
- *   ปุ่ม Confirm / ลบ / ขอยกเลิก / ตกค้าง มีเฉพาะ Head Officer ของ KOLA ที่ล็อกอิน (canAct) — คนอื่นดูและคัดลอกอย่างเดียว
+ *   ตู้ตกค้าง (ผู้ใช้กำหนด 23 ธ.ค. 69): กดที่ ERP SHIPME ที่เดียว → ที่นี่ขึ้นแถบ "SHIPME แจ้งตกค้าง" ให้กดรับทราบ แล้ววันของแถวจึงย้ายตาม
+ *     วันใหม่ = แถวส้มบนสุด · วันเดิม = แถวเทาทึบท้ายตาราง ไม่นับยอด ไม่คัดลอก
+ *   ปุ่ม Confirm / ลบ / ขอยกเลิก / รับทราบตกค้าง มีเฉพาะ Head Officer ของ KOLA ที่ล็อกอิน (canAct) — คนอื่นดูและคัดลอกอย่างเดียว
  * ค่าในตารางแก้ที่นี่ไม่ได้: มาจากชีต Transport Request / งาน KOLA ผ่านเมนูส่ง (การแก้ไขของ BL ที่ Confirmed แล้วขึ้นเป็น "แก้ไขรอคอนเฟิร์ม")
  */
 const WD = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
@@ -39,15 +39,13 @@ const FILTERS: [HubFilter, string][] = [['all', 'ทั้งหมด'], ['wait
 const VIEW_KEY = 'plan-hub-view';
 /** หัวคอลัมน์ที่มีสไตล์เฉพาะ: BL NO. ตรึงซ้าย · หัวยาว (น้ำหนัก / PORT OF DISCHARGE) ตัดบรรทัดได้ · สถานะ + ชิปปิ้ง ตรึงขวาบนจอกว้าง */
 const HEAD_CLASS: Record<number, string> = { 4: 'hub-bl', 8: 'hub-wrap', 11: 'hub-wrap', 15: 'hub-status', 16: 'hub-shipping' };
-type Kind = 'confirm' | 'delete' | 'cancel' | 'carry' | 'undo';
-const OTHER = 'อื่น ๆ';
+type Kind = 'confirm' | 'delete' | 'cancel' | 'ack';
 
-function Status({ i, onUndo, busy }: { i: HubItem; /** มีเฉพาะผู้ที่กดได้ */ onUndo?: () => void; busy: boolean }) {
+function Status({ i }: { i: HubItem }) {
   return (
     <td className="hub-status" title={statusText(i)}>
       <span className={`hub-badge ${i.status}`}>{STATUS_LABEL[i.status]}</span>
-      {i.carry ? <span className="hub-carry">🟠 {i.carry.text}</span> : null}
-      {i.carry?.canUndo && onUndo ? <button type="button" className="hub-undo" disabled={busy} onClick={onUndo}>ยกเลิกตกค้าง</button> : null}
+      {i.carry ? <span className="hub-carry">🟠 {i.carry}</span> : null}
       {i.carryWarn ? <small className="hub-pend">⚠ {i.carryWarn}</small> : null}
       {i.status === 'waiting' ? <small>รอ KOLA คอนเฟิร์ม — ยังไม่ส่ง SHIPME / TTN</small> : null}
       {i.dests.map((d) => <small key={d}>{d}</small>)}
@@ -62,9 +60,11 @@ function Status({ i, onUndo, busy }: { i: HubItem; /** มีเฉพาะผ�
 const MAX_BACK = 31;
 const shiftDay = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 
-export function PlanHub({ boardKey, days, today, from, canAct }: {
+export function PlanHub({ boardKey, days, today, from, canAct, asks }: {
   /** from = วันแรกที่โหลดมา (วันนี้ − ?back) — เลือกวันก่อนหน้านั้นจากปฏิทินต้องโหลดหน้าใหม่ */
   boardKey: string; days: HubDay[]; today: string; from: string; canAct: boolean;
+  /** ตู้ตกค้างที่ SHIPME กดแล้ว KOLA ยังไม่รับทราบ */
+  asks: CarryAsk[];
 }) {
   const router = useRouter();
   const [, startRefresh] = useTransition();
@@ -84,11 +84,6 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
   const [day, setDay] = useState(tabs.first);
   const [reason, setReason] = useState('');
   const cancelDialog = useRef<HTMLDialogElement>(null);
-  /** หน้าต่างตกค้าง: วันลากใหม่ + เหตุผล (เลือก หรือพิมพ์เองเมื่อเลือก อื่น ๆ) */
-  const [carryTo, setCarryTo] = useState('');
-  const [carryWhy, setCarryWhy] = useState('');
-  const [carryOther, setCarryOther] = useState('');
-  const carryDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     try { const v = window.localStorage.getItem(VIEW_KEY); if (v === 'bl' || v === 'box') setView(v); } catch { /* โหมดส่วนตัว */ }
@@ -126,18 +121,7 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
   const counts = useMemo(() => Object.fromEntries(FILTERS.map(([f]) => [f, (cur?.items ?? []).filter((i) => hubMatch(i, f, '')).length])) as Record<HubFilter, number>, [cur]);
   // แถวที่ติ๊กไว้แต่ไม่อยู่แล้ว (ถูกลบ / ยกเลิกครบ หลังโหลดใหม่) ไม่นับ
   const chosen = useMemo(() => all.filter((i) => picked.has(i.blKey)), [all, picked]);
-  const can = useMemo(() => hubActionKeys(chosen, today), [chosen, today]);
-  const late = useMemo(() => chosen.filter((i) => can.carry.includes(i.blKey)), [chosen, can]);
-  const lateFrom = late.reduce((d, i) => (i.date > d ? i.date : d), '');
-  const carryReason = (carryWhy === OTHER ? carryOther : carryWhy).trim();
-  function openCarry() {
-    if (!late.length) return;
-    // ชีตขอเลื่อนไว้วันเดียวกันทุก BL แล้ว = ตั้งต้นที่วันนั้น
-    const asked = [...new Set(late.map((i) => i.moveTo))];
-    setCarryTo(defaultCarryDate(lateFrom, today, asked.length === 1 ? asked[0] : ''));
-    setCarryWhy(''); setCarryOther('');
-    carryDialog.current?.showModal();
-  }
+  const can = useMemo(() => hubActionKeys(chosen), [chosen]);
 
   // โหลดใหม่เองทุก 60 วินาที — เฉพาะตอนเปิดหน้าอยู่ และไม่มีแถวที่ติ๊กค้าง (กันรายการขยับตอนกำลังเลือก)
   const idle = useRef(true);
@@ -155,24 +139,23 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
     return next;
   };
 
-  async function act(kind: Kind, one?: HubItem) {
-    const keys = one ? [one.blKey] : kind === 'confirm' ? can.confirm : kind === 'delete' ? can.remove : kind === 'carry' ? can.carry : can.cancel;
+  async function act(kind: Kind) {
+    const keys = kind === 'ack' ? asks.map((a) => a.id) : kind === 'confirm' ? can.confirm : kind === 'delete' ? can.remove : can.cancel;
     if (!keys.length || busy) return;
     if (kind === 'confirm' && !window.confirm(`Confirm ${keys.length} BL — ส่งแพลนไปรอที่ ERP SHIPME และ ERP TTN ใช่ไหม`)) return;
     if (kind === 'delete' && !window.confirm(`ลบ ${keys.length} BL ที่ยัง Waiting ออกจากแพลนใช่ไหม\n(ยังไม่เคยส่ง SHIPME / TTN — ลบได้เลย)`)) return;
-    if (kind === 'undo' && !window.confirm(`ยกเลิกตกค้าง ${one?.bl ?? ''} — ย้ายกลับไปวันเดิม แล้วส่งไป SHIPME / TTN ใช่ไหม`)) return;
-    cancelDialog.current?.close(); carryDialog.current?.close();
+    cancelDialog.current?.close();
     setBusy(kind); setResult(null);
     const call = kind === 'confirm' ? hubConfirm(boardKey, keys) : kind === 'delete' ? hubDelete(boardKey, keys)
-      : kind === 'carry' ? hubCarry(boardKey, keys, carryTo, carryReason) : kind === 'undo' ? hubUndoCarry(boardKey, keys) : hubCancel(boardKey, keys, reason);
+      : kind === 'ack' ? hubAckCarry(boardKey, keys) : hubCancel(boardKey, keys, reason);
     const res = await call.catch(() => ({ ok: false as const, detail: 'เชื่อมต่อไม่ได้ — ลองใหม่อีกครั้ง' }));
     setBusy('');
     if (!res.ok) {
       setResult({ tone: 'warn', text: res.detail });
     } else {
       const verb = kind === 'confirm' ? '✓ Confirm แล้ว' : kind === 'delete' ? '🗑 ลบแล้ว'
-        : kind === 'carry' ? `🟠 ตกค้าง — ย้ายไปลาก ${dm(carryTo)} แล้ว` : kind === 'undo' ? '↩️ ยกเลิกตกค้างแล้ว' : '⚠️ ส่งคำขอยกเลิกแล้ว';
-      const tail = kind === 'confirm' || kind === 'carry' || kind === 'undo' ? ' — แพลนไปรอที่ SHIPME / TTN จนปลายทางกดรับทราบ' : kind === 'cancel' ? ' — BL จะหายจากรายการเมื่อ SHIPME และ TTN ยืนยันครบ' : '';
+        : kind === 'ack' ? '✓ รับทราบและปรับแพลนแล้ว' : '⚠️ ส่งคำขอยกเลิกแล้ว';
+      const tail = kind === 'confirm' ? ' — แพลนไปรอที่ SHIPME / TTN จนปลายทางกดรับทราบ' : kind === 'cancel' ? ' — BL จะหายจากรายการเมื่อ SHIPME และ TTN ยืนยันครบ' : '';
       const skipped = res.skipped.length
         ? ` · ข้าม ${res.skipped.length} BL: ${res.skipped.slice(0, 5).map((s) => `${s.bl} (${s.reason})`).join(' · ')}${res.skipped.length > 5 ? ' …' : ''}` : '';
       const notes = res.notes.length ? ` · ⚠ ${res.notes.join(' · ')}` : '';
@@ -213,6 +196,19 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
 
   return (
     <>
+      {asks.length ? (
+        <section className="hub-ask" aria-label="SHIPME แจ้งตกค้าง">
+          <b>🟠 SHIPME แจ้งตกค้าง — รอ KOLA รับทราบ {asks.length} รายการ</b>
+          <ul>
+            {asks.map((a) => (
+              <li key={a.id}><b className="hub-mono">{a.bl}</b> · {a.boxes} ตู้ · {a.kind === 'carry' ? `ตกค้างจาก ${dm(a.fromDate)} → ลาก ${dm(a.toDate)} · ${a.reason}` : `ยกเลิกตกค้าง กลับไปลาก ${dm(a.toDate)}`}
+                {' '}<small>({a.by ? `${a.by} ` : ''}{hm(a.at)})</small></li>
+            ))}
+          </ul>
+          {canAct ? <button type="button" className="trc-btn" disabled={!!busy} onClick={() => void act('ack')}>{busy === 'ack' ? 'กำลังปรับแพลน…' : '✓ รับทราบและปรับแพลน'}</button>
+            : <small>Head Officer ของ KOLA เป็นคนกดรับทราบ</small>}
+        </section>
+      ) : null}
       <div className="hub-days" role="group" aria-label="เลือกวันลากตู้">
         {tabs.main.map((t) => (
           <button key={t.date} type="button" className="hub-day" aria-pressed={day === t.date} onClick={() => chooseDay(t.date)}>
@@ -244,10 +240,6 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
           </button>
           <button type="button" className="trc-btn" disabled={!can.remove.length || !!busy} onClick={() => void act('delete')} title="ลบได้เฉพาะ BL ที่ยัง Waiting">
             {busy === 'delete' ? 'กำลังลบ…' : `🗑 ลบที่เลือก${can.remove.length ? ` (${can.remove.length})` : ''}`}
-          </button>
-          <button type="button" className="trc-btn carry" disabled={!can.carry.length || !!busy} onClick={openCarry}
-            title="ลากไม่ทันวันแพลน — ย้ายทั้ง BL ไปลากวันใหม่ (เฉพาะ Confirmed ที่ถึงวันลากแล้ว)">
-            {busy === 'carry' ? 'กำลังส่ง…' : `🟠 ตกค้าง${can.carry.length ? ` (${can.carry.length})` : ''}`}
           </button>
           <button type="button" className="trc-btn danger" disabled={!can.cancel.length || !!busy} onClick={() => cancelDialog.current?.showModal()}
             title="ขอให้ SHIPME และ TTN ยกเลิก BL ที่ Confirmed ไปแล้ว">
@@ -327,7 +319,7 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
                           <td className={ch('destination')}>{i.destination}{i.moveTo ? <small className="hub-move">→ ขอเลื่อนไป {dm(i.moveTo)}</small> : null}</td>
                           <td className={notReady(i.doReady)} title={i.doReady ? undefined : 'DO ยังไม่อนุมัติเรียบร้อย'}>{i.doText}</td>
                           <td className={notReady(i.eofficeReady)} title={i.eofficeReady ? undefined : 'ยังไม่มีไฟล์ E-Office ที่อัปให้ SHIPME'}>{i.eofficeText}</td>
-                          <Status i={i} busy={!!busy} onUndo={canAct ? () => void act('undo', i) : undefined} />
+                          <Status i={i} />
                           <td className="hub-shipping">{i.shipping}</td>
                         </>;
                         if (view === 'box') {
@@ -387,27 +379,6 @@ export function PlanHub({ boardKey, days, today, from, canAct }: {
           </section>
         );
       })}
-
-      <dialog ref={carryDialog} className="hub-dialog" aria-labelledby="carry-title">
-        <b id="carry-title">🟠 ตกค้าง {late.length} BL · {late.reduce((n, i) => n + i.quantity, 0)} ตู้</b>
-        <p className="trc-note">ลากไม่ทันวันแพลน — ย้ายทั้ง BL ไปลากวันใหม่ แล้วส่งไปรอรับทราบที่ ERP SHIPME และ ERP TTN{late.some((i) => i.pending.length) ? ' (การแก้ไขที่รอคอนเฟิร์มไปพร้อมกัน)' : ''}</p>
-        <p className="trc-note">{late.slice(0, 8).map((i) => `${i.bl} (${dm(i.date)})`).join(' · ')}{late.length > 8 ? ' …' : ''}</p>
-        <label>ลากใหม่วันที่
-          <input type="date" value={carryTo} min={lateFrom ? minCarryDate(lateFrom, today) : today} onChange={(e) => setCarryTo(e.target.value)} />
-          {carryTo ? <small>{dayLabel(carryTo)}</small> : null}
-        </label>
-        <fieldset className="hub-why">
-          <legend>เหตุผล</legend>
-          {[...CARRY_REASONS, OTHER].map((r) => (
-            <label key={r}><input type="radio" name="carry-why" checked={carryWhy === r} onChange={() => setCarryWhy(r)} /> {r}</label>
-          ))}
-        </fieldset>
-        {carryWhy === OTHER ? <input className="hub-why-text" value={carryOther} maxLength={MAX_REASON} onChange={(e) => setCarryOther(e.target.value)} placeholder="พิมพ์เหตุผล" aria-label="เหตุผลอื่น ๆ" /> : null}
-        <div className="row">
-          <button type="button" className="trc-btn" onClick={() => carryDialog.current?.close()}>ปิด</button>
-          <button type="button" className="trc-btn carry" disabled={!late.length || !carryTo || !carryReason || !!busy} onClick={() => void act('carry')}>ย้ายไปลากวันใหม่</button>
-        </div>
-      </dialog>
 
       <dialog ref={cancelDialog} className="hub-dialog">
         <b>ขอยกเลิก {can.cancel.length} BL ที่ Confirmed แล้ว</b>

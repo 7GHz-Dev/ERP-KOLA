@@ -172,8 +172,8 @@ assert.equal(hubMatch(a, 'waiting', 'amp1'), false, 'ต้องผ่านท
     hub('waiting', { blKey: 'W1', bl: 'W1' }), hub('confirmed', { blKey: 'C1', bl: 'C1' }),
     pend(hub('confirmed', { blKey: 'C2', bl: 'C2' }), { port: 'B4' }, { port: ['A0', 'B4'] }), hub('cancel_requested', { blKey: 'X1', bl: 'X1' }),
   ], jobs, new Map(), '2026-12-09')[0].items;
-  assert.deepEqual(hubActionKeys(items, '2026-12-09'), { confirm: ['C2', 'W1'], remove: ['W1'], cancel: ['C1', 'C2'], carry: [] });
-  assert.deepEqual(hubActionKeys([], '2026-12-09'), { confirm: [], remove: [], cancel: [], carry: [] });
+  assert.deepEqual(hubActionKeys(items), { confirm: ['C2', 'W1'], remove: ['W1'], cancel: ['C1', 'C2'] });
+  assert.deepEqual(hubActionKeys([]), { confirm: [], remove: [], cancel: [] });
 }
 
 // ---- PORT OF DISCHARGE แสดงแบบย่อ (ผู้ใช้กำหนด 8 ธ.ค. 69: "ให้แสดงเป็น LCH พอ") ----
@@ -249,12 +249,12 @@ for (const bad of ['', '#', '#d-2026-13-40', '#d-20261209', '#x-2026-12-09', '#d
   const [d9, d10] = days;
   assert.deepEqual(d10.items.map((i) => i.blKey), ['ZZZ1', 'AMP1'], 'ตกค้างอยู่บนสุด ไม่เรียงตามชิปเปอร์');
   assert.deepEqual(d10.carriedIn, { bls: 1, boxes: 3 });
-  assert.deepEqual(d10.items[0].carry, { text: 'ตกค้างจาก 9/12 · รถไม่พอ', canUndo: true });
-  assert.equal(d10.items[1].carry, null);
+  assert.equal(d10.items[0].carry, 'ตกค้างจาก 9/12 · รถไม่พอ');
+  assert.equal(d10.items[1].carry, '');
   assert.match(statusText(d10.items[0]), /^ตกค้างจาก 9\/12 · รถไม่พอ · Confirmed/);
   const [grey] = d9.carriedOut;
   assert.deepEqual([d9.items.length, d9.carriedOut.length, grey.bl, grey.shipper, grey.port, grey.boxes, grey.containers, grey.toDate, grey.text],
-    [0, 1, 'ZZZ1', 'ZED', 'C3', 2, ['OLD1', 'OLD2'], '2026-12-10', 'ตกค้าง → ลาก 10/12 · รถไม่พอ'], 'ค่าตอนที่ค้าง ไม่ใช่ค่าตอนนี้');
+    [0, 1, 'ZZZ1', 'ZED', 'C3', 2, ['OLD1', 'OLD2'], '2026-12-10', 'ตกค้าง → ลากอีกที 10/12 · รถไม่พอ'], 'ค่าตอนที่ค้าง ไม่ใช่ค่าตอนนี้');
   // แถวเทาไม่อยู่ในสิ่งที่คัดลอก · วันใหม่คัดลอกรวม BL ที่ตกค้าง
   assert.equal(hubAppendRows(d9.items).length, 0);
   assert.equal(hubAppendRows(d10.items).length, 6);
@@ -264,9 +264,8 @@ for (const bad of ['', '#', '#d-2026-13-40', '#d-20261209', '#x-2026-12-09', '#d
   // ตัวกรอง
   assert.deepEqual(d10.items.filter((i) => hubMatch(i, 'carry', '')).map((i) => i.blKey), ['ZZZ1']);
   assert.deepEqual([outMatch(grey, 'all', ''), outMatch(grey, 'carry', 'old 1'), outMatch(grey, 'carry', 'xx'), outMatch(grey, 'confirmed', '')], [true, true, false, false]);
-  // ปุ่มตกค้าง: Confirmed ที่ถึงวันลากแล้ว
-  assert.deepEqual(hubActionKeys(d10.items, '2026-12-10').carry, ['ZZZ1', 'AMP1']);
-  assert.deepEqual(hubActionKeys(d10.items, '2026-12-09').carry, []);
+  // SHIPME แจ้งตกค้างแล้ว KOLA ยังไม่รับทราบ → บอกที่แถว
+  assert.match(statusText(hubDays([hub('confirmed', { carryAsk: true })], jobs, new Map(), '2026-12-09')[0].items[0]), /SHIPME แจ้งตกค้าง — รอ KOLA กดรับทราบ/);
   // ประวัติก่อนวันแรกที่โหลดไม่แสดง · BL กลับมาอยู่วันเดิมแล้ว (ชีตเลื่อนกลับ) = ไม่มีแถวเทาซ้อน
   assert.equal(hubDays([carried], jobs, new Map(), '2026-12-10', null, [rec()]).length, 1);
   assert.equal(hubDays([{ ...carried, transportDate: '2026-12-09' }], jobs, new Map(), '2026-12-09', null, [rec()])[0].carriedOut.length, 0);

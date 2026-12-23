@@ -1,5 +1,5 @@
 import { carryText, type CarryRow } from './carry';
-import { canUndoCarry, STATUS_LABEL, type HubRow, type HubStatus } from './hub';
+import { STATUS_LABEL, type HubRow, type HubStatus } from './hub';
 import { keyOf } from './parse';
 import type { Dest, DestStatus, RoundStatus } from './rounds';
 import { dm, fieldText } from './sent';
@@ -68,8 +68,8 @@ export type HubItem = {
   /** วันลากใหม่ที่รอคอนเฟิร์ม ('' = ไม่ได้ย้ายวัน) */
   moveTo: string;
   missing: boolean; cancelReason: string;
-  /** ตู้ตกค้างจากวันก่อน · canUndo = กด "ยกเลิกตกค้าง" ได้ */
-  carry: { text: string; canUndo: boolean } | null;
+  /** ป้ายตู้ตกค้างจากวันก่อน ('' = ไม่ตกค้าง) */
+  carry: string;
   /** TTN รับทราบแล้วแต่บางตู้รับไปก่อน จึงไม่ถูกย้าย ('' = ไม่มี) */
   carryWarn: string;
   /** แถวที่อัปเดตล่าสุดของวันนั้น */
@@ -77,7 +77,7 @@ export type HubItem = {
   at: string; by: string;
 };
 
-/** แถวเทาของวันเดิม: BL ที่ตกค้างไปลากวันอื่น — ค่าตอนที่ค้าง */
+/** แถวทึบของวันเดิม: BL ที่ตกค้างไปลากวันอื่น — ค่าตอนที่ค้าง */
 export type CarriedOut = {
   id: string; bl: string; kind: 'MSFZ' | 'TRANSIT'; pic: string; eta: string; shipper: string; containers: string[]; boxes: number;
   weightKg: number | null; shipline: string; port: string; destination: string; toDate: string; text: string;
@@ -132,7 +132,7 @@ const carriedOutOf = (r: CarryRow): CarriedOut => ({
   id: r.id, bl: r.values.bl, kind: kindOf(r.values.source), pic: (r.values.sheetCustomer ?? '').trim(), eta: r.values.eta, shipper: r.values.customer,
   containers: r.values.containers, boxes: r.values.containers.length || r.values.quantity, weightKg: kg(r.values.weightKg),
   shipline: r.values.vessel, port: r.values.port, destination: kindOf(r.values.source) === 'MSFZ' ? 'MSFZ' : (r.values.destination ?? '').trim(),
-  toDate: r.toDate, text: `ตกค้าง → ลาก ${dm(r.toDate)}${r.reason ? ` · ${r.reason}` : ''}`,
+  toDate: r.toDate, text: `ตกค้าง → ลากอีกที ${dm(r.toDate)}${r.reason ? ` · ${r.reason}` : ''}`,
 });
 
 /** shipme: undefined = เชื่อม SHIPME ไม่ได้ (ใช้สถานะของงาน KOLA) · null = SHIPME ไม่มีข้อมูลของ BL นี้ */
@@ -144,6 +144,7 @@ function itemOf(h: HubRow, job: JobInfo | undefined, round: RoundStatus | undefi
   const dests = h.status === 'waiting' || !round ? []
     : (['shipme', 'ttn'] as const).filter((d) => round[d].state !== 'none').map((d) => destLabel(d, round[d]));
   if (h.status === 'confirmed' && !h.containers.length && (!round || round.ttn.state === 'none')) dests.push('TTN: รอเลขตู้');
+  if (h.carryAsk) dests.unshift('🟠 SHIPME แจ้งตกค้าง — รอ KOLA กดรับทราบ');
   const eofficeReady = shipme === undefined ? Boolean(job?.eofficeSentAt) : Boolean(shipme?.eofficeAt);
   const eofficeText = shipme === undefined ? (eofficeReady ? '✓' : '')
     : shipme?.eofficeAt ? ['ส่งไฟล์แล้ว', when(shipme.eofficeAt)].filter(Boolean).join(' ') : 'ยังไม่มีไฟล์';
@@ -158,7 +159,7 @@ function itemOf(h: HubRow, job: JobInfo | undefined, round: RoundStatus | undefi
     changed: Object.keys(fields).flatMap((k) => (CHANGED[k] ? [CHANGED[k]] : [])),
     moveTo: h.pending && h.pending.values.transportDate !== h.transportDate ? h.pending.values.transportDate : '',
     missing: h.missing, cancelReason: h.cancelReason,
-    carry: h.carry ? { text: carryText(h.carry), canUndo: canUndoCarry(h) } : null,
+    carry: h.carry ? carryText(h.carry) : '',
     carryWarn: h.carry && pickedUp(round, v.bl) ? 'TTN: คนขับรับตู้แล้วบางตู้ — ตู้นั้นไม่ถูกย้าย ตรวจกับ Fleet' : '',
     hot: false, at: h.sentAt, by: h.sentBy,
   };
@@ -206,7 +207,7 @@ export function hubDays(rows: HubRow[], jobs: Map<string, JobInfo>, rounds: Map<
 /** "Confirmed · SHIPME ✓ 9/12 14:05 · TTN ⏳ · ✏️ แก้ไขรอคอนเฟิร์ม: ท่า A0 → B4" */
 export function statusText(i: HubItem): string {
   return [
-    i.carry?.text ?? '', STATUS_LABEL[i.status], ...i.dests, i.carryWarn,
+    i.carry, STATUS_LABEL[i.status], ...i.dests, i.carryWarn,
     i.pending.length ? `✏️ แก้ไขรอคอนเฟิร์ม: ${i.pending.join(', ')}` : '',
     i.missing ? 'ไม่อยู่ในชีตแล้ว' : '',
     i.status === 'cancel_requested' && i.cancelReason.trim() ? `เหตุผล: ${i.cancelReason.trim()}` : '',
@@ -227,20 +228,18 @@ function textMatch(i: Pick<HubItem, 'bl' | 'containers' | 'shipper' | 'pic'>, bl
   if (key && (keyOf(i.bl).includes(key) || blKey.includes(key) || i.containers.some((c) => c.includes(key)))) return true;
   return i.shipper.toLowerCase().includes(text) || i.pic.toLowerCase().includes(text);
 }
-/** แถวเทาของวันเดิม — แสดงเมื่อดูทั้งหมด หรือกรองตกค้าง */
+/** แถวทึบของวันเดิม — แสดงเมื่อดูทั้งหมด หรือกรองตกค้าง */
 export const outMatch = (o: CarriedOut, filter: HubFilter, q: string): boolean => (filter === 'all' || filter === 'carry') && textMatch(o, keyOf(o.bl), q);
 
 /**
  * BL ที่แต่ละปุ่มของ Head Officer ทำได้ (คีย์ของแถว) — ตรงกับกติกาใน hub.ts (confirmChanges / cancelChanges) และ hub-store.deleteWaiting
  *   Confirm: Waiting + Confirmed ที่มีการแก้ไขรอ · ลบ: Waiting · ขอยกเลิก: Confirmed
- *   ตกค้าง: Confirmed ที่ถึงวันลากแล้ว (hub.carryChanges) — "ยกเลิกตกค้าง" กดที่แถว (HubItem.carry.canUndo)
  */
-export function hubActionKeys(items: HubItem[], today: string): { confirm: string[]; remove: string[]; cancel: string[]; carry: string[] } {
+export function hubActionKeys(items: HubItem[]): { confirm: string[]; remove: string[]; cancel: string[] } {
   return {
     confirm: items.filter((i) => i.status === 'waiting' || (i.status === 'confirmed' && i.pending.length > 0)).map((i) => i.blKey),
     remove: items.filter((i) => i.status === 'waiting').map((i) => i.blKey),
     cancel: items.filter((i) => i.status === 'confirmed').map((i) => i.blKey),
-    carry: items.filter((i) => i.status === 'confirmed' && i.date <= today).map((i) => i.blKey),
   };
 }
 

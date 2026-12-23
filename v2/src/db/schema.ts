@@ -740,8 +740,8 @@ export const shipmeTransportSent = pgTable('shipme_transport_sent', {
 }, (t) => ({ dateIdx: index('shipme_transport_sent_date_idx').on(t.transportDate) }));
 
 /**
- * ตู้ตกค้าง — กด "ตกค้าง" ที่หน้ากลาง 1 ครั้งต่อ BL = 1 แถว (transport-request/carry.ts · สเปก 2026-12-23-plan-carryover-design.md)
- * เขียน / ลบใน transaction เดียวกับรอบการส่ง (sent-store.recordChanges) · "ยกเลิกตกค้าง" = ลบแถวล่าสุดของ BL
+ * ประวัติตู้ตกค้าง — KOLA รับทราบตกค้าง 1 ครั้งต่อ BL = 1 แถว (transport-request/carry.ts) · id = id ของเหตุการณ์ใน shipme_carries
+ * เขียน / ลบตอนกดรับทราบ (shipme-carry-store.ackCarries) · ยกเลิกตกค้าง = ลบแถวของครั้งนั้น
  */
 export const planCarryovers = pgTable('plan_carryovers', {
   id: id(),
@@ -758,6 +758,37 @@ export const planCarryovers = pgTable('plan_carryovers', {
   /** false = ปลายทางยืนยันยกเลิก BL แล้ว ไม่นับเป็นครั้งที่ตกค้างอีก (แถวเทายังแสดง) */
   open: boolean('open').default(true).notNull(),
 }, (t) => ({ keyIdx: index('plan_carryovers_bl_key_idx').on(t.blKey), fromIdx: index('plan_carryovers_from_date_idx').on(t.fromDate) }));
+
+/**
+ * เหตุการณ์ตู้ตกค้าง / ยกเลิกตกค้างที่ ERP SHIPME กด (สเปก 2026-12-23-shipme-carryover-design.md · transport-request/shipme-carry-store.ts)
+ * รับครั้งแรก = เกิดรอบส่งต่อ ERP TTN ทันที (batch_id → transport_rounds) · แถวของหน้ากลางย้ายวันเมื่อ Head Officer กดรับทราบ
+ */
+export const shipmeCarries = pgTable('shipme_carries', {
+  /** id ของเหตุการณ์ฝั่ง SHIPME — รับซ้ำไม่ได้ */
+  id: id(),
+  /** carry | undo (ref_id = เหตุการณ์ที่ถูกยกเลิก) */
+  kind: text('kind').notNull(),
+  refId: text('ref_id').default('').notNull(),
+  blKey: text('bl_key').notNull(),
+  bl: text('bl').notNull(),
+  fromDate: text('from_date').notNull(),
+  toDate: text('to_date').notNull(),
+  reason: text('reason').default('').notNull(),
+  /** คนที่กดที่ SHIPME */
+  by: text('by').default('').notNull(),
+  at: timestamp('at', { withTimezone: true }).notNull(),
+  boxes: integer('boxes').default(0).notNull(),
+  batchId: text('batch_id').default('').notNull(),
+  /** pending | acked | none (BL ไม่ได้ Confirmed ในหน้ากลาง — ไม่ส่ง TTN) */
+  state: text('state').notNull(),
+  detail: text('detail').default('').notNull(),
+  /** ทำไมไม่มีอะไรส่ง TTN (เช่น ยังไม่มีเลขตู้) */
+  ttnNote: text('ttn_note').default('').notNull(),
+  ackedAt: timestamp('acked_at', { withTimezone: true }),
+  ackedBy: text('acked_by').default('').notNull(),
+  /** JSON สถานะที่รายงานกลับ SHIPME ล่าสุด — ต่างจากตอนนี้ = ต้องรายงานใหม่ */
+  reported: text('reported').default('').notNull(),
+}, (t) => ({ keyIdx: index('shipme_carries_bl_key_idx').on(t.blKey), stateIdx: index('shipme_carries_state_idx').on(t.state) }));
 
 /** เครื่องที่กด "เปิดการแจ้งเตือน" ที่หน้ากลางแพลนลากตู้ (Web push · lib/push/plan-push.ts) */
 export const planPushSubscriptions = pgTable('plan_push_subscriptions', {

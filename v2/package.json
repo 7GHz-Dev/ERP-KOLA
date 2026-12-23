@@ -73,6 +73,7 @@
     "migrate:do-charges": "tsx scripts/migrate-do-charges.ts",
     "migrate:do-letter-deposit": "tsx scripts/migrate-do-letter-deposit.ts",
     "migrate:plan-carryover": "tsx scripts/migrate-plan-carryover.ts",
+    "migrate:shipme-carry": "tsx scripts/migrate-shipme-carry.ts",
     "migrate:slip-txn": "tsx scripts/migrate-slip-txn.ts",
     "test:total-cost": "tsx --tsconfig tsconfig.json tests/total-cost.ts",
     "test:haul": "tsx --tsconfig tsconfig.json tests/haul-risk.ts",

@@ -1,4 +1,4 @@
-import { carryLabel, type CarryOp, type CarryRecord, type CarryState } from './carry';
+import type { CarryState } from './carry';
 import { keyOf, type TrPreviewRow, type TrRow } from './parse';
 import type { RoundStatus } from './rounds';
 import { compareRow, dm, sentDrift, sheetCustomerText, weightText, type Change, type FieldDiff, type RowState, type SentRow } from './sent';
@@ -30,6 +30,8 @@ export type HubRow = SentRow & {
   cancelReason: string; cancelBatchId: string | null;
   /** ตู้ตกค้างที่ยังนับอยู่ (carry.ts · hub-store เติมจาก plan_carryovers) — ไม่มี = ไม่ตกค้าง */
   carry?: CarryState | null;
+  /** SHIPME แจ้งตกค้าง / ยกเลิกตกค้าง แล้ว KOLA ยังไม่กดรับทราบ (shipme-carry-store.ts) — ระหว่างนี้ Confirm / ขอยกเลิกไม่ได้ */
+  carryAsk?: boolean;
 };
 
 type Extra = 'sheetCustomer' | 'weightKg' | 'destination' | 'jobId';
@@ -85,7 +87,7 @@ export function rowValues(r: TrPreviewRow, keep?: Pick<RowValues, 'sheetCustomer
 }
 
 /** ค่าที่เก็บ → แถวแบบเดียวกับที่เมนูส่ง (ใช้สร้างรายการของรอบการส่ง: SHIPME row / TTN rows) */
-function previewOf(v: RowValues, line: number): TrPreviewRow {
+export function previewOf(v: RowValues, line: number): TrPreviewRow {
   return {
     line, eta: v.eta, kind: '', transportDate: v.transportDate, customer: v.customer, quantity: v.quantity, bl: v.bl,
     containers: v.containers, vessel: v.vessel, vesselName: v.vesselName, port: v.port, source: v.source,
@@ -97,7 +99,7 @@ function previewOf(v: RowValues, line: number): TrPreviewRow {
 }
 
 /** ค่าใหม่ต่างจากค่าของแถว (ที่ปลายทางถือ) ตรงไหน — ช่องที่ไม่รู้ค่าฝั่งใดฝั่งหนึ่งไม่นับ */
-function diffFields(next: RowValues, base: SentRow): FieldDiff {
+export function diffFields(next: RowValues, base: SentRow): FieldDiff {
   const st = compareRow(previewOf(next, 0) as TrRow, base);
   const fields: FieldDiff = keyOf(next.bl) !== base.blKey ? { bl: [base.bl, next.bl] } : {};
   return st.kind === 'edit' || st.kind === 'move' ? { ...fields, ...st.fields } : fields;
@@ -116,12 +118,12 @@ export function hubFinder(hub: Map<string, HubRow>): (blKey: string) => HubRow |
 /** ค่าปัจจุบันของแถว = การแก้ไขที่รอ (ถ้ามี) ทับค่าที่ปลายทางถือ — สิ่งที่เมนูส่งใช้เทียบว่าชีตเปลี่ยนอีกหรือยัง */
 export function hubCurrent(h: HubRow): SentRow {
   const v = h.pending?.values;
-  const { status: _s, pending: _p, missing: _m, cancelReason: _r, cancelBatchId: _b, carry: _c, ...sent } = h;
+  const { status: _s, pending: _p, missing: _m, cancelReason: _r, cancelBatchId: _b, carry: _c, carryAsk: _a, ...sent } = h;
   return v ? { ...sent, ...v, blKey: keyOf(v.bl) } : sent;
 }
 
 /**
- * BL ที่กดตกค้างแล้ว แต่ชีตยังอยู่วันเก่าที่เคยค้าง = ใช้วันของหน้ากลาง (ไม่ใช่ชีตเลื่อนวัน ไม่พา BL ย้อนกลับ)
+ * BL ที่ตกค้างแล้ว แต่ชีตยังอยู่วันเก่าที่เคยค้าง = ใช้วันของหน้ากลาง (ไม่ใช่ชีตเลื่อนวัน ไม่พา BL ย้อนกลับ)
  * ชีตอยู่วันอื่นที่ไม่เคยค้าง = เลื่อนวันตามปกติ · ช่องอื่นที่เปลี่ยนยังเทียบตามเดิม
  */
 export function holdCarry<T extends TrRow>(row: T, h: HubRow | undefined): T {
@@ -274,8 +276,10 @@ export function planJobDrift(rows: HubRow[], jobs: Map<string, { blNo: string; c
 }
 
 export type Skip = { bl: string; reason: string };
+/** รอบที่ใช้วันเก่าไปถึง TTN หลังรอบตกค้าง = พา BL ย้อนกลับ จึงต้องรับทราบก่อน */
+const ASK_FIRST = 'SHIPME แจ้งตกค้าง — กดรับทราบก่อน';
 
-const changeOf = (action: Change['action'], v: RowValues, more: Partial<Change> = {}): Change => ({
+export const changeOf = (action: Change['action'], v: RowValues, more: Partial<Change> = {}): Change => ({
   action, blKey: keyOf(v.bl), bl: v.bl, source: v.source, transportDate: v.transportDate, fromDate: '', fields: {},
   boxes: boxesOf(v), customer: (v.customer ?? '').trim(), port: (v.port ?? '').trim(), ...more,
 });
@@ -291,7 +295,8 @@ export function confirmChanges(rows: HubRow[]): { changes: Change[]; merged: TrP
   const changes: Change[] = [], merged: TrPreviewRow[] = [], skipped: Skip[] = [];
   const take = (c: Change, v: RowValues) => { changes.push(c); merged.push(previewOf(v, merged.length + 1)); };
   for (const h of rows) {
-    if (h.status === 'cancel_requested') skipped.push({ bl: h.bl, reason: 'ขอยกเลิกอยู่ — รอปลายทางยืนยัน' });
+    if (h.carryAsk) skipped.push({ bl: h.bl, reason: ASK_FIRST });
+    else if (h.status === 'cancel_requested') skipped.push({ bl: h.bl, reason: 'ขอยกเลิกอยู่ — รอปลายทางยืนยัน' });
     else if (h.status === 'waiting') take(changeOf('add', hubValues(h)), hubValues(h));
     else if (!h.pending) skipped.push({ bl: h.bl, reason: 'Confirmed แล้ว ไม่มีการแก้ไขที่รอ' });
     else {
@@ -305,61 +310,12 @@ export function confirmChanges(rows: HubRow[]): { changes: Change[]; merged: TrP
   return { changes, merged, skipped };
 }
 
-/** ย้ายวันของ BL ตกค้าง / ยกเลิกตกค้าง — การแก้ไขที่รอ (ถ้ามี) ไปพร้อมกัน ใช้วันที่กำหนดแทนวันที่ชีตขอ */
-function carryMove(h: HubRow, toDate: string, next: CarryOp): { change: Change; values: RowValues } {
-  const values: RowValues = { ...(h.pending?.values ?? hubValues(h)), transportDate: toDate };
-  const fields: FieldDiff = { ...diffFields(values, h), carry: [h.carry ? carryLabel(h.carry) : '', carryLabel(next)] };
-  return { change: changeOf('move', values, { fromDate: h.transportDate, fields, carry: next, ...renamedFrom(h, values) }), values };
-}
-
-/**
- * กด "ตกค้าง" ที่หน้ากลาง = ลากไม่ทันวันแพลน ย้ายทั้ง BL ไป toDate (ผู้ใช้กำหนด 23 ธ.ค. 69) · ได้เฉพาะ Confirmed ที่ถึงวันลากแล้ว
- * records = แถวประวัติที่ต้องเขียนพร้อมรอบการส่ง (คีย์ = เลข BL หลังรอบนี้) · values = ค่าของแถวที่วันเดิม
- */
-export function carryChanges(rows: HubRow[], toDate: string, reason: string, today: string):
-  { changes: Change[]; merged: TrPreviewRow[]; skipped: Skip[]; records: CarryRecord[] } {
-  const changes: Change[] = [], merged: TrPreviewRow[] = [], skipped: Skip[] = [], records: CarryRecord[] = [];
-  for (const h of rows) {
-    const from = h.transportDate;
-    const why = h.status === 'cancel_requested' ? 'ขอยกเลิกอยู่ — รอปลายทางยืนยัน'
-      : h.status === 'waiting' ? 'ยังไม่ได้ Confirm — แก้วันที่ชีตได้เลย'
-        : from > today ? `ยังไม่ถึงวันลาก (${dm(from)}) — เลื่อนวันที่ชีต`
-          : toDate <= from ? `วันใหม่ต้องหลังวันเดิม (${dm(from)})` : '';
-    if (why) { skipped.push({ bl: h.bl, reason: why }); continue; }
-    const { change, values } = carryMove(h, toDate, { count: (h.carry?.count ?? 0) + 1, first: h.carry?.first ?? from, from, reason });
-    changes.push(change);
-    merged.push(previewOf(values, merged.length + 1));
-    records.push({ blKey: change.blKey, bl: values.bl, fromDate: from, toDate, reason, values: { ...values, transportDate: from } });
-  }
-  return { changes, merged, skipped, records };
-}
-
-/** BL นี้กด "ยกเลิกตกค้าง" ได้ไหม — ยังอยู่วันที่ย้ายไปครั้งล่าสุด และชีตไม่ได้ขอเลื่อนต่อ */
-export const canUndoCarry = (h: HubRow): boolean => h.status === 'confirmed' && Boolean(h.carry) && h.transportDate === h.carry!.to
-  && (!h.pending || h.pending.values.transportDate === h.transportDate);
-
-/** กด "ยกเลิกตกค้าง" → ย้ายกลับวันเดิมของครั้งล่าสุด · undoIds = แถวประวัติที่ต้องลบพร้อมรอบการส่ง */
-export function undoCarryChanges(rows: HubRow[]): { changes: Change[]; merged: TrPreviewRow[]; skipped: Skip[]; undoIds: string[] } {
-  const changes: Change[] = [], merged: TrPreviewRow[] = [], skipped: Skip[] = [], undoIds: string[] = [];
-  for (const h of rows) {
-    if (!h.carry || !canUndoCarry(h)) {
-      skipped.push({ bl: h.bl, reason: h.status === 'cancel_requested' ? 'ขอยกเลิกอยู่ — รอปลายทางยืนยัน'
-        : h.carry ? 'เลื่อนวันต่อจากวันที่ตกค้างแล้ว — แก้วันที่ชีต' : 'ไม่ได้ตกค้าง' });
-      continue;
-    }
-    const { change, values } = carryMove(h, h.carry.from, h.carry.prev);
-    changes.push(change);
-    merged.push(previewOf(values, merged.length + 1));
-    undoIds.push(h.carry.lastId);
-  }
-  return { changes, merged, skipped, undoIds };
-}
-
 /** กด Request Cancellation → รายการ "ลด" ด้วยค่าที่ปลายทางถืออยู่ (การแก้ไขที่รอทิ้งไป) · ได้เฉพาะ Confirmed */
 export function cancelChanges(rows: HubRow[]): { changes: Change[]; skipped: Skip[] } {
   const changes: Change[] = [], skipped: Skip[] = [];
   for (const h of rows) {
-    if (h.status === 'confirmed') changes.push(changeOf('remove', hubValues(h)));
+    if (h.carryAsk) skipped.push({ bl: h.bl, reason: ASK_FIRST });
+    else if (h.status === 'confirmed') changes.push(changeOf('remove', hubValues(h)));
     else skipped.push({ bl: h.bl, reason: h.status === 'waiting' ? 'ยังไม่ได้ Confirm — ลบได้เลย' : 'ขอยกเลิกไปแล้ว' });
   }
   return { changes, skipped };

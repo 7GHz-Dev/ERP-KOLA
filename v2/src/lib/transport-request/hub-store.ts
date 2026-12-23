@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { jobs, masterRecords, planCarryovers, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
+import { jobs, masterRecords, planCarryovers, shipmeCarries, shipmeTransportChanges, shipmeTransportSent } from '@/db/schema';
 import { carryStates, type CarryRow } from './carry';
 import { cancelSettled, hubCurrent, type HubMark, type HubRow, type HubStatus, type Intake, type PendingEdit, type RowValues } from './hub';
 import { shipmeCall, shipmeConfigured } from '@/lib/shipme-client';
@@ -46,13 +46,17 @@ function toCarry(r: typeof planCarryovers.$inferSelect): CarryRow {
   const { row, batchId: _b, at, ...rest } = r;
   return { ...rest, at: at.toISOString(), values: JSON.parse(row) as RowValues };
 }
-/** ใส่สถานะตู้ตกค้างที่ยังนับอยู่ (carry.ts) ให้แถวที่อ่านมา */
+/** ใส่สถานะตู้ตกค้างที่ยังนับอยู่ (carry.ts) + ป้ายว่า SHIPME แจ้งตกค้างแล้วยังไม่รับทราบ ให้แถวที่อ่านมา */
 async function withCarry(rows: HubRow[]): Promise<HubRow[]> {
   const keys = rows.filter((r) => r.status !== 'waiting').map((r) => r.blKey);
   if (!keys.length) return rows;
-  const states = carryStates((await db.select().from(planCarryovers)
-    .where(and(inArray(planCarryovers.blKey, keys), eq(planCarryovers.open, true)))).map(toCarry));
-  return states.size ? rows.map((r) => (states.has(r.blKey) ? { ...r, carry: states.get(r.blKey) } : r)) : rows;
+  const [history, asks] = await Promise.all([
+    db.select().from(planCarryovers).where(and(inArray(planCarryovers.blKey, keys), eq(planCarryovers.open, true))),
+    db.select({ k: shipmeCarries.blKey }).from(shipmeCarries).where(and(inArray(shipmeCarries.blKey, keys), eq(shipmeCarries.state, 'pending'))),
+  ]);
+  const states = carryStates(history.map(toCarry)), asked = new Set(asks.map((a) => a.k));
+  return rows.map((r) => (states.has(r.blKey) || asked.has(r.blKey)
+    ? { ...r, ...(states.has(r.blKey) ? { carry: states.get(r.blKey) } : {}), ...(asked.has(r.blKey) ? { carryAsk: true } : {}) } : r));
 }
 
 /** blKey → แถวในหน้ากลาง */

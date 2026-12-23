@@ -51,7 +51,10 @@ export const HUB_CSS = `
 .hub-actions{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border:1px solid #dfe3ec;border-radius:10px;padding:10px 12px;margin:0 0 12px;box-shadow:0 2px 8px rgba(28,35,51,.08)}
 .trc-btn:disabled{opacity:.5;cursor:not-allowed}
 .trc-btn.danger{border-color:#c0392b;color:#a32a1d}
-.trc-btn.carry{border-color:#c2570c;color:#9a3f05}
+.hub-ask{border:2px solid #c2570c;background:#fff4ea;border-radius:10px;padding:10px 12px;margin:0 0 12px;color:#5a2a04}
+.hub-ask ul{margin:6px 0 8px;padding-left:20px}
+.hub-ask li{margin:3px 0}
+.hub-ask .trc-btn{background:#b34a05;border-color:#b34a05;color:#fff;font-weight:600}
 .hub-result{border-radius:8px;padding:8px 10px;margin:0 0 12px;background:#e7f6ec;color:#1e6b3a}
 .hub-result.warn{background:#fff4e0;color:#8a5a00}
 .hub-note{background:#eef1f9;border:1px solid #cfd6ea;color:#2f3d6b;border-radius:8px;padding:8px 10px;margin:0 0 10px}
@@ -60,7 +63,7 @@ export const HUB_CSS = `
 .hub-table td.hub-left{text-align:left}
 .hub-table .hub-bl{position:sticky;left:0;z-index:1}
 .hub-table td.hub-bl{background:#fff;font-weight:600}
-/* สีแถว: Waiting = เหลือง · Request Cancellation = แดง · ตกค้างจากวันก่อน = ส้ม · ตกค้างไปวันอื่น = เทา · Confirmed = ขาว (ทับพื้นขาวของคอลัมน์ BL / สถานะที่ตรึงไว้ด้วย) */
+/* สีแถว: Waiting = เหลือง · Request Cancellation = แดง · ตกค้างจากวันก่อน = ส้ม · ตกค้างไปวันอื่น = เทาทึบ · Confirmed = ขาว (ทับพื้นขาวของคอลัมน์ BL / สถานะที่ตรึงไว้ด้วย) */
 .hub-table tr.waiting td{background:#fff3c4}
 .hub-table td.hub-notready,.hub-table tr.waiting td.hub-notready{background:#ffd43b;color:#4a3500;font-weight:600}
 /* ชิปปิ้ง = คอลัมน์ท้าย ตรึงขวาสุด · สถานะตรึงถัดเข้ามา (กว้างเท่าคอลัมน์ชิปปิ้ง) */
@@ -69,7 +72,9 @@ export const HUB_CSS = `
 .hub-table tr.cancel td{background:#fde2e2}
 .hub-table tr.carried td{background:#ffe8d1}
 .hub-table tr.carried td.hub-notready{background:#ffd43b}
-.hub-table tr.hub-out td{background:#eceef2;color:#5b6478}
+.hub-table tr.hub-out td{background:#aeb7c4;color:#1f2937;border-color:#98a2b3}
+.hub-table tr.hub-out td.hub-status{font-weight:700}
+.hub-table tr.hub-out small{color:#1f2937;font-weight:400}
 .hub-table tr.hub-out td.hub-bl{font-weight:400}
 .hub-table tr td.chg{background:#ffe1b3;box-shadow:inset 0 0 0 1px #f0b860}
 .hub-table tr.hub-sub td{background:#f7f8fc;color:#3a4358}
@@ -84,8 +89,6 @@ export const HUB_CSS = `
 .hub-status small,.hub-move{display:block;color:#5b6478;margin-top:2px;font-size:12px}
 .hub-status small.hub-pend{color:#8a5a00}
 .hub-carry{display:block;margin-top:4px;color:#8a3a03;font-weight:600;font-size:12px}
-.hub-undo{margin-top:4px;border:1px solid #c2570c;background:#fff;color:#9a3f05;border-radius:6px;padding:4px 8px;font:inherit;font-size:12px;cursor:pointer}
-.hub-undo:disabled{opacity:.5;cursor:not-allowed}
 .hub-legend{display:inline-block;width:12px;height:12px;border:1px solid #e6d27a;vertical-align:-1px;margin-right:4px;background:#fff3c4}
 .hub-legend.cancel{background:#fde2e2;border-color:#e8a9a2}
 .hub-badge{display:inline-block;border-radius:999px;padding:2px 10px;font-weight:600;font-size:12px;white-space:nowrap}
@@ -99,11 +102,6 @@ export const HUB_CSS = `
 .hub-dialog::backdrop{background:rgba(28,35,51,.45)}
 .hub-dialog label{display:block;font-size:13px;margin-top:10px}
 .hub-dialog textarea{display:block;width:100%;box-sizing:border-box;border:1px solid #c7cddb;border-radius:8px;padding:8px;font:inherit;margin:6px 0 14px}
-.hub-dialog input[type=date],.hub-why-text{display:block;width:100%;box-sizing:border-box;border:1px solid #c7cddb;border-radius:8px;padding:8px;font:inherit;margin:6px 0 4px}
-.hub-why{border:0;padding:0;margin:12px 0 10px}
-.hub-why legend{font-size:13px;padding:0}
-.hub-dialog .hub-why label{display:flex;align-items:center;gap:8px;font-size:14px;margin:0;min-height:36px}
-.hub-why-text{margin:0 0 14px}
 .hub-dialog .row{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 @media (max-width:640px){.trc.hub{padding:12px 8px 40px}.hub-table{font-size:12px}}
 `;

@@ -2,6 +2,7 @@ import type { Intake } from './hub';
 import type { Acked } from './round-store';
 import { DEST_LABEL, type Dest } from './rounds';
 import { dm, fieldText, type Change } from './sent';
+import type { CarryEvent } from './shipme-carry';
 
 /**
  * ข้อความ Web push ของหน้ากลางแพลนลากตู้ — ฟังก์ชันล้วน (ส่งจริงที่ lib/push/plan-push.ts)
@@ -52,19 +53,17 @@ export function confirmMsg(changes: Change[], waiting: Dest[]): PushMsg {
 }
 
 const waitTail = (waiting: Dest[]) => (waiting.length ? ` — รอ ${waiting.map((d) => SHORT[d]).join(' · ')} รับทราบ` : '');
-const boxesOf = (changes: Change[]) => changes.reduce((n, c) => n + (c.boxes || 0), 0);
 const days = (dates: string[]) => [...new Set(dates)].sort().map(dm).join(', ');
 
-/** กด "ตกค้าง" — ลากไม่ทัน ย้ายทั้ง BL ไปวันใหม่ (วันใหม่เดียวกันทุก BL) */
-export function carryMsg(changes: Change[], reason: string, waiting: Dest[]): PushMsg {
-  const to = oneDate(changes.map((c) => c.transportDate));
-  return msg(`🟠 ตกค้าง ${changes.length} BL · ${boxesOf(changes)} ตู้ จาก ${days(changes.map((c) => c.fromDate))} → ลาก ${dm(to)} (${reason.trim()})${waitTail(waiting)}`, to);
-}
-
-/** กด "ยกเลิกตกค้าง" */
-export function undoCarryMsg(changes: Change[], waiting: Dest[]): PushMsg {
-  const back = changes.map((c) => c.transportDate);
-  return msg(`↩️ ยกเลิกตกค้าง ${changes.length} BL · ${boxesOf(changes)} ตู้ กลับไปลาก ${days(back)}${waitTail(waiting)}`, oneDate(back));
+/** SHIPME กดตกค้าง / ยกเลิกตกค้าง → Head Officer ต้องกดรับทราบที่หน้ากลาง · date = วันที่แถวยังอยู่ */
+export function shipmeCarryMsg(events: Pick<CarryEvent, 'kind' | 'boxes' | 'fromDate' | 'toDate' | 'reason'>[]): PushMsg {
+  const boxes = (l: typeof events) => l.reduce((n, e) => n + e.boxes, 0);
+  const out = events.filter((e) => e.kind === 'carry'), back = events.filter((e) => e.kind === 'undo');
+  const lines = [
+    out.length ? `🟠 SHIPME แจ้งตกค้าง ${out.length} BL · ${boxes(out)} ตู้ จาก ${days(out.map((e) => e.fromDate))} → ลาก ${days(out.map((e) => e.toDate))} (${[...new Set(out.map((e) => e.reason))].join(' / ')})` : '',
+    back.length ? `↩️ SHIPME ยกเลิกตกค้าง ${back.length} BL · ${boxes(back)} ตู้ กลับไปลาก ${days(back.map((e) => e.toDate))}` : '',
+  ].filter(Boolean);
+  return msg(`${lines.join('\n')} — กดรับทราบที่หน้ากลาง`, oneDate(events.map((e) => e.fromDate)));
 }
 
 /** กด Request Cancellation — บอก BL (ไม่เกิน 3) + เหตุผลถ้ามี */

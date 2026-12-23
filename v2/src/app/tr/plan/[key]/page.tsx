@@ -10,6 +10,7 @@ import { isBoardKey, settledWithin } from '@/lib/transport-request/board';
 import { HUB_CSS, TR_CSS } from '@/lib/transport-request/copy-css';
 import { hubBoard } from '@/lib/transport-request/hub-store';
 import { syncRounds } from '@/lib/transport-request/hub-sync';
+import { carryAsks } from '@/lib/transport-request/shipme-carry-store';
 
 export const dynamic = 'force-dynamic';
 /** ปุ่ม Confirm / ขอยกเลิก (server action ของหน้านี้) รอส่งรอบไป SHIPME / TTN ได้ */
@@ -62,7 +63,9 @@ export default async function PlanHubPage({ params, searchParams }: {
   after(() => sync);
   await settledWithin(sync, SYNC_WAIT_MS);
   // ชื่อ / เบอร์ชิปปิ้งจาก SHIPME ส่งต่อให้ Transport plan ของ ERP TTN หลังตอบหน้า (เบอร์ไม่แสดงที่หน้านี้)
-  const days = await hubBoard(addDays(today, -back), { onTtn: (task) => after(() => task) }).catch(() => null);
+  const [days, asks] = await Promise.all([
+    hubBoard(addDays(today, -back), { onTtn: (task) => after(() => task) }).catch(() => null), carryAsks().catch(() => []),
+  ]);
   const user = await currentUser().catch(() => null);
   const canAct = Boolean(user && roleAllows(user.role, ['NAMKANG']));
   return (
@@ -79,7 +82,7 @@ export default async function PlanHubPage({ params, searchParams }: {
         </div>
       </div>
       {days === null ? <p className="trc-gone">โหลดข้อมูลไม่ได้ — กดรีเฟรชอีกครั้ง</p>
-        : <PlanHub boardKey={key} days={days} today={today} from={addDays(today, -back)} canAct={canAct} />}
+        : <PlanHub boardKey={key} days={days} today={today} from={addDays(today, -back)} canAct={canAct} asks={asks} />}
       <p className="trc-note">
         {back < 31 ? <a href={`?back=${Math.min(31, back + 7)}`}>แสดงย้อนหลังเพิ่ม 7 วัน</a> : null}
         {back > 1 ? <> · <a href="?">แสดงตั้งแต่เมื่อวาน</a></> : null}

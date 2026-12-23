@@ -3,10 +3,10 @@
 import { revalidatePath } from 'next/cache';
 import { requireActiveSession } from '@/lib/auth';
 import { isBoardKey } from '@/lib/transport-request/board';
-import { cancelHub, carryHub, confirmHub, deleteHub, undoCarryHub, type HubDone, type HubFail } from '@/lib/transport-request/hub-actions';
+import { ackCarryHub, cancelHub, confirmHub, deleteHub, type HubDone, type HubFail } from '@/lib/transport-request/hub-actions';
 
 /**
- * ปุ่มของหน้ากลางแพลนลากตู้ (/tr/plan/<key>) — Confirm / ลบ / Request Cancellation / ตกค้าง
+ * ปุ่มของหน้ากลางแพลนลากตู้ (/tr/plan/<key>) — Confirm / ลบ / Request Cancellation / รับทราบตกค้าง
  * หน้ากลางเปิดดูได้โดยไม่ล็อกอิน (ลิงก์ลับ) แต่ปุ่มเหล่านี้ใช้ได้เฉพาะ Head Officer ของ KOLA (NAMKANG · ADMIN ผ่านทุกด่าน)
  * การรู้ลิงก์ลับไม่พอ: ต้องมี session ที่ยังไม่ถูกเพิกถอน (ตรวจกับฐานข้อมูลทุกครั้ง — ปุ่มนี้ส่งแพลนไปอีกสองระบบ)
  * ทุก action คืน { ok:false, detail } แทนการ throw · งานจริงอยู่ที่ transport-request/hub-actions.ts
@@ -46,12 +46,7 @@ export async function hubCancel(key: string, blKeys: string[], reason: string): 
   return run(key, (by) => cancelHub(blKeys, reason, by));
 }
 
-/** ลากไม่ทันวันแพลน → ย้ายทั้ง BL ไปวันใหม่พร้อมเหตุผล (toDate yyyy-mm-dd) */
-export async function hubCarry(key: string, blKeys: string[], toDate: string, reason: string): Promise<Result> {
-  return run(key, (by) => carryHub(blKeys, toDate, reason, by));
-}
-
-/** ยกเลิกตกค้าง → ย้ายกลับวันเดิม */
-export async function hubUndoCarry(key: string, blKeys: string[]): Promise<Result> {
-  return run(key, (by) => undoCarryHub(blKeys, by));
+/** รับทราบตู้ตกค้างที่ ERP SHIPME แจ้ง → ย้ายวันในหน้ากลางตาม */
+export async function hubAckCarry(key: string, ids: string[]): Promise<Result> {
+  return run(key, (by) => ackCarryHub(ids, by));
 }

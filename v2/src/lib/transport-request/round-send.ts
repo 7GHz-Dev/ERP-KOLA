@@ -4,7 +4,6 @@ import { ttnConfigured } from '@/lib/ttn';
 import { ttnRowsForSheetRows } from '@/lib/ttn-plan-rows';
 import { ttnTestRow } from '@/lib/ttn-test-row';
 import { failedMsg } from './hub-text';
-import type { CarryRecord } from './carry';
 import type { TrPreviewRow } from './parse';
 import { deliverQueued, roundStatuses } from './round-store';
 import { concerns, DEST_LABEL, rowFinder, shipmeOps, TTN_FIELDS, ttnOps, ttnRoundRow, withReason, type RoundStatus, type TtnOp } from './rounds';
@@ -13,7 +12,8 @@ import { recordChanges } from './sent-store';
 
 /**
  * ส่งรอบการส่ง 1 รอบ: บันทึกที่ KOLA → ส่งไปรอที่ SHIPME + TTN (แจ้งเตือนเป็น Web push ของหน้ากลาง — ไม่แจ้ง LINE แล้ว 8 ธ.ค. 69)
- * รอบเกิดจากปุ่มที่หน้ากลางแพลนลากตู้เท่านั้น: Confirm (เพิ่ม · แก้ · ย้ายวัน) / Request Cancellation (ลด) — actions/plan-hub.ts
+ * รอบเกิดจากปุ่มที่หน้ากลางแพลนลากตู้: Confirm (เพิ่ม · แก้ · ย้ายวัน) / Request Cancellation (ลด) — actions/plan-hub.ts
+ *   ยกเว้นตู้ตกค้างที่ ERP SHIPME กด: ส่งต่อ TTN ทันทีที่รับเหตุการณ์ (shipme-carry-store.ts)
  * แพลนปลายทางยังไม่เปลี่ยน — เปลี่ยนเมื่อคนปลายทางกด "รับทราบ" · งานที่ ERP TTN ยังเป็นงานทดสอบ (KTEST- · ป้าย "ทดสอบ")
  */
 
@@ -23,7 +23,7 @@ export type RoundSent = { batchId: string; status: RoundStatus | null; notes: st
  * รายการของ ERP TTN — ตู้ละแถวจากงาน KOLA / ชีต (แบบเดียวกับเมนูทดสอบส่งแพลน)
  * TTN ได้ทุกอย่างยกเว้นสถานะ DO / E-OFFICE · ปลายทาง = MSFZ ของงาน MSFZ เสมอ นอกนั้น "ท่าส่งออก" ของชีต (ttnRoundRow)
  */
-async function buildTtnOps(changes: Change[], rowOf: (c: Change) => TrPreviewRow | undefined): Promise<{ ops: TtnOp[]; notes: string[] }> {
+export async function buildTtnOps(changes: Change[], rowOf: (c: Change) => TrPreviewRow | undefined): Promise<{ ops: TtnOp[]; notes: string[]; /** อ่านข้อมูลไม่ได้ (ไม่ใช่ไม่มีอะไรให้ส่ง) */ failed?: boolean }> {
   if (!ttnConfigured()) return { ops: [], notes: [] };
   const want = [...new Set(changes.filter((c) => c.action !== 'remove' && concerns(c, TTN_FIELDS))
     .flatMap((c) => { const r = rowOf(c); return r ? [r] : []; }))];
@@ -35,7 +35,7 @@ async function buildTtnOps(changes: Change[], rowOf: (c: Change) => TrPreviewRow
     }, true);
     return { ops, notes: skipped.length ? [`ยังไม่ส่ง ERP TTN ${skipped.length} BL (ยังไม่มีเลขตู้): ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ' …' : ''}`] : [] };
   } catch (e) {
-    return { ops: [], notes: [`สร้างรายการของ ERP TTN ไม่ได้ — รอบนี้ไม่ได้ส่ง TTN (${e instanceof Error ? e.message : String(e)})`] };
+    return { ops: [], failed: true, notes: [`สร้างรายการของ ERP TTN ไม่ได้ — รอบนี้ไม่ได้ส่ง TTN (${e instanceof Error ? e.message : String(e)})`] };
   }
 }
 
@@ -43,11 +43,10 @@ async function buildTtnOps(changes: Change[], rowOf: (c: Change) => TrPreviewRow
  * merged = แถวล่าสุดของทุก BL ในรอบนี้ (จับคู่งาน KOLA แล้ว · line ไม่ซ้ำ) · บันทึกไม่ได้ = throw (ยังไม่มีอะไรถูกส่ง)
  *   StaleStatusError = แถวไม่อยู่ในสถานะที่ปุ่มต้องการแล้ว (มีคนกดไปก่อน) — ทั้งรอบถูกย้อน
  * opts.reason = เหตุผลขอยกเลิก (เก็บที่แถว + ติดไปกับรายการ "ลด" ของทั้งสองปลายทาง)
- * opts.carry / undoCarry = ประวัติตู้ตกค้างที่บันทึกพร้อมรอบ (recordChanges)
  * ส่งไม่ถึงปลายทางไม่ throw — รอบถูกบันทึกแล้ว ระบบส่งใหม่ให้เอง (hub-sync.ts) + แจ้ง Web push ว่าส่งไม่ถึง
  */
 export async function sendRound(changes: Change[], merged: TrPreviewRow[], by: string,
-  opts: { reason?: string; carry?: CarryRecord[]; undoCarry?: string[] } = {}): Promise<RoundSent> {
+  opts: { reason?: string } = {}): Promise<RoundSent> {
   if (!changes.length) return { batchId: '', status: null, notes: [] };
   const rowOf = rowFinder(merged);
   const ttn = await buildTtnOps(changes, rowOf);
