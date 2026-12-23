@@ -19,7 +19,7 @@ loadEnv();
 const STEPS: Array<{ dir: string; cats: string[]; how: string }> = [
   { dir: '1 AN-BL', cats: ['ARRIVAL_NOTICE', 'BL'], how: 'Arrival notice upload (ทีละใบ / หลายใบพร้อมกัน) → ระบบอ่าน BL เรือ ETA ตู้' },
   { dir: '2 Cargo Invoice (ผู้ขาย)', cats: ['INVOICE_GOODS', 'SURRENDER'], how: 'Upload cargo Invoice + Surrender · และใช้ไฟล์เดียวกันที่ Create Cargo Invoice' },
-  { dir: '3 DO', cats: ['INVOICE_DO', 'DO_SLIP', 'DO_SLIP_DEPOSIT', 'DO_SLIP_DEM', 'DO_SLIP_DET', 'DO_SLIP_LATE', 'DO_INV_DEPOSIT', 'DO_INV_DEM', 'DO_INV_DET', 'DO_INV_LATE', 'DO_OTHER', 'DO_LETTER_SIGNED', 'DO_LETTER_UPLOADED'], how: 'แลก DO: Invoice DO (กรอกยอด) · Slip ค่า DO · จดหมายแลกที่ประทับตรา' },
+  { dir: '3 DO', cats: ['INVOICE_DO', 'DO_SLIP', 'DO_SLIP_DEPOSIT', 'DO_SLIP_DEM', 'DO_SLIP_DET', 'DO_SLIP_LATE', 'DO_INV_DEPOSIT', 'DO_INV_DEM', 'DO_INV_DET', 'DO_INV_LATE', 'DO_WHT', 'DO_OTHER', 'DO_LETTER_SIGNED', 'DO_LETTER_UPLOADED'], how: 'แลก DO: Invoice DO (กรอกยอด) · Slip ค่า DO · จดหมายแลกที่ประทับตรา' },
   { dir: '4 ใบขน + E-Office', cats: ['CUSTOMS_ENTRY_DOC', 'EOFFICE_SIGNED'], how: 'ใบขนสินค้า (ได้จาก NETBAY) · ชุดปล่อย E-Office ที่เซ็นแล้ว (อัปโหลดก่อนส่ง Partner)' },
 ];
 /** ไฟล์ที่ระบบสร้าง — เก็บไว้เทียบผล */

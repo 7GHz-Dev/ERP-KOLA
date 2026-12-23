@@ -23,12 +23,13 @@ export const DO_SLIP_TYPES: DoAttachType[] = [
   { category: 'DO_SLIP_LATE', label: 'ค่าแลก DO ล่าช้า' },
 ];
 
-/** หัวข้อเอกสารอื่น ๆ — Invoice ของค่าแต่ละตัว และช่องอื่น ๆ ไว้รับที่ไม่เข้าหัวข้อไหน */
+/** หัวข้อเอกสารอื่น ๆ — Invoice ของค่าแต่ละตัว ใบหักภาษี ณ ที่จ่าย และช่องอื่น ๆ ไว้รับที่ไม่เข้าหัวข้อไหน */
 export const DO_DOC_TYPES: DoAttachType[] = [
   { category: 'DO_INV_DEPOSIT', label: 'Invoice มัดจำตู้' },
   { category: 'DO_INV_DEM', label: 'Invoice DEM' },
   { category: 'DO_INV_DET', label: 'Invoice DET' },
   { category: 'DO_INV_LATE', label: 'Invoice DO ล่าช้า' },
+  { category: 'DO_WHT', label: 'ใบหักภาษี ณ ที่จ่าย' },
   { category: 'DO_OTHER', label: 'เอกสารอื่น ๆ' },
 ];
 

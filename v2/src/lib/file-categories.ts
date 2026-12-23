@@ -36,6 +36,7 @@ export const FILE_LABELS: Record<string, string> = {
   DO_INV_DEM: 'Invoice DEM',
   DO_INV_DET: 'Invoice DET',
   DO_INV_LATE: 'Invoice DO ล่าช้า',
+  DO_WHT: 'ใบหักภาษี ณ ที่จ่าย (แลก DO)',
   DO_OTHER: 'เอกสารแลก DO อื่น ๆ',
   DO_CHARGE_INV: 'Invoice ค่าใช้จ่ายแลก DO',
   DO_CHARGE_SLIP: 'Slip ค่าใช้จ่ายแลก DO',
@@ -56,6 +57,6 @@ export const FILE_ORDER = [
   'DRAFT_ENTRY', 'CUSTOMS_ENTRY_DOC', 'EOFFICE', 'EOFFICE_REQUEST', 'EOFFICE_MERGED', 'EOFFICE_SIGNED',
   'DO_LETTER', 'DO_LETTER_SIGNED', 'DO_LETTER_UPLOADED',
   'DO_SLIP', 'DO_SLIP_DEPOSIT', 'DO_SLIP_DEM', 'DO_SLIP_DET', 'DO_SLIP_LATE',
-  'DO_INV_DEPOSIT', 'DO_INV_DEM', 'DO_INV_DET', 'DO_INV_LATE', 'DO_OTHER', 'DO_CHARGE_INV', 'DO_CHARGE_SLIP',
+  'DO_INV_DEPOSIT', 'DO_INV_DEM', 'DO_INV_DET', 'DO_INV_LATE', 'DO_WHT', 'DO_OTHER', 'DO_CHARGE_INV', 'DO_CHARGE_SLIP',
   'DO_MERGED', 'DO_REQUEST_PROOF', 'WEB_PROOF', 'DO_BATCH_MERGED', 'OTHER',
 ];
