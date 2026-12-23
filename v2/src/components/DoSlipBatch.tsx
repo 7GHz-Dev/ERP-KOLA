@@ -4,6 +4,7 @@ import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { attachDoSlip } from '@/lib/actions/files';
 import { SearchSelect } from '@/components/SearchSelect';
+import { CopyTxn } from '@/components/SlipTxn';
 import type { SlipChoice } from '@/lib/do-slip-match';
 import { DO_SLIP_TYPES } from '@/lib/do-attachments';
 
@@ -26,6 +27,8 @@ type Row = {
   status: 'reading' | 'ok' | 'error';
   message: string;
   memo: string;
+  /** Transaction No. ที่อ่านได้ — แนบไปกับไฟล์ จะได้ไม่ต้องอ่านซ้ำ */
+  txn: string;
   /** งานที่จะแนบรูปนี้ — สลิปใบเดียวจ่ายหลาย BL ได้ */
   jobIds: string[];
   /** หัวข้อของสลิป — ค่า DO เป็นค่าตั้งต้น เปลี่ยนเป็นมัดจำตู้ · DEM · DET · ล่าช้าได้ */
@@ -40,6 +43,7 @@ type ReadResult = {
   ok: boolean;
   detail?: string;
   memo?: string;
+  txn?: string;
   jobIds?: string[];
   from?: 'memo' | 'text' | null;
 };
@@ -97,7 +101,7 @@ export function DoSlipBatch({ choices }: { choices: SlipChoice[] }) {
       thumbs.current.push(thumb);
       return {
         key: `${Date.now()}-${n}-${file.name}`, file, thumb, status: 'reading',
-        message: 'รอคิวอ่าน…', memo: '', jobIds: [], auto: false, category: 'DO_SLIP',
+        message: 'รอคิวอ่าน…', memo: '', txn: '', jobIds: [], auto: false, category: 'DO_SLIP',
       };
     });
     // เลือกเพิ่มได้หลายรอบ รูปที่เลือกรอบก่อนยังอยู่
@@ -122,6 +126,7 @@ export function DoSlipBatch({ choices }: { choices: SlipChoice[] }) {
           file,
           status: 'ok',
           memo: out.memo ?? '',
+          txn: out.txn ?? '',
           jobIds,
           auto: jobIds.length > 0,
           message: !out.ok ? `${out.detail ?? 'อ่านไม่สำเร็จ'} — เลือกงานเอง`
@@ -154,6 +159,7 @@ export function DoSlipBatch({ choices }: { choices: SlipChoice[] }) {
         fd.set('jobId', jobId);
         fd.set('category', row.category);
         fd.set('file', row.file);
+        if (row.txn) fd.set('slipTxn', row.txn);
         const res = await attachDoSlip(fd).catch(() => ({ ok: false, detail: 'เชื่อมต่อไม่ได้' }));
         if (!res.ok) errors.push(`${byId.get(jobId)?.blNo ?? jobId}: ${res.detail ?? ''}`);
       }
@@ -191,6 +197,7 @@ export function DoSlipBatch({ choices }: { choices: SlipChoice[] }) {
             <div className="slip-card-body">
               <small>{n + 1}. {r.file.name}</small>
               {r.memo ? <p className="slip-card-memo">บันทึกช่วยจำ: <b>{r.memo}</b></p> : null}
+              {r.txn ? <CopyTxn txn={r.txn} /> : null}
 
               {r.jobIds.map((id) => {
                 const c = byId.get(id);

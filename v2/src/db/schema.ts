@@ -321,6 +321,8 @@ export const files = pgTable('files', {
   note: text('note'),
   /** Invoice / Slip ของหัวข้อค่าใช้จ่ายแลก DO (do_charges) — หมวด DO_CHARGE_INV · DO_CHARGE_SLIP */
   doChargeId: text('do_charge_id'),
+  /** Transaction No. ที่อ่านจาก Slip โอนเงิน — null = ยังไม่เคยอ่าน · '' = อ่านแล้วไม่พบเลข */
+  slipTxn: text('slip_txn'),
   changeReason: text('change_reason'),
   isCurrent: boolean('is_current').default(true).notNull(),
   isAcknowledged: boolean('is_acknowledged').default(true).notNull(),

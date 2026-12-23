@@ -16,6 +16,8 @@ export async function storeJobFileVersion(input: {
   userId: string; note?: string; changeReason?: string; multi?: boolean; isAcknowledged?: boolean;
   /** Invoice / Slip ของหัวข้อค่าใช้จ่ายแลก DO */
   doChargeId?: string | null;
+  /** Transaction No. ของ Slip ที่รู้แล้วตั้งแต่ตอนอัป — ไม่ส่ง = ให้หน้าเว็บสั่งอ่านทีหลัง */
+  slipTxn?: string | null;
 }) {
   const [current] = input.multi ? [] : await db
     .select()
@@ -38,6 +40,7 @@ export async function storeJobFileVersion(input: {
     sizeBytes: input.bytes.length,
     note: input.note ?? '',
     doChargeId: input.doChargeId ?? null,
+    slipTxn: input.slipTxn || null,
     changeReason: current ? input.changeReason ?? '' : '',
     isCurrent: true,
     isAcknowledged: input.isAcknowledged ?? true,

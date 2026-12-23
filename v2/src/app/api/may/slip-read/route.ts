@@ -1,6 +1,7 @@
 import { currentUser, roleAllows } from '@/lib/auth';
 import { driveOcrConfigured, driveOcrText } from '@/lib/drive-ocr';
 import { matchSlip } from '@/lib/do-slip-match';
+import { findTxn, txnFromFileName } from '@/lib/slip-parse';
 import { loadSlipChoices } from '@/lib/queries/do-files';
 
 export const dynamic = 'force-dynamic';
@@ -47,7 +48,7 @@ export async function POST(request: Request) {
       driveOcrText(`data:${mime};base64,${bytes.toString('base64')}`),
       loadSlipChoices(),
     ]);
-    return Response.json({ ok: true, ...matchSlip(text, choices) });
+    return Response.json({ ok: true, ...matchSlip(text, choices), txn: txnFromFileName(file.name) || findTxn(text) });
   } catch (error) {
     return Response.json(
       { ok: false, detail: error instanceof Error ? error.message : 'อ่าน Slip ไม่สำเร็จ' },

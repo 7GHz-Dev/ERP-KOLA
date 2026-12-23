@@ -7,6 +7,7 @@ import {
 } from '@/lib/do-letter';
 import { amountText, depositTotal, slashDate } from '@/lib/do-letter-evergreen';
 import { notPartnerRelease, sentToPartner } from '@/lib/queries/jobs';
+import { knownTxn } from '@/lib/slip-parse';
 import type { SlipChoice } from '@/lib/do-slip-match';
 import {
   compareDoAttach, DO_DOC_CATEGORIES, DO_SLIP_CATEGORIES, type DoAttachment,
@@ -42,7 +43,7 @@ export async function doAttachmentsFor(jobIds: string[]) {
     .select({
       id: files.id, jobId: files.jobId, category: files.category,
       fileName: files.fileName, mimeType: files.mimeType, note: files.note,
-      uploadedAt: files.uploadedAt,
+      uploadedAt: files.uploadedAt, slipTxn: files.slipTxn,
     })
     .from(files)
     .where(and(
@@ -53,7 +54,9 @@ export async function doAttachmentsFor(jobIds: string[]) {
   rows.sort(compareDoAttach);
   for (const r of rows) {
     const entry = map.get(r.jobId) ?? { slips: [], docs: [] };
-    const file = { id: r.id, category: r.category, fileName: r.fileName, mimeType: r.mimeType, note: r.note };
+    const file = {
+      id: r.id, category: r.category, fileName: r.fileName, mimeType: r.mimeType, note: r.note, slipTxn: knownTxn(r),
+    };
     (DO_SLIP_CATEGORIES.includes(r.category) ? entry.slips : entry.docs).push(file);
     map.set(r.jobId, entry);
   }

@@ -9,6 +9,7 @@ import { requireJobActor } from '@/lib/job-actor';
 import { storeJobFileVersion } from '@/lib/job-files';
 import { storeInvoicePdf } from '@/lib/eoffice-bundle';
 import { DO_CHARGE_CATEGORIES, DO_DOC_CATEGORIES, DO_SLIP_CATEGORIES, isDoMultiCategory } from '@/lib/do-attachments';
+import { cleanTxn, txnFromFileName } from '@/lib/slip-parse';
 import { logActivity, newId, recordStatus, required, runAction, text } from './common';
 
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -102,6 +103,9 @@ async function uploadJobFileImpl(formData: FormData) {
   const { id, version, current } = await storeJobFileVersion({
     jobId, category, bytes, fileName: blob.name, mimeType: blob.type,
     userId: user.id, note: doChargeId ? chargeNote : text(formData.get('note'), 500), changeReason, multi, doChargeId,
+    // เลขรายการจากชื่อไฟล์ หรือที่อ่านไว้แล้วตอนจับคู่ — ไม่มีก็เว้นไว้ หน้าเว็บจะสั่งอ่านเองหลังอัป (ไม่ให้การอัปรอ OCR)
+    slipTxn: DO_SLIP_CATEGORIES.includes(category)
+      ? txnFromFileName(blob.name) || cleanTxn(formData.get('slipTxn')) : null,
     // เปลี่ยน Invoice สินค้าไม่ต้องให้ใครกดรับทราบ / ไม่ทำแถวสีแดงแล้ว (ทีมขอ)
   });
 

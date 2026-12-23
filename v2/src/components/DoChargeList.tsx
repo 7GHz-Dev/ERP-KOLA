@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { startTransition, useRef, useState } from 'react';
+import { Fragment, startTransition, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { claimExtraDoCharges, deleteDoCharge, saveDoCharge } from '@/lib/actions/do-charges';
 import { removeDoAttachment } from '@/lib/actions/files';
@@ -12,6 +12,7 @@ import {
 } from '@/lib/do-charges';
 import { DO_CHARGE_INV, DO_CHARGE_SLIP, type DoAttachment } from '@/lib/do-attachments';
 import { formatDateTime } from '@/lib/format';
+import { SlipTxn } from '@/components/SlipTxn';
 
 /**
  * ค่าใช้จ่ายแลก DO ของ BL หนึ่ง — หลายหัวข้อ เลือกจาก dropdown (Master Data > หัวข้อค่าใช้จ่ายแลก DO)
@@ -225,11 +226,14 @@ function ChargeFiles({ jobId, chargeId, category, label, files, onDone }: {
     <div className="do-charge-files">
       <small>{label}</small>
       {files.map((f) => (
-        <span key={f.id} className="do-attach-row">
+        <Fragment key={f.id}>
+        <span className="do-attach-row">
           <Link className="badge approved file-link" href={`/file/${f.id}`} title={f.fileName}>{f.fileName}</Link>
           <button type="button" className="icon-button do-attach-remove" aria-label={`เอา ${f.fileName} ออก`} title="เอาออก"
             disabled={removing === f.id} onClick={() => void remove(f)}>×</button>
         </span>
+        {category === DO_CHARGE_SLIP ? <SlipTxn fileId={f.id} txn={f.slipTxn} /> : null}
+        </Fragment>
       ))}
       <label className={`button tiny${status ? ' disabled' : ''}`}>
         {status || (files.length ? '+ เพิ่ม' : `อัป ${label}`)}

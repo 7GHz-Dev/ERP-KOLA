@@ -103,20 +103,59 @@ function parseDates(text: unknown) {
   return out;
 }
 
+// ป้ายกำกับเลขที่รายการต่างกันไปตามธนาคาร และมักมีจุด/ทวิภาคคั่นก่อนตัวเลข
+const TXN_LABEL = new RegExp(
+  '(?:' + [
+    'เลขที่\\s*รายการ', 'เลขรายการ', 'หมายเลขรายการ', 'เลขที่ธุรกรรม',
+    'รหัสอ้างอิง', 'เลขที่อ้างอิง', 'เลขอ้างอิง', 'หมายเลขอ้างอิง',
+    '\\btransaction\\s*(?:id|no|number)?', '\\breference\\s*(?:no|number)?', '\\bref\\s*(?:no)?'
+  ].join('|') + ')' +
+  '\\s*[:#.\\-]*\\s*([A-Z0-9][A-Z0-9-]{5,59})',
+  'gi'
+);
+
+/** K BIZ — TRTS ตามด้วยตัวเลข 15 หลัก (ปีเดือนวัน + 9 หลัก) OCR อ่าน 0 เป็น O และ 1 เป็น I/l ได้ */
+const KBIZ_TXN = /TRTS[ :]*((?:[0-9OIl|] ?){15})(?![0-9])/i;
+
+/**
+ * เลขที่รายการ (Transaction No.) ในข้อความของสลิป — ไม่พบคืน ''
+ *
+ * เลขนี้ถูกคัดลอกไปใช้ต่อ เลขผิดแย่กว่าไม่มีเลข จึงคืนเฉพาะค่าที่รูปแบบครบ
+ * TRTS ที่หลักขาดถือว่าอ่านไม่ได้ · ค่าอื่นต้องมีตัวเลขจริง ("Transaction Successful" ไม่ใช่เลข)
+ */
+export function findTxn(text: unknown): string {
+  const source = String(text || '');
+  const kbiz = KBIZ_TXN.exec(source);
+  // หา TRTS ทั้งใบ ไม่อิงป้าย เพราะ OCR แยกป้ายกับค่าไปคนละบรรทัดได้
+  if (kbiz) return `TRTS${kbiz[1].replace(/ /g, '').replace(/O/gi, '0').replace(/[Il|]/gi, '1')}`;
+  for (const m of source.matchAll(TXN_LABEL)) {
+    if (/^TRTS/i.test(m[1]) || m[1].replace(/\D/g, '').length < 4) continue;
+    return m[1];
+  }
+  return '';
+}
+
+/** K BIZ ตั้งชื่อไฟล์สลิปเป็นเลขรายการ เช่น e-slip-trts261105099750194.jpg — ตรงกว่าอ่านจากรูป */
+export function txnFromFileName(fileName: string): string {
+  const m = /trts(\d{15})(?!\d)/i.exec(fileName);
+  return m ? `TRTS${m[1]}` : '';
+}
+
+/** เลขที่จะแสดงของสลิปหนึ่งใบ — ที่บันทึกไว้ แล้วชื่อไฟล์ (สลิปเก่าไม่ต้องรออ่าน) · null = ยังไม่เคยอ่าน */
+export function knownTxn(file: { slipTxn: string | null; fileName: string }): string | null {
+  return file.slipTxn || txnFromFileName(file.fileName) || file.slipTxn;
+}
+
+/** เลขที่หน้าเว็บส่งกลับมาพร้อมไฟล์ (อ่านไว้ตั้งแต่ตอนจับคู่) — รับเฉพาะรูปแบบเลขรายการ */
+export function cleanTxn(value: unknown): string {
+  const txn = String(value ?? '').trim();
+  return /^[A-Z0-9][A-Z0-9-]{5,59}$/i.test(txn) ? txn : '';
+}
+
 export function parseText(text: unknown) {
   const source = String(text || '');
   const amounts = parseAmounts(source);
   const dates = parseDates(source);
-  // ป้ายกำกับเลขที่รายการต่างกันไปตามธนาคาร และมักมีจุด/ทวิภาคคั่นก่อนตัวเลข
-  const txnMatch = new RegExp(
-    '(?:' + [
-      'เลขที่รายการ', 'เลขรายการ', 'หมายเลขรายการ', 'เลขที่ธุรกรรม',
-      'รหัสอ้างอิง', 'เลขที่อ้างอิง', 'เลขอ้างอิง', 'หมายเลขอ้างอิง',
-      'transaction\\s*(?:id|no)?', 'reference\\s*(?:no|number)?', 'ref\\s*(?:no)?'
-    ].join('|') + ')' +
-    '\\s*[:#.\\-]*\\s*([A-Z0-9][A-Z0-9-]{5,59})',
-    'i'
-  ).exec(source);
   const bank = BANKS.find(([pattern]) => pattern.test(source))?.[1] || '';
-  return { amounts, dates, amount: amounts[0] || 0, date: dates[0] || '', txn: txnMatch?.[1] || '', bank };
+  return { amounts, dates, amount: amounts[0] || 0, date: dates[0] || '', txn: findTxn(source), bank };
 }

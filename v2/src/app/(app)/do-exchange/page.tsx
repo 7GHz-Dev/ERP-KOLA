@@ -11,6 +11,7 @@ import { doQueueArrivalDates, listJobs, QUEUE } from '@/lib/queries/jobs';
 import { QueueFilter } from '@/components/VesselFilter';
 import { DoBundleSelection, DoBundleCheckbox } from '@/components/DoBundleSelection';
 import { DoCompleteSelection, DoCompleteCheckbox } from '@/components/DoCompleteSelection';
+import { CopyText } from '@/components/CopyText';
 import { DoAttachments } from '@/components/DoAttachments';
 import { doAttachmentsFor } from '@/lib/queries/do-files';
 import { WebSendButton } from '@/components/WebSendButton';
@@ -26,6 +27,15 @@ const TABS = [
   // สายเรืออนุมัติแล้ว — Transport Request → SHIPME และ ✓ DO ของ SHIPME ดูจากแถบนี้
   { key: 'complete', label: 'DO Complete' },
 ];
+/** ข้อความแจ้งสายเรือให้ออกใบเสร็จในนาม KOLA — ANN คัดลอกไปวางในอีเมล / แชตตอนแลก DO */
+const RECEIPT_TEXT = [
+  'ออกใบเสร็จตามนี้นะคะ',
+  '',
+  'KOLA SHIPPING CO.,LTD',
+  '567 MOO 7, THASAILUAT , MAE SOT, TAK,',
+  'THAILAND 63110  BRANCH NAME : HEAD OFFICE',
+  'Tax ID 0635561000980',
+].join('\n');
 const SEARCH_KEYS = ['blNo', 'consignee', 'refNo', 'arrivedOn'];
 
 export default async function DoExchangePage({
@@ -254,6 +264,7 @@ export default async function DoExchangePage({
         groupLabel="วัน"
         emptyNote={complete ? 'ยังไม่มีงาน DO Complete' : sent ? 'ยังไม่มีงานที่ส่งแลก DO แล้ว' : 'ไม่มีงานค้างรอแลก DO'}
       />
+      <CopyText text={RECEIPT_TEXT} />
       {sent ? (
         <DoCompleteSelection key={`${tab}:${JSON.stringify(search)}`} ids={rows.map(row => row.id)} mode={complete ? 'undo' : 'approve'}>
           {table}

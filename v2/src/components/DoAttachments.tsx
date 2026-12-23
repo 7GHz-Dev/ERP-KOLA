@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { startTransition, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { PopoverHead } from '@/components/Interactions';
+import { SlipTxn } from '@/components/SlipTxn';
 import { removeDoAttachment } from '@/lib/actions/files';
 import {
   DO_DOC_TYPES, DO_SLIP_TYPES, doAttachLabel, type DoAttachKind, type DoAttachment,
@@ -73,6 +74,7 @@ export function DoAttachments({
                   </button>
                 ) : null}
               </span>
+              {kind === 'slip' ? <SlipTxn fileId={f.id} txn={f.slipTxn} /> : null}
             </li>
           ))}
         </ul>

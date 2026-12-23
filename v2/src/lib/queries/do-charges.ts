@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { db } from '@/db';
 import { doCharges, files, masterRecords } from '@/db/schema';
 import { DO_CHARGE_MASTER, type DoCharge, type DoChargeTopic } from '@/lib/do-charges';
+import { knownTxn } from '@/lib/slip-parse';
 import type { DoAttachment } from '@/lib/do-attachments';
 
 /** หัวข้อใน dropdown — ที่เปิดใช้อยู่ เรียงตามที่เพิ่มไว้ใน Master Data (หัวข้อใหม่ต่อท้าย) */
@@ -25,7 +26,7 @@ export async function chargesFor(jobIds: string[]): Promise<Map<string, DoCharge
   if (!rows.length) return map;
   const attached = await db.select({
     id: files.id, chargeId: files.doChargeId, category: files.category,
-    fileName: files.fileName, mimeType: files.mimeType, note: files.note,
+    fileName: files.fileName, mimeType: files.mimeType, note: files.note, slipTxn: files.slipTxn,
   }).from(files).where(and(
     inArray(files.doChargeId, rows.map((r) => r.id)),
     isNotNull(files.doChargeId),
@@ -33,7 +34,7 @@ export async function chargesFor(jobIds: string[]): Promise<Map<string, DoCharge
   )).orderBy(asc(files.uploadedAt));
   const filesOf = (id: string, category: string): DoAttachment[] => attached
     .filter((f) => f.chargeId === id && f.category === category)
-    .map(({ id: fid, category: c, fileName, mimeType, note }) => ({ id: fid, category: c, fileName, mimeType, note }));
+    .map(({ id: fid, category: c, fileName, mimeType, note, slipTxn }) => ({ id: fid, category: c, fileName, mimeType, note, slipTxn: knownTxn({ slipTxn, fileName }) }));
   for (const r of rows) {
     const list = map.get(r.jobId) ?? [];
     list.push({

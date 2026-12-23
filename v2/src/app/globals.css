@@ -2088,6 +2088,16 @@ label.mini:has(.search-select) { overflow: visible; }
 .do-attach-row .file-link { min-width: 0; }
 .do-attach-remove { flex: none; width: 22px; height: 22px; font-size: 14px; }
 .do-attach-error { white-space: pre-line; }
+/* ข้อความสำเร็จรูปไว้คัดลอก เหนือตาราง */
+.copy-text { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; width: fit-content; max-width: 100%; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.copy-text pre { margin: 0; font: inherit; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Transaction No. ของสลิป — เลขต้องเห็นครบทุกตัว ตัดบรรทัดได้แต่ห้ามตัดเป็น … */
+.slip-txn { display: block; margin-top: 3px; }
+.slip-txn > small { display: block; font-size: 10px; font-weight: 700; color: var(--muted); }
+.slip-txn.muted { font-size: 11px; font-weight: 400; color: var(--muted); }
+.slip-txn.muted .link-button { margin-left: 6px; font-size: 11px; }
+.slip-txn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.slip-txn-row code { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 
 /*
  * หน้าแก้ไข JOB ของ ADMIN — แบ่งกลุ่มตามหน้าสรุปงาน

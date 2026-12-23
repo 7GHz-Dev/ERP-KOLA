@@ -84,4 +84,6 @@ export type DoAttachment = {
   fileName: string;
   mimeType: string | null;
   note: string | null;
+  /** Transaction No. ของ Slip — null = ยังไม่เคยอ่าน · '' = อ่านแล้วไม่พบเลข */
+  slipTxn?: string | null;
 };

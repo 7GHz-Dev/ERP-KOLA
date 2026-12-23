@@ -11,6 +11,7 @@
  */
 import { useState } from 'react';
 import { SlipReadButton } from '@/components/SlipReadButton';
+import { SlipTxn } from '@/components/SlipTxn';
 import { doAttachLabel, type DoAttachment } from '@/lib/do-attachments';
 
 export type PreviewFile = { id: string; fileName: string; mimeType: string | null };
@@ -72,7 +73,8 @@ export function SlipCheckPanel({
           ))}
         </div>
       ) : null}
-      {/* อ่านได้เฉพาะสลิปที่เป็นรูป — PDF ให้ดูเทียบเอง · key ทำให้ผลอ่านของใบก่อนไม่ค้างตอนสลับใบ */}
+      {slip ? <SlipTxn key={`txn-${slip.id}`} fileId={slip.id} txn={slip.slipTxn} /> : null}
+      {/* อ่านยอดได้เฉพาะสลิปที่เป็นรูป — PDF ให้ดูเทียบเอง · key ทำให้ผลอ่านของใบก่อนไม่ค้างตอนสลับใบ */}
       {slip && (slip.mimeType ?? '').startsWith('image/') ? (
         <SlipReadButton key={slip.id} jobId={jobId} fileId={slip.id} />
       ) : null}
