@@ -41,6 +41,8 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
 |---|---|---|
 | `kolaRoundPush` | `roundId` (batchId), `sentAt`, `sentBy`, `ops[]` (`action` add\|edit\|move\|remove, `bl`, `prevBl?`, `source`, `transportDate`, `fromDate`, `fields`, `customer`, `boxes`, `row?` แบบเดียวกับแถวของ kolaTransportPush) | `{ok, status}` (`pending` = รอรับทราบ · `acked`) · ส่งซ้ำ id เดิมได้ |
 | `kolaRoundStatus` | `ids[]` | `{ok, rounds[]}` (`id, status, ackedAt, ackedBy, summary`) |
+| `kolaCarryEvents` | — | `{ok, events[]}` ตู้ตกค้าง / ยกเลิกตกค้างที่ KOLA ยังไม่เคยรายงานกลับ (`id, kind, refId, bl, fromDate, toDate, reason, by, at, boxes, carry`) |
+| `kolaCarryStatus` | `items[]` (`id, kola, ttn` — `{state, by, at, detail}`) | `{ok, saved}` |
 | `kolaTransportPush` (ใช้เฉพาะ "ตรวจกับ SHIPME" `commit: false`) | `source` (MAESOT FREEZONE \| TRANSIT), `rows[]` (`line, transportDate, customer, quantity, bl, containers` (คั่นด้วย `,`), `vessel` (SHIPLINE), `vesselName`, `port`), `commit`, `sentBy` | `{ok, preview[], summary, committed}` (เหมือนปุ่ม "📥 รับ Transport Request" ของ SHIPME) |
 | `kolaDocUploadUrl` | `bl, kind (DECL\|EOFFICE), fileName (.pdf), size (≤ 20MB)` | `{ok, storageKey, signedUrl}` |
 | `kolaDocRegister` | `storageKey, bl, kind, fileName, size, kolaJobId, declarationNo, sentBy` | `{ok, id}` |
@@ -72,11 +74,13 @@ SHIPME แพลนงาน / งานปล่อย ── GET /api/shipme/d
   - ปุ่ม `คัดลอกตาราง` / `คัดลอกตารางพร้อมหัว` (16 คอลัมน์) **เอาออกแล้ว** (ผู้ใช้กำหนด 13 ธ.ค. 69) — ฟังก์ชัน `hubTsv` / `hubHtml` ยังอยู่ใน `hub-copy.ts`
 - **สีแถว** (13 ธ.ค. 69): Waiting = **เหลือง** · Request Cancellation = **แดง** · Confirmed = ขาว — เลิกไฮไลต์ "แถวที่อัปเดตล่าสุดของวัน" แล้ว · ช่องที่มีแก้ไขรอคอนเฟิร์มยังเป็นสีส้ม
 - **สิทธิ์:** ดู / คัดลอก / เปิดการแจ้งเตือน = ทุกคนที่มีลิงก์ (ไม่ต้องล็อกอิน) · ปุ่ม Confirm / ลบ / ขอยกเลิก = เฉพาะ Head Officer ของ KOLA (NAMKANG · ADMIN) ที่ล็อกอิน — ตรวจ session กับฐานข้อมูลทุกครั้งที่กด (`requireActiveSession`) · ลิงก์ "เข้าสู่ระบบ KOLA เพื่อ Confirm" พากลับมาหน้ากลางหลังล็อกอิน (`/login?next=` รับเฉพาะทาง `/tr/plan/<key>`)
-- **ตู้ตกค้าง (23 ธ.ค. 69):** ลากไม่ทันวันแพลน → ติ๊ก BL ที่ Confirmed และถึงวันลากแล้ว กด `🟠 ตกค้าง` เลือกวันใหม่ (ตั้งต้นวันถัดไป ข้ามวันอาทิตย์) + เหตุผล = ย้าย**ทั้ง BL** 1 รอบการส่ง (การแก้ไขที่รอคอนเฟิร์มไปพร้อมกัน)
-  - วันใหม่: แถวส้มบนสุด "ตกค้างจาก 23/12 · รถไม่พอ" (ค้างซ้ำ = "ครั้งที่ 2 · ตั้งแต่ …") นับยอดและคัดลอกตามปกติ · กด `ยกเลิกตกค้าง` ที่แถวได้ตราบที่ยังอยู่วันนั้น · วันเดิม: แถวเทา ไม่นับยอด ไม่คัดลอก (ค่าตอนที่ค้าง)
-  - ชีตยังอยู่วันเดิมที่ค้าง = ใช้วันของหน้ากลาง ไม่ขึ้นเป็นการแก้ไข / ไม่อยู่ในชีตแล้ว · ชีตไปวันอื่น = เลื่อนวันตามปกติ (`hub.holdCarry` · `sent.goneRows`)
-  - ปลายทาง: รายการ `move` มี `carry { count, first, from, reason }` (count 0 = ยกเลิกตกค้าง) — SHIPME เก็บเป็นเหตุผลการเลื่อนวันในแพลนงาน · TTN ย้ายวันได้แม้ยืนยันแพลนวันเดิมแล้ว เอาคนขับออก ตู้ที่รับไปแล้วไม่ย้าย (หน้ากลางขึ้นเตือนที่ BL)
-  - ประวัติ = ตาราง `plan_carryovers` (`npm run migrate:plan-carryover`) เขียนใน transaction เดียวกับรอบการส่ง · กติกา: `src/lib/transport-request/carry.ts` + `hub.carryChanges` / `undoCarryChanges`
+- **ตู้ตกค้าง (23 ธ.ค. 69) — กดที่ ERP SHIPME ที่เดียว:** แพลนงาน SHIPME → ปุ่ม `🟠 ตกค้าง` ที่แถว BL (วันใหม่ + เหตุผล · ทั้ง BL) แพลน SHIPME ย้ายทันที แล้วสะกิด `/api/tr/poke`
+  - KOLA ดึง `kolaCarryEvents` ทุกครั้งที่ตามรอบ (`shipme-carry-store.pullCarries` · ตาราง `shipme_carries` คีย์ = id ของ SHIPME จึงไม่ซ้ำ) → เกิดรอบส่งต่อ ERP TTN ทันทีโดยไม่รอ KOLA + Web push
+  - หน้ากลางขึ้นแถบ "SHIPME แจ้งตกค้าง" ให้ Head Officer กด `รับทราบและปรับแพลน` → วันของแถวย้าย การแก้ไขที่รอคอนเฟิร์มยังรออยู่ · ก่อนรับทราบ BL นั้น Confirm / ขอยกเลิกไม่ได้ (รอบที่ใช้วันเก่าจะพา TTN ย้อนกลับ)
+  - รายงานกลับด้วย `kolaCarryStatus` ว่า KOLA / TTN รับทราบแล้ว · BL ที่ไม่ได้ Confirmed ในหน้ากลาง = ไม่ส่ง TTN และรายงานว่าไม่มี
+  - วันใหม่: แถวส้มบนสุด "ตกค้างจาก 23/12 · เหตุผล" · วันเดิม: แถวเทาทึบ "ตกค้าง → ลากอีกที 24/12 · เหตุผล" ไม่นับยอด ไม่คัดลอก · ยกเลิกตกค้างก็กดที่ SHIPME
+  - ชีตยังเป็นวันเดิม ดึงซ้ำ = ใช้วันของหน้ากลาง ไม่พา BL ย้อนกลับ
+  - รายการของ TTN: `move` + `carry { count, first, from, reason, log[{from,to,reason}] }` (count 0 = ไม่ตกค้างแล้ว · log = แถวทึบของวันเดิมใน Transport plan) — TTN ย้ายวันได้แม้ยืนยันแพลนวันเดิมแล้ว เอาคนขับออก ตู้ที่รับไปแล้วไม่ย้าย
 - **กดซ้อนกัน:** สองคนกด Confirm / ขอยกเลิก BL เดียวกันพร้อมกัน = คนที่สองได้ "สถานะเปลี่ยนไปแล้ว — รีเฟรชแล้วลองใหม่" เกิดรอบเดียว (`recordChanges` ตรวจสถานะตอนเขียน)
 - **ปลายทางได้อะไร:** SHIPME = ช่องเดิมที่แพลนงานของ SHIPME ใช้ · TTN = ทุกอย่างยกเว้นสถานะ DO / E-OFFICE (เพิ่ม ชนิดสินค้า · PORT OF DISCHARGE · ปลายทาง) — งานที่ TTN ยังเป็นงานทดสอบ `KTEST-`
 - **Web push:** ปุ่ม `🔔 เปิดการแจ้งเตือน` ที่หัวหน้า (ต่อเครื่อง / ต่อเบราว์เซอร์ · ทุกคนได้ทุกอัปเดต) — แจ้งเมื่อ มี BL เข้า / แก้ / ลบ · Confirm · ขอยกเลิก · ปลายทางรับทราบ · ส่งไม่ถึงปลายทาง · กดแจ้งเตือน = เปิดหน้ากลางที่วันนั้น
