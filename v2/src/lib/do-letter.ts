@@ -20,7 +20,7 @@ export const SHIPPING_LINES = [
   'CNC', 'WAN HAI', 'MAERSK', 'ONE', 'NEX', 'TOKO LINE', 'NAMSUNG', 'OOCL',
   'RCL', 'CEVA', 'KOLA YANG MING', 'ALPINE', 'ENTERPRISE', 'PILOT',
   'M+R FORWARDING', 'TOLL GLOBAL', 'K LINE', 'KMTC', 'COSCO', 'SINOKOR',
-  'FUJITRANS', 'SEALS', 'EASTERN', 'JJ', 'CU LINES', 'KNOT GLOBAL', 'EVERGREEN',
+  'FUJITRANS', 'SEALS', 'EASTERN', 'JJ', 'CU LINES', 'KNOT GLOBAL', 'EVERGREEN', 'DSV',
 ] as const;
 
 /**
@@ -73,6 +73,7 @@ export const SHIPPING_LINE_COMPANIES: Record<string, string> = {
   'CU LINES': 'CU LINES (THAILAND) CO., LTD.',
   'KNOT GLOBAL': 'Knot Global Holdings Co.,Ltd.',
   'EVERGREEN': 'EVERGREEN SHIPPING AGENCY (THAILAND) CO.,LTD.',
+  'DSV': 'DSV AIR & SEA LTD.',
 };
 
 export type FormField = {
@@ -451,6 +452,12 @@ export function letterDate(value: Date | string | null): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
   if (!m) return value;
   return `${Number(m[3])} ${EN_MONTHS[Number(m[2]) - 1]} ${m[1]}`;
+}
+
+/** ชื่อเรือกับเที่ยวเรือบนจดหมาย — คั่นตามแบบฟอร์มของแต่ละสาย */
+export function vesselVoyage(line: string | null, vessel: string | null, voyage: string | null): string | null {
+  const between = line === EVERGREEN ? ' ' : line === 'DSV' ? ' / ' : '  V. ';
+  return [vessel, voyage].filter(Boolean).join(between) || null;
 }
 
 export function lineKey(line: string, field: string) {

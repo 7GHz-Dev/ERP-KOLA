@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as pdfLib from '@cantoo/pdf-lib';
 import {
   DO_LETTER_FIELDS, EVERGREEN_BLOCKS, LETTER_BLOCKS, YANG_MING, YANG_MING_BLOCKS, blocksFor, fieldsFor,
-  matchShippingLine,
+  SHIPPING_LINE_COMPANIES, matchShippingLine, vesselVoyage,
   type DoLetterForm,
 } from '../src/lib/do-letter';
 import { renderDoLetterPdf } from '../src/lib/do-letter-pdf';
@@ -99,6 +99,17 @@ async function main() {
   assert.ok(fieldsFor(YANG_MING).some((f) => f.key === 'co1.signerName'));
   assert.ok(!fieldsFor(YANG_MING).some((f) => f.key === 'eg.depositPerContainer'));
   assert.ok(!fieldsFor('').some((f) => f.key === 'ym.recipientEmail'));
+
+  // ---------- DSV — จดหมายสองใบโครงกลาง ชื่อเรือคั่นด้วย / ตามต้นฉบับ ----------
+  assert.equal(matchShippingLine('DSV'), 'DSV');
+  assert.equal(matchShippingLine('DSV Air & Sea Ltd.'), 'DSV');
+  assert.equal(SHIPPING_LINE_COMPANIES.DSV, 'DSV AIR & SEA LTD.');
+  assert.equal(vesselVoyage('DSV', 'INFINITY', '2650S'), 'INFINITY / 2650S');
+  assert.equal(vesselVoyage('DSV', 'INFINITY', null), 'INFINITY');
+  assert.equal(vesselVoyage('WAN HAI', 'WAN HAI 1', 'S001'), 'WAN HAI 1  V. S001');
+  assert.equal(vesselVoyage('EVERGREEN', 'EVER LUCKY', '0012-084E'), 'EVER LUCKY 0012-084E');
+  assert.equal(vesselVoyage(null, null, null), null);
+  assert.equal(await pages({ ...base, shippingLine: 'DSV' }), 2);
 
   console.log('do-letter-evergreen ok');
 }

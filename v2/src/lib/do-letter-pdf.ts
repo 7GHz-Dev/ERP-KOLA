@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   CUSTOM_NOTES, DETAIL_ROWS, EVERGREEN, LETTER_COMPANIES, YANG_MING, customNoteBlock, customNoteKey,
   labelKey, letterDate, loadDoLetterForm, signBlock, signerBlock, signerTitleBlock, stampBlock,
+  vesselVoyage,
   type CompanyNo, type DoLetterForm,
 } from '@/lib/do-letter';
 import { drawCoordinateGrid } from '@/lib/pdf-grid';
@@ -310,7 +311,7 @@ export async function renderDoLetterPdf(
     blNo: data.blNo,
     origin: data.originName,
     destination: data.portName,
-    vessel: [data.vessel, data.voyage].filter(Boolean).join('  V. ') || null,
+    vessel: vesselVoyage(line, data.vessel, data.voyage),
     eta: letterDate(data.eta ?? null) || null,
   };
 

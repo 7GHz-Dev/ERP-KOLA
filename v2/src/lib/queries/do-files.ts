@@ -3,7 +3,7 @@ import { db } from '@/db';
 import { automationTasks, containers, files, jobs, masterRecords } from '@/db/schema';
 import {
   EG_DEPOSIT_PER_CONTAINER, EVERGREEN, letterDate, lineKey, loadDoLetterForm, matchShippingLine,
-  normalizeDestination,
+  normalizeDestination, vesselVoyage,
 } from '@/lib/do-letter';
 import { amountText, depositTotal, slashDate } from '@/lib/do-letter-evergreen';
 import { notPartnerRelease, sentToPartner } from '@/lib/queries/jobs';
@@ -232,7 +232,7 @@ export async function loadDoLetterText(jobId: string) {
       blNo: job.blNo,
       origin: (job.originPort ?? '').trim().toUpperCase() || null,
       destination: normalizeDestination(port?.name ?? null) || null,
-      vessel: [job.vessel, job.voyage].filter(Boolean).join(evergreen ? ' ' : '  V. ') || null,
+      vessel: vesselVoyage(line, job.vessel, job.voyage),
       eta: (evergreen ? slashDate(job.eta) : letterDate(job.eta ?? null)) || null,
       deposit,
     },
