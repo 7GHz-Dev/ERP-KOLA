@@ -77,7 +77,8 @@ export default async function IntakePage({
   if (otherType) defaults.jobTypeId = options.jobTypes.find((t) => t.code?.toUpperCase() === otherType)?.id ?? defaults.jobTypeId;
   const backTo = otherType
     ? { href: `/other/${otherType === 'MO' ? 'msfz' : 'transit'}`, label: '← กลับไป Other cargo' }
-    : sourceType === 'BL' ? { href: '/waiting-list', label: '← กลับไป Waiting list' } : null;
+    : sourceType === 'BL' ? { href: '/waiting-list', label: '← กลับไป Waiting list' }
+      : { href: '/pending', label: '← กลับไป Pending jobs' };
 
 
   return (
@@ -86,7 +87,7 @@ export default async function IntakePage({
         <h1>{sourceType === 'AN' ? 'Arrival notice upload' : 'BL Waiting Confirm'}</h1>
         <p>
           {HEAD[tab]}
-          {backTo ? <> · <Link href={backTo.href}>{backTo.label}</Link></> : null}
+          {' · '}<Link href={backTo.href}>{backTo.label}</Link>
         </p>
       </div>
 

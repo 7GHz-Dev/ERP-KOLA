@@ -824,6 +824,8 @@ label.mini span { font-size: 12px; }
 .page-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px;
 }
+/* เลือกหน้าที่จะใช้ — แถวละสองหน้า ให้เห็นรายละเอียดในเอกสารตอนเลือก */
+.page-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .page-card {
   display: block; padding: 0; cursor: pointer; text-align: left; overflow: hidden;
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
@@ -1190,7 +1192,7 @@ body.has-preview-pane .slot-table td { width: 72px; }
 
 /*
  * แผงแคบกว่าแผงอ่านอย่างเดียว เพราะต้องแบ่งที่ให้ฟอร์มที่กรอกไปพร้อมกัน
- * ยึดตามสัดส่วนจอ ต่ำสุด 638px พอวางรูปย่อสามใบต่อแถว มากสุด 1042px
+ * ยึดตามสัดส่วนจอ ต่ำสุด 638px พอวางภาพสองหน้าต่อแถว มากสุด 1042px
  * กว้างขึ้นอีก 40% ให้เอกสารตอนกางเต็มแผงอ่านได้เท่าขนาดจริง
  */
 .trim-drawer { width: var(--doc-drawer-w); }
@@ -1692,20 +1694,46 @@ table.data td.col-pick, table.data th.col-pick { width: 34px; min-width: 34px; t
 /* คิวไฟล์ของหน้ารับงาน — อยู่เหนือฟอร์มของใบที่เปิดอยู่ รายการยาวเลื่อนในกรอบ ไม่ดันฟอร์มลงไป */
 /* เผื่อที่ให้แถบ "ระบบทดสอบ" ที่ตรึงบนสุด ไม่งั้นข้อความผลบันทึกถูกบัง */
 .intake, .intake form { scroll-margin-top: 44px; }
-.file-queue { margin: 10px 0 0; padding: 0; list-style: none; max-height: 178px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
-.file-queue li { display: flex; align-items: center; gap: 8px; padding-right: 8px; }
-.file-queue li + li { border-top: 1px solid var(--line); }
-.file-queue li.active { background: var(--blue-soft); }
-.file-queue-open {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px;
-  border: 0; background: none; color: var(--ink); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+.intake-step {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 10px; padding: 8px 10px;
+  border-radius: 8px; background: var(--blue-soft); color: var(--navy);
 }
-.file-queue-open:disabled { cursor: default; color: var(--muted); }
-.file-queue-open > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-queue li.active .file-queue-open > span { font-weight: 700; }
-.file-queue-remove { border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; padding: 6px; cursor: pointer; }
-.file-queue-remove:hover { color: var(--red); }
-.file-queue-count { margin: 10px 0 0; font-size: 12px; font-weight: 600; color: var(--navy); }
+.intake-step b { font-size: 14px; }
+.intake-step small { margin-left: 8px; font-size: 12px; color: var(--muted); }
+.intake-step > span { flex: 1; min-width: 160px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ช่องเลือกไฟล์ซ่อนไว้ในปุ่ม — ยังกดด้วยคีย์บอร์ดได้ จึงไม่ใช้ display: none */
+.intake-add { position: relative; overflow: hidden; }
+.intake-add input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+.intake-add:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
+
+/*
+ * หน้าต่าง popup Arrival notice upload (เปิดจาก Pending jobs) — เกือบเต็มจอ ฟอร์มซ้าย เอกสารขวา
+ * เว้นขอบบนให้แถบ "ระบบทดสอบ" · แผงตัดหน้าของฟอร์มมาอยู่ในหน้าต่างนี้แทนการลอยชิดขอบจอ
+ */
+.intake-popup {
+  --doc-w: 64%;
+  position: absolute; inset: 34px 14px 14px; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 10px; background: var(--surface); box-shadow: 0 18px 60px rgba(15, 35, 49, .4);
+}
+.intake-popup > .drawer-header { min-height: 52px; padding: 8px 14px; }
+.intake-popup > .drawer-header h2 { margin: 0; font-size: 17px; }
+.intake-popup-body { position: relative; flex: 1; min-height: 0; display: flex; }
+/* ห้ามใส่ position ที่กล่องเลื่อนนี้ — แผงเอกสารอยู่ข้างในแต่ต้องอ้างกรอบของ .intake-popup-body */
+.intake-popup-scroll { flex: 1; min-width: 0; overflow: auto; }
+.intake-popup .intake { border: 0; border-radius: 0; }
+.intake-popup .form-actions {
+  position: sticky; bottom: 0; padding: 10px 0; background: var(--surface); border-top: 1px solid var(--line);
+}
+.intake-popup .trim-root { position: static; }
+.intake-popup .trim-drawer { position: absolute; inset: 0 0 0 auto; width: var(--doc-w); box-shadow: none; border-left: 1px solid var(--line); }
+.intake-popup .trim-drawer .drawer-header { min-height: 44px; padding: 6px 14px; }
+.intake-popup:has(.trim-drawer) .intake-popup-scroll { margin-right: var(--doc-w); }
+/* หน้าหลังไม่ต้องหลบแผง เพราะแผงอยู่ในหน้าต่างแล้ว */
+body.has-trim-pane:has(.intake-popup) .main { padding-right: 20px; }
+@media (max-width: 1000px) {
+  .intake-popup { --doc-w: 100%; inset: 30px 0 0; border-radius: 0; }
+  .intake-popup:has(.trim-drawer) .intake-popup-scroll { margin-right: 0; }
+}
 
 /* โหมดรับงานหลายใบพร้อมกัน */
 .batch { display: flex; flex-direction: column; gap: 12px; }

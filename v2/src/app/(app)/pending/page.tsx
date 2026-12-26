@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { requireUserReady } from '@/lib/auth';
 import { PendingView } from '@/components/PendingView';
 
@@ -14,6 +15,14 @@ export default async function PendingPage({
       basePath="/pending"
       title="Pending jobs"
       subtitle="BL → Final Invoice → Draft ใบขน → เตรียมเอกสารเดิน E (คำร้อง → รวมชุด → ส่งมอบคนเดินเอกสาร)"
+      actions={(
+        <>
+          <Link className="button" href="/intake/an?tab=import">นำเข้า Shipment Detail</Link>
+          <Link className="button" href="/intake/an?tab=attach">แนบไฟล์ AN/BL เข้างาน</Link>
+          {/* เปิดเป็น popup ทับหน้านี้ — @drawer/(.)an-upload */}
+          <Link className="button primary" href="/an-upload">+ Arrival notice upload</Link>
+        </>
+      )}
       searchParams={await searchParams}
     />
   );

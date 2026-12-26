@@ -72,6 +72,8 @@ export type QueuedFile = {
   file: File;
   /** ใบที่เปิดอยู่ — แผงดูเอกสารกางเฉพาะใบนี้ */
   active: boolean;
+  /** เหลือใบนี้ใบเดียว — บันทึกแล้วไม่มีใบถัดไป */
+  last: boolean;
   /** ถึงคิวอ่านไฟล์แล้ว */
   readNow: boolean;
   onRead: (found: boolean) => void;
@@ -120,7 +122,7 @@ export function IntakeForm({
   const [containerRows, setContainerRows] = useState<ContainerRow[]>([
     { containerNo: '', containerType: defaults.containerType, sealNo: '' },
   ]);
-  const [readStatus, setReadStatus] = useState('รองรับ Maersk · Evergreen · OOCL · ONE · Wan Hai · CNC · Namsung · Jinjiang · ESL');
+  const [readStatus, setReadStatus] = useState(queued ? 'รออ่านไฟล์…' : 'รองรับ Maersk · Evergreen · OOCL · ONE · Wan Hai · CNC · Namsung · Jinjiang · ESL');
   const [statusTone, setStatusTone] = useState<'' | 'ok' | 'error'>('');
   const [parsed, setParsed] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
@@ -483,7 +485,14 @@ export function IntakeForm({
           </label>
         </>
       )}
-      <div className={`read-status ${statusTone}`}>{readStatus}</div>
+      {/*
+        ในคิวหลายไฟล์ อ่านได้ปกติไม่ต้องสรุป ค่าอยู่ในฟอร์มแล้ว (ทีมขอ)
+        ขึ้นเฉพาะตอนกำลังอ่าน อ่านไม่ออก หรือมีค่าจาก OCR/AI ที่ต้องตรวจให้ดีกว่าปกติ
+      */}
+      {queued && statusTone === 'ok' ? (
+        readStatus.includes('\n')
+          ? <div className="read-status">{readStatus.slice(readStatus.indexOf('\n') + 1)}</div> : null
+      ) : <div className={`read-status ${statusTone}`}>{readStatus}</div>}
       {pickedFile ? (
         <div className="file-bar">
           <span>
@@ -720,7 +729,7 @@ export function IntakeForm({
 
       <div className="form-actions">
         <button className="button primary" type="submit" disabled={pending}>
-          {pending ? 'กำลังบันทึก...' : 'SENT TO DRAFT'}
+          {pending ? 'กำลังบันทึก...' : queued && !queued.last ? 'SENT TO DRAFT → ใบถัดไป' : 'SENT TO DRAFT'}
         </button>
       </div>
     </form>

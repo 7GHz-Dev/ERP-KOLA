@@ -50,7 +50,6 @@ const NAV: NavGroup[] = [
     label: 'Import Officer', color: '#0075de', roles: ['PAINT'],
     items: [
       { href: '/pending', label: 'Pending jobs', count: 'openJobs' },
-      { href: '/intake/an', label: 'Arrival notice upload' },
       { href: '/paint/eoffice-signed', label: 'Submit (Signed) E-office Doc', count: 'eofficeSignedWait' },
       { href: '/paint/cargo-invoice', label: 'Create Cargo Invoice' },
       { href: '/automation', label: 'คิว Automation', count: 'queue' },
