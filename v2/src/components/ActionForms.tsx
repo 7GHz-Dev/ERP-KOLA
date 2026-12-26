@@ -11,7 +11,6 @@ import { DEFAULT_CURRENCY, DEFAULT_OFFICER_POSITION, DEFAULT_OFFICER_PREFIX, for
 import { undoEofficeHandover } from '@/lib/actions/eoffice-handover';
 import { saveMasterRecord } from '@/lib/actions/master';
 import { deleteJobs } from '@/lib/actions/job-delete';
-import { decideNameRequest } from '@/lib/actions/name-request';
 import { ConfirmSubmit, PopoverCancel, PopoverHead } from '@/components/Interactions';
 import { OriginPortField } from '@/components/SearchSelect';
 import type { Option } from '@/lib/queries/master';
@@ -97,31 +96,6 @@ export function ApproveReject({ approvalId }: { approvalId: string }) {
           <input type="hidden" name="approvalId" value={approvalId} />
           <input type="hidden" name="decision" value="REJECTED" />
           <textarea name="reason" rows={3} placeholder="เหตุผลที่ตีกลับ" required />
-          <SubmitButton label="ยืนยันไม่อนุมัติ" tone="danger" />
-        </form>
-      </details>
-    </div>
-  );
-}
-
-/** อนุมัติ / ไม่อนุมัติ คำขอเพิ่มชื่อ · similar = ชื่อเดิมที่ใกล้เคียง เตือนซ้ำตอนยืนยัน */
-export function DecideNameRequest({ id, name, similar = [] }: { id: string; name: string; similar?: string[] }) {
-  return (
-    <div className="row-actions">
-      <form action={decideNameRequest} className="inline-form">
-        <input type="hidden" name="id" value={id} />
-        <input type="hidden" name="decision" value="APPROVED" />
-        <ConfirmSubmit label="อนุมัติ" tone="ok" confirm={`อนุมัติชื่อ ${name} ใช่ไหม`} detail={similar.length
-            ? `⚠ อาจซ้ำกับ ${similar.join(', ')} — อนุมัติเมื่อแน่ใจว่าเป็นคนละราย`
-            : 'ชื่อนี้จะเข้า Master Data และเลือกใช้ได้ทุกงาน'} />
-      </form>
-      <details className="disclosure">
-        <summary className="button tiny danger">ไม่อนุมัติ</summary>
-        <form action={decideNameRequest} className="popover">
-          <PopoverHead title={`ไม่อนุมัติ ${name}`} />
-          <input type="hidden" name="id" value={id} />
-          <input type="hidden" name="decision" value="REJECTED" />
-          <textarea name="reason" rows={3} placeholder="เหตุผล เช่น มีอยู่แล้วในชื่อ …" required />
           <SubmitButton label="ยืนยันไม่อนุมัติ" tone="danger" />
         </form>
       </details>

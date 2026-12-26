@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { updateBlInfo } from '@/lib/actions/jobs';
+import { saveBlEdit } from '@/lib/actions/jobs';
 import { deleteJobs } from '@/lib/actions/job-delete';
 import { PdfPageTrimmer } from '@/components/PdfPageTrimmer';
 import { choiceLabel, SearchSelect, SearchText } from '@/components/SearchSelect';
@@ -74,7 +74,7 @@ function Opts({ list, nameOnly = false, current }: {
 }
 
 export function BlEditPanel({
-  job, options, source, other, deletable, queue, containers, requestNames = false,
+  job, options, source, other, deletable, queue, containers, requestNames = false, trimmable = true,
 }: {
   job: BlEditJob;
   options: Opts;
@@ -88,11 +88,14 @@ export function BlEditPanel({
   containers?: BoxRow[];
   /** เพิ่มชื่อใหม่เป็นคำขออนุมัติ — คนที่อนุมัติเองไม่ได้ (Import Officer) */
   requestNames?: boolean;
+  /** ตัดหน้าไฟล์ต้นทางได้ — คนที่อัปไฟล์ AN/BL ทับไม่ได้ไม่ต้องเห็นปุ่ม */
+  trimmable?: boolean;
 }) {
   const router = useRouter();
   // แก้ช่องไหนแล้วยังไม่บันทึก — เลื่อนไปงานอื่นต้องถามก่อน ไม่งั้นค่าที่พิมพ์ไว้หาย
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState('');
   const hrefOf = (k: number) => `/bl-edit/${queue!.ids[k]}?queue=${queue!.ids.join(',')}`;
   const go = (k: number) => {
     if (!queue || k < 0 || k >= queue.ids.length || k === queue.index) return;
@@ -214,10 +217,17 @@ export function BlEditPanel({
       <form
         className="bl-edit-form"
         onChange={() => setDirty(true)}
-        action={(fd) => {
+        // onSubmit ไม่ใช่ action: action ล้างค่าที่กรอกไว้ทุกครั้งแม้บันทึกไม่สำเร็จ
+        onSubmit={(e) => {
+          e.preventDefault();
           setSaving(true);
-          // ชุดหลายงาน: บันทึกแล้วไปงานถัดไป · งานสุดท้าย (หรือใบเดียว) ปิดแผงกลับตาราง
-          void updateBlInfo(fd).then(() => (next !== null ? router.replace(hrefOf(next)) : router.back()))
+          setFailed('');
+          void saveBlEdit(new FormData(e.currentTarget)).then((result) => {
+            if (result?.error) setFailed(result.error);
+            // ชุดหลายงาน: บันทึกแล้วไปงานถัดไป · งานสุดท้าย (หรือใบเดียว) ปิดแผงกลับตาราง
+            else if (next !== null) router.replace(hrefOf(next));
+            else router.back();
+          }).catch(() => setFailed('บันทึกไม่สำเร็จ — ตรวจการเชื่อมต่อแล้วลองใหม่'))
             .finally(() => setSaving(false));
         }}
       >
@@ -424,6 +434,8 @@ export function BlEditPanel({
           </div>
         ) : null}
         <div className="bl-edit-actions">
+          {/* อยู่ในแถบที่ติดล่างจอ ฟอร์มยาวกว่าจอ ถ้าวางท้ายฟอร์มจะมองไม่เห็น */}
+          {failed ? <div className="dup-note bad" role="alert">✗ {failed}</div> : null}
           {/* ปุ่มธรรมดา (ไม่ใช่ฟอร์มซ้อนในฟอร์มบันทึก) เรียกคำสั่งลบตรง ๆ หลังยืนยัน */}
           {deletable ? (
             <button
@@ -471,7 +483,7 @@ export function BlEditPanel({
           ) : (
             <span>{doc ? LABEL[doc.category] ?? doc.category : 'เอกสารต้นทาง'}</span>
           )}
-          {src && !isImage ? (
+          {src && !isImage && trimmable ? (
             <button type="button" className="button tiny" onClick={() => void openTrimmer()}>
               ดูตัวอย่าง / ตัดหน้า
             </button>

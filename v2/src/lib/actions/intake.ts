@@ -257,13 +257,16 @@ async function createJobFromIntakeImpl(formData: FormData) {
       updatedBy: user.id,
     });
 
+    // ชื่อเอาจาก Master Data ไม่ใช่จากฟอร์ม — ผู้อนุมัติแก้ชื่อระหว่างที่ฟอร์มเปิดรออยู่ได้
+    const shipperRows = await tx.select({ id: masterRecords.id, name: masterRecords.name }).from(masterRecords)
+      .where(inArray(masterRecords.id, blRows.map((r) => r.shipperId)));
     await tx.insert(bls).values(blRows.map((r) => ({
       id: newId('BL'),
       jobId,
       blNo: r.blNo.trim(),
       blType: text(formData.get('blType'), 40),
       shipperId: r.shipperId,
-      shipperName: r.shipperName ?? '',
+      shipperName: shipperRows.find((s) => s.id === r.shipperId)?.name ?? r.shipperName ?? '',
     })));
 
     if (containerRows.length) {

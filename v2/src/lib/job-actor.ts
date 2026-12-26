@@ -1,3 +1,4 @@
+import { redirect } from 'next/navigation';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { approvals, jobs, masterRecords } from '@/db/schema';
@@ -51,21 +52,45 @@ async function jobTypeCodes(jobIds: string[]) {
  *   Import Officer (PAINT) — ทุกงาน (ตามเดิม)
  *   Head Officer — งาน Other cargo (MO / TO) ที่ดูแลเองทั้งเส้น
  *   Senior / Head Officer — งานใน Waiting list (เพิ่มจาก BL และ AN ยังไม่อนุมัติ) ซึ่งสองคนนี้เป็นคนเพิ่มเอง
+ *   Senior / Head Officer — งานที่ส่งมารออนุมัติ B/L: แก้ให้ถูกได้เลย ไม่ต้องตีกลับ แต่ลบไม่ได้ (ไม่ใช่งานของตัวเอง)
  */
 export async function requireBlEditor(jobIds: string[]): Promise<SessionUser> {
   const user = await requireActiveSession(['PAINT', 'FAH', 'NAMKANG']);
   if (await canEditBl(user, jobIds)) return user;
-  throw new AppError('FORBIDDEN', 'แก้ได้เฉพาะงานใน Waiting list (เพิ่มจาก BL และยังไม่เข้าตารางหลัก)');
+  throw new AppError('FORBIDDEN', EDIT_LIMIT);
 }
+
+/** ลบงาน — แคบกว่าแก้: งานที่แค่ส่งมาให้อนุมัติ ผู้อนุมัติลบทิ้งไม่ได้ */
+export async function requireBlDeleter(jobIds: string[]): Promise<SessionUser> {
+  const user = await requireActiveSession(['PAINT', 'FAH', 'NAMKANG']);
+  if (await canDeleteBl(user, jobIds)) return user;
+  throw new AppError('FORBIDDEN', 'ลบได้เฉพาะงานใน Waiting list (เพิ่มจาก BL และยังไม่เข้าตารางหลัก)');
+}
+
+const EDIT_LIMIT = 'แก้ได้เฉพาะงานที่รออนุมัติ B/L อยู่ หรืองานใน Waiting list — งานนี้อาจมีคนตัดสินไปแล้ว';
 
 /** แบบหน้าเว็บ (ตรวจคุกกี้) — หน้าแก้ข้อมูล BL */
 export async function requireBlEditorPage(jobId: string): Promise<SessionUser> {
   const user = await requireUserReady(['PAINT', 'FAH', 'NAMKANG']);
   if (await canEditBl(user, [jobId])) return user;
-  throw new AppError('FORBIDDEN', 'เปิดได้เฉพาะงานใน Waiting list (เพิ่มจาก BL และยังไม่เข้าตารางหลัก)');
+  // มาถึงตรงนี้มีแต่ Senior / Head — มักเป็นงานที่อีกคนเพิ่งตัดสินไประหว่างเปิดค้าง พากลับคิวพร้อมบอกเหตุผล ไม่ใช่หน้า error
+  redirect(`/nam/approve?err=${encodeURIComponent(EDIT_LIMIT)}`);
 }
 
 async function canEditBl(user: SessionUser, jobIds: string[]) {
+  return await canDeleteBl(user, jobIds)
+    || (roleAllows(user.role, ['FAH', 'NAMKANG']) && await allWaitingApproval(jobIds));
+}
+
+/** ทุกงานส่งมารออนุมัติ B/L (AN) อยู่ */
+async function allWaitingApproval(jobIds: string[]) {
+  if (!jobIds.length) return false;
+  const rows = await db.select({ jobId: approvals.jobId }).from(approvals)
+    .where(and(inArray(approvals.jobId, jobIds), eq(approvals.approvalType, 'AN'), eq(approvals.status, 'PENDING')));
+  return new Set(rows.map((r) => r.jobId)).size === new Set(jobIds).size;
+}
+
+export async function canDeleteBl(user: SessionUser, jobIds: string[]) {
   if (roleAllows(user.role, ['PAINT'])) return true;
   if (!jobIds.length) return false;
   const codes = await jobTypeCodes(jobIds);

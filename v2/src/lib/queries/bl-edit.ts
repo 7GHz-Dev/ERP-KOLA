@@ -58,6 +58,10 @@ export async function loadBlEdit(jobId: string) {
   };
 }
 
+/** ตัดหน้าไฟล์ AN/BL = อัปไฟล์ทับ ทำได้เฉพาะคนที่อัปไฟล์นี้ได้ (UPLOAD_ROLES ใน actions/files.ts) */
+export const canTrimFile = (data: { returnTo: string }, role: string) =>
+  roleAllows(role, ['PAINT']) || data.returnTo.startsWith('/other/');
+
 /** ลบงานแล้วกลับไปไหน — Senior / Head Officer ทำงานจากหน้า Waiting list ส่วน Import Officer จากงานคงค้าง */
 export function backTo(data: { job: { sourceType: string | null }; returnTo: string }, role: string) {
   if (data.job.sourceType === 'BL' && !roleAllows(role, ['PAINT']) && !data.returnTo.startsWith('/other/')) return '/waiting-list';

@@ -43,11 +43,11 @@ export function useNameStates(waitingIds: string[]) {
   return { decided, forget };
 }
 
-/** ปรับรายการเลือกตามผลล่าสุด — อนุมัติแล้วเลิกติดป้ายรอ · ไม่ผ่านเอาออก */
-export function applyStates<T extends { id: string; code: string | null; pending?: boolean }>(
+/** ปรับรายการเลือกตามผลล่าสุด — อนุมัติแล้วเลิกติดป้ายรอ (ใช้ชื่อที่ผู้อนุมัติแก้ให้) · ไม่ผ่านเอาออก */
+export function applyStates<T extends { id: string; code: string | null; name: string; pending?: boolean }>(
   list: T[], decided: Record<string, NameState>,
 ): T[] {
   return list
     .filter((o) => decided[o.id]?.state !== 'REJECTED')
-    .map((o) => (decided[o.id] ? { ...o, code: decided[o.id].code, pending: false } : o));
+    .map((o) => (decided[o.id] ? { ...o, code: decided[o.id].code, name: decided[o.id].name, pending: false } : o));
 }

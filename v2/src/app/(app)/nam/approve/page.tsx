@@ -27,7 +27,7 @@ export default async function NamApprovePage({
       <div className="page-head with-action">
         <div>
           <h1>Approve B/L</h1>
-          <p>ตรวจข้อมูล BL ที่ PAINT ส่งมา · อนุมัติแล้ว Export ตารางงานได้ที่ปุ่มขวา</p>
+          <p>ตรวจข้อมูล BL ที่ Import Officer ส่งมา · ข้อมูลผิด กด ดูเอกสาร แล้ว แก้ข้อมูล ได้เลย · อนุมัติแล้ว Export ตารางงานได้ที่ปุ่มขวา</p>
         </div>
         <ExportTemplateButton label="Export ตารางงาน (อนุมัติแล้ว)" />
       </div>

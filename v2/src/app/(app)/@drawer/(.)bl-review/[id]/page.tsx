@@ -28,6 +28,7 @@ export default async function BlReviewDrawer({ params, searchParams }: {
     >
       <BlReviewPanel
         key={jobId}
+        jobId={jobId}
         queue={queue}
         rows={data.rows}
         approvalId={data.approvalId}

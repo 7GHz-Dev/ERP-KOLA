@@ -29,6 +29,7 @@ export default async function BlReviewPage({ params, searchParams }: {
       </div>
       <BlReviewPanel
         key={jobId}
+        jobId={jobId}
         queue={queue}
         rows={data.rows}
         approvalId={data.approvalId}

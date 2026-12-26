@@ -2,9 +2,9 @@ import { notFound } from 'next/navigation';
 import { BlEditPanel } from '@/components/BlEditPanel';
 import { FileDrawerShell } from '@/components/FileDrawerShell';
 import { roleAllows } from '@/lib/auth';
-import { requireBlEditorPage } from '@/lib/job-actor';
+import { canDeleteBl, requireBlEditorPage } from '@/lib/job-actor';
 import { NAME_REQUEST_APPROVERS } from '@/lib/name-request';
-import { backTo, editQueue, loadBlEdit } from '@/lib/queries/bl-edit';
+import { backTo, canTrimFile, editQueue, loadBlEdit } from '@/lib/queries/bl-edit';
 import { intakeOptions } from '@/lib/queries/master';
 
 export const dynamic = 'force-dynamic';
@@ -20,7 +20,7 @@ export default async function BlEditDrawer({ params, searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
-  // Other cargo (MO / TO): Head Officer · งานใน Waiting list: Senior / Head Officer เปิดได้ด้วย
+  // Other cargo (MO / TO): Head Officer · งานที่รออนุมัติ B/L และงานใน Waiting list: Senior / Head Officer เปิดได้ด้วย
   const user = await requireBlEditorPage(id);
   const [data, options, queue] = await Promise.all([loadBlEdit(id), intakeOptions(), editQueue(id, (await searchParams).queue)]);
   if (!data) notFound();
@@ -42,7 +42,8 @@ export default async function BlEditDrawer({ params, searchParams }: {
         source={data.source}
         other={data.other}
         requestNames={!roleAllows(user.role, NAME_REQUEST_APPROVERS)}
-        deletable={data.deletable ? { waiting: data.waitingApproval, returnTo: backTo(data, user.role) } : null}
+        trimmable={canTrimFile(data, user.role)}
+        deletable={data.deletable && await canDeleteBl(user, [id]) ? { waiting: data.waitingApproval, returnTo: backTo(data, user.role) } : null}
       />
     </FileDrawerShell>
   );

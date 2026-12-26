@@ -13,6 +13,7 @@ import {
 } from '@/lib/admin-job-options';
 import { readBlRows, readContainerRows } from '@/lib/admin-job-rows';
 import { readDays } from '@/lib/free-time';
+import { changesSince, jobSnapshot } from '@/lib/job-changes';
 import { syncSentJobsAfter } from '@/lib/transport-request/sync';
 import { day, logActivity, newId, number, required, runAction, text } from './common';
 
@@ -102,6 +103,7 @@ async function adminUpdateJobImpl(formData: FormData) {
   const shipperId = blRows.length ? blRows[0].shipperId : picked.shipperId;
   const declarationNo = str('declarationNo', 80);
 
+  const before = await jobSnapshot(jobId);
   await db.transaction(async (tx) => {
     await tx.update(jobs).set({
       jobNo, blNo, shipperId,
@@ -208,6 +210,7 @@ async function adminUpdateJobImpl(formData: FormData) {
 
   await logActivity(user.id, 'ADMIN_UPDATE_JOB', 'JOB', jobId, {
     jobNo, before: { jobNo: job.jobNo, status: job.status, blNo: job.blNo },
+    changes: await changesSince(jobId, before),
   });
   // ข้อมูล KOLA เป็นหลัก — งานที่ส่งตารางขนส่ง SHIPME แล้ว แก้ BL / ตู้ = ส่งตามให้ SHIPME ทันที (transport-request/sync.ts)
   syncSentJobsAfter([jobId], user.displayName);

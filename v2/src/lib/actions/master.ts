@@ -57,6 +57,7 @@ async function saveMasterRecordImpl(formData: FormData) {
     extra.lineGroupId = group || null;
   }
 
+  let before = '';
   const similar = await withMasterLock(type, async (tx) => {
     // ชื่อซ้ำในหัวข้อเดียวกันไม่ได้ เพราะทุกหน้าจอเลือกจากชื่อ
     const rows = await masterNames(eq(masterRecords.type, type), tx);
@@ -66,6 +67,7 @@ async function saveMasterRecordImpl(formData: FormData) {
 
     const [existing] = id ? await tx.select().from(masterRecords).where(eq(masterRecords.id, id)).limit(1) : [];
     if (id && !existing) throw new Error('ไม่พบรายการที่จะแก้');
+    before = existing?.name ?? '';
     /*
      * ชื่อบริษัทและคน: ต่างแค่เว้นวรรค จุด หรือตัวพิมพ์ก็ถือว่าซ้ำ
      * ตรวจเมื่อเพิ่ม เปลี่ยนชื่อ หรือเปิดใช้ — แก้ช่องอื่นของชื่อที่ซ้ำอยู่ก่อนแล้วต้องยังทำได้
@@ -93,7 +95,7 @@ async function saveMasterRecordImpl(formData: FormData) {
     }
     return similarNames(name, near, 3);
   });
-  await logActivity(user.id, id ? 'UPDATE_MASTER' : 'CREATE_MASTER', type, id || created, id ? { name } : { code, name });
+  await logActivity(user.id, id ? 'UPDATE_MASTER' : 'CREATE_MASTER', type, id || created, id ? { name, before, isActive } : { code, name });
 
   revalidatePath('/master');
   revalidatePath('/intake/an');

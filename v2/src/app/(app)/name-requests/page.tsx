@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { DecideNameRequest } from '@/components/ActionForms';
+import { DecideName } from '@/components/DecideName';
 import { DocPane } from '@/components/DocPane';
 import { requireUserReady } from '@/lib/auth';
 import { formatDateTime } from '@/lib/format';
@@ -28,7 +28,7 @@ export default async function NameRequestsPage({ searchParams }: {
     <>
       <div className="page-head">
         <h1>Approve Shipper / Consignee / Notify / Client</h1>
-        <p>ชื่อใหม่ที่ Import Officer ขอเพิ่ม · ระหว่างรอ ใบงานที่ใช้ชื่อเหล่านี้ยังบันทึกไม่ได้</p>
+        <p>ชื่อใหม่ที่ Import Officer ขอเพิ่ม · ระหว่างรอ ใบงานที่ใช้ชื่อเหล่านี้ยังบันทึกไม่ได้ · สะกดไม่ตรงเอกสาร แก้ชื่อแล้วอนุมัติได้เลย</p>
       </div>
       {!current ? <div className="notice">ไม่มีคำขอที่รออนุมัติ</div> : (
         <div className="bl-edit name-review">
@@ -72,7 +72,7 @@ export default async function NameRequestsPage({ searchParams }: {
                   )}
                   {source?.rows.map(([k, v]) => <div key={k} className="review-row"><dt>{k}</dt><dd>{v}</dd></div>)}
                 </dl>
-                <DecideNameRequest id={r.id} name={r.name} similar={r.similar.map(coded)} />
+                <DecideName id={r.id} asked={r.name} label={r.label} similar={r.similar.map(coded)} />
               </section>
             )))}
           </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { ApproveReject } from '@/components/ActionForms';
 import { DocPane } from '@/components/DocPane';
 import type { PreviewDoc } from '@/components/BlEditPanel';
@@ -11,14 +12,15 @@ import type { ReviewQueue } from '@/lib/queries/bl-review';
  *
  * NAMKANG ต้องเทียบว่าค่าที่ PAINT คีย์มาตรงกับใบจริงไหมก่อนกดอนุมัติ
  * เดิมต้องเปิดไฟล์คนละหน้าแล้วสลับไปมา จำเลขข้ามหน้าพลาดง่าย
- * อ่านอย่างเดียว แก้ไม่ได้ เพราะถ้าข้อมูลผิดต้องตีกลับให้ PAINT แก้ ไม่ใช่แก้แทน
+ * ข้อมูลผิด กด "แก้ข้อมูล" แก้ให้ถูกได้เลยไม่ต้องตีกลับ — ประวัติเก็บว่าใครแก้อะไร (รายงานอนุมัติ / แก้ไข ของ Admin)
  */
 
 const LABEL: Record<string, string> = { ARRIVAL_NOTICE: 'Arrival Notice', BL: 'Bill of Lading' };
 
 export function BlReviewPanel({
-  rows, approvalId, source, other, queue,
+  jobId, rows, approvalId, source, other, queue,
 }: {
+  jobId: string;
   /** คู่ป้าย-ค่า ที่เรนเดอร์มาจากฝั่งเซิร์ฟเวอร์แล้ว */
   rows: Array<[string, string]>;
   approvalId: string | null;
@@ -45,6 +47,7 @@ export function BlReviewPanel({
         </dl>
         {approvalId ? (
           <div className="bl-edit-actions">
+            <Link className="button tiny bl-review-edit" href={`/bl-edit/${jobId}`}>✎ แก้ข้อมูล</Link>
             <ApproveReject approvalId={approvalId} />
           </div>
         ) : null}

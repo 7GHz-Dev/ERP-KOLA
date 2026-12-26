@@ -134,6 +134,7 @@ const NAV: NavGroup[] = [
     label: 'SYSTEM', color: '#793400', roles: ['ADMIN'],
     items: [
       { href: '/master', label: 'Master Data' },
+      { href: '/approval-report', label: 'รายงานอนุมัติ / แก้ไข' },
       { href: '/sheet-audit', label: 'ตรวจข้อมูลกับชีต' },
       { href: '/intake/an?tab=import', label: 'นำเข้า Shipment Detail' },
       { href: '/intake/an?tab=attach', label: 'แนบไฟล์ AN/BL เข้างาน' },

@@ -120,7 +120,8 @@ export function IntakeForm({
   });
   const { decided, forget } = useNameStates(chosen.filter((o) => o.pending).map((o) => o.id));
   const waitingNames = chosen.filter((o) => o.pending && !decided[o.id]).map((o) => o.name);
-  const approvedNames = chosen.filter((o) => o.pending && decided[o.id]?.state === 'APPROVED').map((o) => o.name);
+  const approvedNames = chosen.filter((o) => o.pending && decided[o.id]?.state === 'APPROVED')
+    .map((o) => (decided[o.id].name === o.name ? o.name : `${decided[o.id].name} (ผู้อนุมัติแก้จาก ${o.name})`));
   const [refused, setRefused] = useState<string[]>([]);
   useEffect(() => {
     // ไม่ผ่าน — เอาออกจากช่องให้เลือกใหม่ พร้อมบอกเหตุผล

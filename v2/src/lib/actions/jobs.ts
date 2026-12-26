@@ -12,7 +12,7 @@ import { describeResults, partnerByName, sendToPartner } from '@/lib/partner-not
 import { formatDate, formatDateTime } from '@/lib/format';
 import { canEditBlAtDo } from '@/lib/do-letter';
 import { hasBlBrackets } from '@/lib/bl-format';
-import { backWithOk, day, isFrameworkError, logActivity, newId, number, recordStatus, required, runAction, text } from './common';
+import { backWithOk, day, isFrameworkError, logActivity, newId, number, recordStatus, required, runAction, runInline, text } from './common';
 import { jobIsOtherCargo, requireJobActor, requireBlEditor } from '@/lib/job-actor';
 import { assertSalePrice } from '@/lib/sale/price-store';
 import { readDays } from '@/lib/free-time';
@@ -20,6 +20,7 @@ import { readContainerRows } from '@/lib/admin-job-rows';
 import { duplicateContainers } from '@/lib/intake-checks';
 import { nextContainerNos } from '@/lib/container-no';
 import { syncSentJobsAfter } from '@/lib/transport-request/sync';
+import { changesSince, jobSnapshot } from '@/lib/job-changes';
 
 /**
  * การแก้ไขข้อมูลทั้งหมดผ่าน server action
@@ -720,7 +721,7 @@ async function rejectDraftImpl(formData: FormData) {
  */
 async function updateBlInfoImpl(formData: FormData) {
   const jobId = required(formData.get('jobId'), 'งาน', 80);
-  const user = await requireBlEditor([jobId]);  // Senior / Head Officer แก้งานใน Waiting list ได้ด้วย
+  const user = await requireBlEditor([jobId]);  // Senior / Head Officer แก้งานที่รออนุมัติ B/L และงานใน Waiting list ได้ด้วย
 
   const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId)).limit(1);
   if (!job) throw new Error('ไม่พบงาน');
@@ -764,6 +765,7 @@ async function updateBlInfoImpl(formData: FormData) {
   };
   await assertNamesUsable([changed('shipperId', job.shipperId), changed('consigneeId', job.consigneeId),
     changed('notifyPartyId', job.notifyPartyId), changed('personId', job.personId)]);
+  const before = await jobSnapshot(jobId);
 
   await db.update(jobs).set({
     blNo: text(formData.get('blNo'), 120) || job.blNo,
@@ -852,10 +854,13 @@ async function updateBlInfoImpl(formData: FormData) {
     });
   }
 
-  await logActivity(user.id, 'UPDATE_BL_INFO', 'JOB', jobId, { demDays, detDays, boxes });
+  // รายงานอนุมัติ / แก้ไข ของ Admin อ่านจาก changes
+  await logActivity(user.id, 'UPDATE_BL_INFO', 'JOB', jobId, { demDays, detDays, boxes, changes: await changesSince(jobId, before) });
   // ข้อมูล KOLA เป็นหลัก — งานที่ส่งตารางขนส่ง SHIPME แล้ว แก้ BL / ตู้ = ส่งตามให้ SHIPME ทันที (transport-request/sync.ts)
   syncSentJobsAfter([jobId], user.displayName);
   revalidatePath('/pending');
+  revalidatePath('/nam/approve');
+  revalidatePath('/bl-review', 'layout');
   // ช่องที่เพิ่มมามีผลกับหน้าอื่นด้วย เช่น SHIPLINE ที่หน้าแลก DO ใช้เลือกแบบฟอร์มจดหมาย
   revalidatePath('/jobs');
   revalidatePath('/overview');
@@ -1081,4 +1086,9 @@ export async function submitDraftForReview(formData: FormData) {
 
 export async function updateBlInfo(formData: FormData) {
   return runAction(() => updateBlInfoImpl(formData));
+}
+
+/** บันทึกจากแผงแก้ข้อมูล BL — ไม่สำเร็จคืนข้อความให้แผงแสดงเอง ค่าที่กรอกไว้ไม่หาย */
+export async function saveBlEdit(formData: FormData) {
+  return runInline(() => updateBlInfoImpl(formData));
 }

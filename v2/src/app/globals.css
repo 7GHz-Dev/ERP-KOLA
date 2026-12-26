@@ -1593,6 +1593,8 @@ table.data td.col-do-pay .do-pay-cell b { font-size: 12px; overflow-wrap: anywhe
   background: var(--canvas); border-top: 1px solid var(--line);
 }
 .bl-edit-actions .bl-edit-delete { margin-right: auto; }
+.bl-edit-actions { flex-wrap: wrap; }
+.bl-edit-actions > .dup-note { flex: 1 0 100%; margin: 0; }
 .job-drawer .drawer-content:has(> .bl-edit) { display: flex; padding: 12px; overflow: hidden; }
 .main > .bl-edit { height: calc(100vh - 150px); min-height: 460px; }
 
@@ -1687,6 +1689,26 @@ table.data td.col-do-pay .do-pay-cell b { font-size: 12px; overflow-wrap: anywhe
 a.name-card:hover { border-color: var(--blue); }
 .name-card.open { gap: 8px; border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 .name-asked { font-size: 17px; }
+.name-decide { display: flex; flex-direction: column; gap: 6px; }
+.name-decide input {
+  width: 100%; min-height: 34px; padding: 6px 10px; font: inherit; font-weight: 600; color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
+}
+.bl-review-edit { margin-right: auto; }
+
+/* รายงานอนุมัติ / แก้ไข (Admin) */
+.report-filter input:not([type="checkbox"]) {
+  min-height: 34px; padding: 6px 10px; font: inherit; color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
+}
+.report-filter input[name="q"] { flex: 1; min-width: 260px; }
+table.data.report-table td, table.data.report-table tbody td:first-child { text-align: left; vertical-align: top; color: inherit; }
+.report-table td > small, .report-event > small { display: block; color: var(--muted); }
+.report-event { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.report-event + .report-event { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.report-changes { margin: 2px 0 0; padding-left: 16px; }
+.report-changes li { overflow-wrap: anywhere; }
+.report-changes s { color: var(--muted); }
 .review-row.client dd { color: var(--blue); }
 /* ช่องเลือกที่มีปุ่มเพิ่มต่อท้าย กางฟอร์มเพิ่มแล้วขึ้นบรรทัดใหม่เต็มความกว้าง */
 .field-with-add { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
