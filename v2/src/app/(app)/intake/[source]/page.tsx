@@ -45,7 +45,7 @@ export default async function IntakePage({
   /*
    * Arrival notice upload เป็นงานของ Import Officer (PAINT)
    * BL Waiting Confirm เปิดให้ Senior / Head Officer ด้วย — เพิ่มงานจากปุ่มในหน้า Waiting list
-   * สองคนนี้ใช้ได้แค่รับจากไฟล์ PDF ส่วนนำเข้าไฟล์ตารางกับแนบ AN เข้างานยังเป็นงานของ PAINT
+   * ทุกคนใช้ได้แค่รับจากไฟล์ PDF ส่วนนำเข้า Shipment Detail กับแนบไฟล์ AN/BL เข้างาน ADMIN ทำได้คนเดียว (เมนู SYSTEM)
    */
   const query = await searchParams;
   /*
@@ -56,8 +56,8 @@ export default async function IntakePage({
   const user = await requireUserReady(
     sourceType === 'BL' ? ['PAINT', 'FAH', 'NAMKANG'] : otherType ? ['PAINT', 'NAMKANG'] : ['PAINT'],
   );
-  const isPaint = roleAllows(user.role, ['PAINT']);
-  const tabs = isPaint ? TABS : TABS.filter((t) => t.key === 'one');
+  // เลือกแท็บจากสิทธิ์ ฝั่งเซิร์ฟเวอร์ของสองแท็บหลังตรวจ ADMIN ซ้ำอีกรอบ
+  const tabs = user.role === 'ADMIN' ? TABS : TABS.filter((t) => t.key === 'one');
   const tabParam = query.tab;
   const tab = typeof tabParam === 'string' && tabs.some((t) => t.key === tabParam) ? tabParam : 'one';
 

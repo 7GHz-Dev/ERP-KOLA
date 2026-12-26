@@ -41,7 +41,7 @@ export default async function NameRequestsPage({ searchParams }: {
                 <small>{r.label} · {r.sources[0]?.label}</small>
                 <b>{r.name}</b>
                 <small>
-                  Client in charge: {r.sources[0]?.client || '-'}
+                  Client in charge: {r.sources[0]?.client || 'ไม่ได้ระบุ'}
                   {r.similar.length ? <span className="badge rejected">⚠ อาจซ้ำ</span> : null}
                 </small>
               </Link>
@@ -68,7 +68,7 @@ export default async function NameRequestsPage({ searchParams }: {
                 ) : null}
                 <dl className="review-kv">
                   {r.type === 'people' ? null : (
-                    <div className="review-row client"><dt>Client in charge</dt><dd>{source?.client || '-'}</dd></div>
+                    <div className="review-row client"><dt>Client in charge</dt><dd>{source?.client || 'ไม่ได้ระบุ'}</dd></div>
                   )}
                   {source?.rows.map(([k, v]) => <div key={k} className="review-row"><dt>{k}</dt><dd>{v}</dd></div>)}
                 </dl>

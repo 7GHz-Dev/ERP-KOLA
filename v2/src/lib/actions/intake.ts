@@ -384,11 +384,6 @@ async function quickAddMasterImpl(formData: FormData): Promise<QuickAddResult> {
     // มีคนขอชื่อนี้ไว้แล้ว ใช้คำขอเดิม ไม่เปิดซ้ำ
     if (dup && pending && readNameRequest(dup)?.nameRequest === 'PENDING') return { added: asMatch(dup) };
 
-    // ผู้อนุมัติใช้ชื่อ Client in charge ประกอบการตัดสินใจ (งานที่บันทึกแล้วดูจากตัวงาน)
-    if (pending && type !== 'people' && !personId && (!jobId || formData.has('personId'))) {
-      throw new Error('เลือก Client in charge ก่อน — ส่งไปให้ผู้อนุมัติประกอบการพิจารณา');
-    }
-
     if (!confirmed) {
       const similar = similarNames(name, rows.filter((r) => r.id !== dup?.id
         && (r.isActive || readNameRequest(r)?.nameRequest === 'PENDING')));

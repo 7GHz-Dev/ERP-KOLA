@@ -92,6 +92,8 @@ function columnsFor(
   signed: Column[] = [],
   /** งานที่ใช้ชื่อซึ่งยังไม่ผ่านอนุมัติ — ส่งอนุมัติ B/L ยังไม่ได้ */
   names: Map<string, JobNameRequest[]> = new Map(),
+  /** เปิดหน้าแนบไฟล์ AN/BL เข้างานได้ (ADMIN) */
+  canAttach = false,
 ): Column[] {
   // ไม่บังคับราคาจาก Sale ที่ขั้น Draft ใบขนแล้ว (ทีมขอ)
   // งาน Other cargo กดแล้วอนุมัติทันที — ใช้คำว่า "ยืนยัน" แทน "ส่งอนุมัติ" ให้ตรงกับที่เกิดขึ้นจริง
@@ -150,6 +152,8 @@ function columnsFor(
                   <RequestApproval jobId={r.id} type="AN" label={sendLabel('AN', r.anStatus === 'REJECTED')} auto={other} />
                 ) : other ? (
                   <span className="badge pending">ยังไม่มีไฟล์ AN/BL — แนบที่แผงสรุปงาน</span>
+                ) : !canAttach ? (
+                  <span className="badge pending">ยังไม่มีไฟล์ AN/BL — ให้ Admin แนบ</span>
                 ) : (
                   /* บอกว่าติดอะไรและไปทำต่อที่ไหน ดีกว่าปุ่มหายไปเฉย ๆ แล้วงงว่าทำไม */
                   <Link className="badge pending file-link" href="/intake/an?tab=attach">
@@ -360,12 +364,13 @@ function draftColumns(sub: 'wait' | 'approve'): Column[] {
 }
 
 export async function PendingView({
-  searchParams, mode, basePath, title, subtitle, actions,
+  searchParams, mode, basePath, title, subtitle, actions, canAttach = false,
 }: {
   searchParams: Record<string, string | string[] | undefined>;
   mode: PendingMode; basePath: string; title: string; subtitle: string;
   /** ปุ่มมุมขวาบน เช่น "+ เพิ่ม Job" ของหน้า Other cargo */
   actions?: React.ReactNode;
+  canAttach?: boolean;
 }) {
   const other = mode !== 'paint';
   const Q = other ? otherQueue(mode) : QUEUE;
@@ -479,7 +484,7 @@ export async function PendingView({
   const table = (
     <JobTable
       basePath={basePath}
-      columns={columnsFor(tab, sub, other, signed, names)}
+      columns={columnsFor(tab, sub, other, signed, names, canAttach)}
       rows={rows}
       total={total}
       carry={fullCarry}
@@ -546,7 +551,7 @@ export async function PendingView({
         {files === 'no' ? (
           <span className="filter-note">
             {total} งานยังไม่มีไฟล์ AN และ BL · ส่งอนุมัติไม่ได้จนกว่าจะแนบไฟล์
-            {other ? null : <>{' · '}<Link href="/intake/an?tab=attach">ไปหน้าแนบไฟล์ AN/BL เข้างาน</Link></>}
+            {!canAttach ? null : <>{' · '}<Link href="/intake/an?tab=attach">ไปหน้าแนบไฟล์ AN/BL เข้างาน</Link></>}
           </span>
         ) : null}
       </div>

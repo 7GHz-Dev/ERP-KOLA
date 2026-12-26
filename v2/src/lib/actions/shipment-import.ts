@@ -213,15 +213,13 @@ async function checkDrafts(drafts: ShipmentDraft[]) {
 }
 
 /**
- * ใครนำเข้าได้ — ปกติเป็นงานของ Import Officer
- * นำเข้าจากหน้า Waiting list (sourceType=BL) Senior / Head Officer ทำได้ด้วย เหมือนรับงานจาก BL ทีละใบ
+ * ใครนำเข้าได้ — ADMIN คนเดียว (ทีมขอ) ทั้งจากเมนู SYSTEM และหน้า Waiting list
  */
-const importRoles = (formData: FormData) =>
-  (formData.get('sourceType') === 'BL' ? ['PAINT', 'FAH', 'NAMKANG'] : ['PAINT']);
+const IMPORT_ROLES = ['ADMIN'];
 
 /** ตรวจไฟล์แล้วคืนผลให้ดูก่อน ยังไม่เขียนอะไรลงฐานข้อมูล */
 async function previewShipmentCsvImpl(formData: FormData): Promise<PreviewResult> {
-  await requireActiveSession(importRoles(formData));
+  await requireActiveSession(IMPORT_ROLES);
   const { drafts, skipped, hasHeader, fileName } = await parseUpload(formData);
   const rows = await checkDrafts(drafts);
   return { rows: rows.map(({ ids: _ids, ...r }) => r), skipped, hasHeader, fileName };
@@ -289,7 +287,7 @@ async function nextContainerNos(tx: Tx, code: string, count: number): Promise<st
  * ที่ต้องมานั่งไล่ลบเอง ซึ่งเสี่ยงกว่าการนำเข้าใหม่ทั้งไฟล์
  */
 async function importShipmentCsvImpl(formData: FormData) {
-  const user = await requireActiveSession(importRoles(formData));
+  const user = await requireActiveSession(IMPORT_ROLES);
   const fromBl = formData.get('sourceType') === 'BL';
   const { drafts, fileName } = await parseUpload(formData);
   const checked = await checkDrafts(drafts);

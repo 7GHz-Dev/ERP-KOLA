@@ -67,7 +67,6 @@ export function QuickAddMaster({
   const submit = (confirmed = false) => {
     const value = name.trim();
     if (!value) { setError(`กรุณากรอกชื่อ ${label}`); return; }
-    if (askClient && !askClient.value) { setError('เลือก Client in charge ก่อน — ส่งไปให้ผู้อนุมัติประกอบการพิจารณา'); return; }
     setError('');
     start(async () => {
       const fd = new FormData();
@@ -126,7 +125,7 @@ export function QuickAddMaster({
       )}
       {askClient ? (
         <div className="mini">
-          <span>Client in charge (ส่งไปให้ผู้อนุมัติดูประกอบ)</span>
+          <span>Client in charge (ไม่บังคับ · ส่งไปให้ผู้อนุมัติดูประกอบ)</span>
           <SearchSelect {...askClient} placeholder="พิมพ์ค้นหาผู้รับผิดชอบ" />
         </div>
       ) : null}

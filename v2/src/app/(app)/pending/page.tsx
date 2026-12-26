@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 export default async function PendingPage({
   searchParams,
 }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  await requireUserReady(['PAINT']);
+  const user = await requireUserReady(['PAINT']);
   return (
     <PendingView
       mode="paint"
@@ -16,13 +16,10 @@ export default async function PendingPage({
       title="Pending jobs"
       subtitle="BL → Final Invoice → Draft ใบขน → เตรียมเอกสารเดิน E (คำร้อง → รวมชุด → ส่งมอบคนเดินเอกสาร)"
       actions={(
-        <>
-          <Link className="button" href="/intake/an?tab=import">นำเข้า Shipment Detail</Link>
-          <Link className="button" href="/intake/an?tab=attach">แนบไฟล์ AN/BL เข้างาน</Link>
-          {/* เปิดเป็น popup ทับหน้านี้ — @drawer/(.)an-upload */}
-          <Link className="button primary" href="/an-upload">+ Arrival notice upload</Link>
-        </>
+        // เปิดเป็น popup ทับหน้านี้ — @drawer/(.)an-upload
+        <Link className="button primary" href="/an-upload">+ Arrival notice upload</Link>
       )}
+      canAttach={user.role === 'ADMIN'}
       searchParams={await searchParams}
     />
   );

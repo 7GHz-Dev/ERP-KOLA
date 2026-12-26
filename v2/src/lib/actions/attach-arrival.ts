@@ -10,7 +10,7 @@ import type { BlChoice } from '@/lib/match-bl';
 import { logActivity, newId, required, runAction, text } from './common';
 
 /**
- * แนบไฟล์ AN/BL เข้างานที่มีอยู่แล้ว
+ * แนบไฟล์ AN/BL เข้างานที่มีอยู่แล้ว — ADMIN เท่านั้น
  *
  * คู่กับการนำเข้า Shipment Detail จากไฟล์ตาราง — งานเข้าระบบไปแล้วแต่ยังไม่มีไฟล์
  * ตรงนี้เอาไฟล์มาใส่ทีหลังทีละหลายใบ โดยจับคู่จากเลข BL หรือ Waybill ที่อ่านได้ในไฟล์
@@ -31,7 +31,7 @@ const MAX_BYTES = 8 * 1024 * 1024;
  * งานที่เก็บเข้ากรุแล้วไม่เอามาด้วย เพราะไม่ควรมีไฟล์ใหม่เข้าไปอีก
  */
 export async function attachableBls(): Promise<BlChoice[]> {
-  await requireActiveSession(['PAINT']);
+  await requireActiveSession(['ADMIN']);
 
   const rows = await db
     .select({
@@ -82,7 +82,7 @@ export async function attachableBls(): Promise<BlChoice[]> {
  * แค่ถูกปิดสถานะ "ปัจจุบัน" ไว้ ย้อนดูได้ที่หน้าไฟล์ของงาน
  */
 async function attachArrivalFileImpl(formData: FormData) {
-  const user = await requireActiveSession(['PAINT']);
+  const user = await requireActiveSession(['ADMIN']);
   const blId = required(formData.get('blId'), 'BL ที่จะแนบไฟล์', 80);
   const sourceType = text(formData.get('sourceType'), 4) === 'BL' ? 'BL' : 'AN';
   const category = sourceType === 'AN' ? 'ARRIVAL_NOTICE' : 'BL';

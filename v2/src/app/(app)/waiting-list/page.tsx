@@ -31,7 +31,7 @@ const MODES = [
 /**
  * Waiting list (Senior / Head Officer) — งานที่เพิ่มจาก BL ก่อน Arrival Notice จากสายเรือมา
  *
- * หน้าเดียวจบ: นำเข้างานจาก BL ด้านบน (PDF ทีละใบ · หลายใบ · Excel) แล้วดูรายการที่รอ AN ด้านล่าง
+ * หน้าเดียวจบ: นำเข้างานจาก BL ด้านบน (PDF ทีละใบ · หลายใบ · Excel เฉพาะ ADMIN) แล้วดูรายการที่รอ AN ด้านล่าง
  * แทนเมนู Waiting BL เดิม (รายการ BL คร่าว ๆ ที่ไม่ใช่งานจริง) — ตอนนี้ทุกรายการเป็นงานจริงตั้งแต่ต้น
  * PAINT รับ AN ที่ BL ตรงกันจะเห็นเตือน "BL ซ้ำกับงานที่มีอยู่" แล้วแนบ AN เข้างานเดิมแทนการสร้างใหม่
  * Head Officer อนุมัติ AN แล้วงานย้ายไปแท็บ "เข้าตารางหลักแล้ว" เอง
@@ -40,11 +40,13 @@ const MODES = [
 export default async function WaitingListPage({
   searchParams,
 }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  await requireUserReady(['FAH', 'NAMKANG']);
+  const user = await requireUserReady(['FAH', 'NAMKANG']);
+  // นำเข้า Shipment Detail ทำได้เฉพาะ ADMIN (เซิร์ฟเวอร์ตรวจซ้ำตอนนำเข้า)
+  const modes = user.role === 'ADMIN' ? MODES : MODES.filter((m) => m.key !== 'import');
   const params = await searchParams;
   const one = (k: string) => (typeof params[k] === 'string' ? (params[k] as string).trim() : '');
   const tab = one('tab') === 'done' ? 'done' : 'open';
-  const mode = MODES.find((m) => m.key === one('add'))?.key ?? '';
+  const mode = modes.find((m) => m.key === one('add'))?.key ?? '';
   const { search, sortBy, sortDir, carry } = readParams(params, SEARCH_KEYS);
 
   const [{ rows, total }, counts, setup] = await Promise.all([
@@ -110,7 +112,7 @@ export default async function WaitingListPage({
         <div className="wl-import-head">
           <b>+ นำเข้างานจาก BL</b>
           <div className="chip-group">
-            {MODES.map((m) => (
+            {modes.map((m) => (
               <Link key={m.key} className={`chip-toggle${mode === m.key ? ' on' : ''}`} href={addHref(mode === m.key ? '' : m.key)} scroll={false}>
                 {m.label}
               </Link>
