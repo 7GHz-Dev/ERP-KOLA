@@ -110,3 +110,18 @@ export async function runAction<T>(work: () => Promise<T>): Promise<T | undefine
     redirect(`${base}${base.includes('?') ? '&' : '?'}err=${encodeURIComponent(message.slice(0, 300))}`);
   }
 }
+
+/**
+ * เหมือน runAction แต่คืนข้อความให้หน้าจอแสดงเอง ไม่พากลับหน้าเดิม
+ *
+ * การพากลับทำให้ Next ถอดหน้าทั้งหน้าออกแล้ววาดใหม่ ค่าที่กรอกค้างและไฟล์ที่เลือกไว้หายหมด
+ * จึงใช้กับหน้าที่ถือของค้างไว้ในเบราว์เซอร์ เช่นคิวไฟล์ของหน้ารับงาน
+ */
+export async function runInline<T>(work: () => Promise<T>): Promise<T | { error: string }> {
+  try {
+    return await work();
+  } catch (error) {
+    if (isFrameworkError(error)) throw error;
+    return { error: error instanceof Error && error.message ? error.message : 'ทำรายการไม่สำเร็จ' };
+  }
+}

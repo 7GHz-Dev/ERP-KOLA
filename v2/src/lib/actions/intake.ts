@@ -11,7 +11,7 @@ import { requireActiveSession, roleAllows } from '@/lib/auth';
 import { isOtherCargo } from '@/lib/other-cargo';
 import { buildKey, ensureBucket, uploadFile } from '@/lib/storage';
 import { nextContainerNos } from '@/lib/container-no';
-import { day, logActivity, newId, number, recordStatus, required, runAction, text } from './common';
+import { day, logActivity, newId, number, recordStatus, required, runAction, runInline, text } from './common';
 import {
   duplicateBlMessage, duplicateContainers, isBlDuplicateExempt, normalizeBlNo,
   type DuplicateBl,
@@ -73,8 +73,8 @@ async function masterIdByCode(type: string, code: string): Promise<string | null
 /*
  * รถยนต์เก่าที่ notify ไม่ใช่ KOLA ต้องเป็นงานประเภท MUO
  *
- * ฟอร์มทีละใบสลับให้ตั้งแต่บนหน้าจอแล้ว แต่ตรงนี้ตรวจซ้ำฝั่งเซิร์ฟเวอร์
- * เพราะโหมดรับหลายใบพร้อมกันส่งค่าตั้งต้นมาตรง ๆ ไม่ได้ผ่านหน้าจอนั้น
+ * ฟอร์มรับงานสลับให้ตั้งแต่บนหน้าจอแล้ว แต่ตรงนี้ตรวจซ้ำฝั่งเซิร์ฟเวอร์
+ * เพราะโหมดหลายใบแบบตารางในหน้า Waiting list ส่งค่าตั้งต้นมาตรง ๆ ไม่ได้ผ่านหน้าจอนั้น
  * และฟอร์มถูกยิงตรงได้ กติกาที่มีผลกับตัวเลขค่าใช้จ่ายจึงไม่ควรอยู่แค่ฝั่งเบราว์เซอร์
  */
 async function applyUsedCarRule(
@@ -377,6 +377,12 @@ export async function createJobFromIntake(formData: FormData) {
   return runAction(() => createJobFromIntakeImpl(formData));
 }
 
+/** รับงานจากคิวไฟล์ — ข้อผิดพลาดคืนเป็นข้อความ ไม่พากลับหน้าเดิม ไฟล์ใบอื่นในคิวจึงไม่หาย */
+export async function submitIntake(formData: FormData) {
+  return runInline(() => createJobFromIntakeImpl(formData));
+}
+
+/** เพิ่มจากกลางฟอร์มที่กรอกค้างอยู่เสมอ จึงคืนข้อผิดพลาดเป็นข้อความเช่นกัน */
 export async function quickAddMaster(formData: FormData) {
-  return runAction(() => quickAddMasterImpl(formData));
+  return runInline(() => quickAddMasterImpl(formData));
 }

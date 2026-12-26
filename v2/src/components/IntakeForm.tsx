@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { isKolaNotify } from '@/lib/job-types';
 import type { Option } from '@/lib/queries/master';
 import { extractPdfPieces, parseArrivalText } from '@/lib/parse-arrival';
@@ -63,16 +63,34 @@ const isUsedCarProduct = (product: string) =>
  */
 const MUST_HAVE = ['blNo', 'vessel', 'voyage', 'eta', 'grossWeight', 'containers'] as const;
 
+/**
+ * ฟอร์มนี้เป็นใบหนึ่งในคิวไฟล์ (IntakeQueue) — ไฟล์มาจากคิว ไม่มีช่องเลือกไฟล์ของตัวเอง
+ *
+ * ทุกใบที่ยังไม่บันทึกมีฟอร์มของตัวเองค้างไว้ สลับไปดูใบอื่นแล้วกลับมา ค่าที่แก้ไว้ยังอยู่ครบ
+ */
+export type QueuedFile = {
+  file: File;
+  /** ใบที่เปิดอยู่ — แผงดูเอกสารกางเฉพาะใบนี้ */
+  active: boolean;
+  /** ถึงคิวอ่านไฟล์แล้ว */
+  readNow: boolean;
+  onRead: (found: boolean) => void;
+  onSaved: (jobNo: string) => void;
+  /** ชั้น OCR/AI ของทุกใบเข้าแถวเดียวกัน ไม่ยิงขึ้นเซิร์ฟเวอร์พร้อมกันทั้งชุด */
+  runDeep: (job: () => Promise<void>) => void;
+};
+
 export function IntakeForm({
-  sourceType, options, defaults, action, templates = [],
+  sourceType, options, defaults, action, templates = [], queued,
 }: {
   sourceType: 'AN' | 'BL';
   options: IntakeOptions;
   defaults: IntakeDefaults;
   /** แบบร่างพื้นที่อ่านค่าที่ผู้ดูแลตั้งไว้ — ค่าจากกรอบมาก่อนตัวอ่านอัตโนมัติ */
   templates?: ParseTemplate[];
-  /** คืนเลขงานที่สร้าง เพื่อขึ้นข้อความแล้วล้างฟอร์มรอใบถัดไป */
-  action: (formData: FormData) => Promise<string | undefined>;
+  /** คืนเลขงานที่สร้าง เพื่อขึ้นข้อความแล้วล้างฟอร์มรอใบถัดไป · คืน error = แสดงในฟอร์มนี้ */
+  action: (formData: FormData) => Promise<string | { error: string } | undefined>;
+  queued?: QueuedFile;
 }) {
   const [blRows, setBlRows] = useState<BlRow[]>([{ blNo: '', shipperId: '', shipperName: '' }]);
   const [personId, setPersonId] = useState('');
@@ -140,14 +158,30 @@ export function IntakeForm({
   const [pickedFile, setPickedFile] = useState<File | null>(null);
   const [trimmedFile, setTrimmedFile] = useState<File | null>(null);
   const [pageInfo, setPageInfo] = useState<{ kept: number; total: number } | null>(null);
+  const [droppedPages, setDroppedPages] = useState<number[]>([]);
   const [showPreview, setShowPreview] = useState(false);
 
-  async function handleFile(file: File | undefined) {
-    if (!file) return;
+  // อ่านครั้งเดียวเมื่อถึงคิว — จำไว้ใน ref เพราะ StrictMode เรียก effect ซ้ำสองรอบ
+  const startedRef = useRef(false);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+  useEffect(() => {
+    if (!queued?.readNow || startedRef.current) return;
+    startedRef.current = true;
+    void handleFile(queued.file).then(queued.onRead);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued?.readNow]);
+
+  /** อ่านไฟล์แล้วเติมฟอร์ม — คืน true เมื่ออ่านพบข้อมูล */
+  async function handleFile(file: File | undefined): Promise<boolean> {
+    if (!file) return false;
     if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
       setStatusTone('error');
       setReadStatus('กรุณาเลือกไฟล์ PDF เท่านั้น');
-      return;
+      return false;
     }
     setStatusTone('');
     setReadStatus('กำลังอ่านไฟล์...');
@@ -156,6 +190,7 @@ export function IntakeForm({
     setPickedFile(file);
     setTrimmedFile(null);
     setPageInfo(null);
+    setDroppedPages([]);
     setShowPreview(true);
     try {
       /*
@@ -221,10 +256,16 @@ export function IntakeForm({
        */
       const need = MUST_HAVE.filter((k) => !filled[k]
         && !(k === 'containers' && result.containers.length));
-      if (need.length) await readDeeper(file, filled, result.containers.length > 0);
+      if (need.length) {
+        setReadStatus((s) => `${s}\nกำลังลองอ่านด้วย OCR / AI...`);
+        const deeper = () => readDeeper(file, filled, result.containers.length > 0);
+        if (queued) queued.runDeep(deeper); else await deeper();
+      }
+      return found > 0;
     } catch (error) {
       setStatusTone('error');
       setReadStatus(`อ่านไฟล์ไม่สำเร็จ: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 
@@ -233,13 +274,15 @@ export function IntakeForm({
    *
    * ส่งค่าที่อ่านได้แล้วไปด้วย เซิร์ฟเวอร์จะเติมเฉพาะช่องที่ยังว่าง
    * ไม่ทับของที่กรอบอ่านมาแล้ว เพราะกรอบแม่นกว่าเสมอ
+   * และไม่ทับช่องที่คนกรอกเองไปแล้วระหว่างรอ
    *
    * ชั้นนี้ล้มก็ไม่เป็นไร ค่าที่อ่านได้ก่อนหน้ายังอยู่ครบ แค่บอกให้รู้ว่าลองแล้วไม่ได้
    */
   async function readDeeper(
     file: File, have: Record<string, string>, haveContainers: boolean,
   ) {
-    setReadStatus((s) => `${s}\nกำลังลองอ่านด้วย OCR / AI...`);
+    // รอคิวอยู่แล้วใบนี้ถูกบันทึกหรือเอาออกไปก่อน ไม่ต้องเสียค่าอ่าน
+    if (!aliveRef.current) return;
     try {
       const body = new FormData();
       body.append('file', file);
@@ -259,20 +302,20 @@ export function IntakeForm({
       const extra: Record<string, string> = {};
       for (const k of scalars) {
         const v = typeof got[k] === 'string' ? String(got[k]) : '';
-        if (v && !have[k]) { extra[k] = v; added.push(k); }
+        if (v && !have[k] && !typed(k)) { extra[k] = v; added.push(k); }
       }
       if (Object.keys(extra).length) setParsed((p) => ({ ...p, ...extra }));
-      if (extra.portOfLoading) setOriginPort(extra.portOfLoading);
+      if (extra.portOfLoading) setOriginPort((cur) => cur || extra.portOfLoading);
 
       if (typeof got.blNo === 'string' && got.blNo && !have.blNo) {
-        setBlRows((rows) => [{ ...rows[0], blNo: String(got.blNo) }, ...rows.slice(1)]);
+        setBlRows((rows) => [{ ...rows[0], blNo: rows[0].blNo || String(got.blNo) }, ...rows.slice(1)]);
       }
       if (typeof got.shipperName === 'string' && got.shipperName) {
         const match = matchShipper(got.shipperName, options.shippers);
         if (match) {
-          setBlRows((rows) => [{
+          setBlRows((rows) => (rows[0].shipperId ? rows : [{
             ...rows[0], shipperId: match.id, shipperName: match.name,
-          }, ...rows.slice(1)]);
+          }, ...rows.slice(1)]));
           added.push('shipper');
         }
       }
@@ -280,11 +323,11 @@ export function IntakeForm({
       const containers = Array.isArray(got.containers) ? got.containers as string[] : [];
       const seals = Array.isArray(got.seals) ? got.seals as string[] : [];
       if (containers.length && !haveContainers) {
-        setContainerRows(containers.map((c, i) => ({
+        setContainerRows((rows) => (rows.some((r) => r.containerNo.trim()) ? rows : containers.map((c, i) => ({
           containerNo: c,
           containerType: defaults.containerType,
           sealNo: seals[i] ?? '',
-        })));
+        }))));
         added.push(`ตู้ ${containers.length} ตู้`);
       }
 
@@ -300,6 +343,22 @@ export function IntakeForm({
         error instanceof Error ? error.message : String(error)})`);
     }
   }
+
+  /**
+   * คนกรอกช่องนี้เองไปแล้วหรือยัง — ช่องพวกนี้ไม่ได้ถือค่าใน state จึงดูจากฟอร์มตรง ๆ
+   * BL TYPE มีค่าตั้งต้น SWB เสมอ จึงนับว่าแก้แล้วเมื่อไม่ใช่ค่านั้น
+   */
+  const typed = (name: string) => {
+    const el = formRef.current?.elements.namedItem(name);
+    const value = el instanceof HTMLInputElement || el instanceof HTMLSelectElement ? el.value.trim() : '';
+    return Boolean(value) && !(name === 'blType' && value === 'SWB');
+  };
+
+  /** บอกข้อผิดพลาดที่หัวฟอร์ม แล้วเลื่อนขึ้นไปให้เห็น เพราะปุ่มบันทึกอยู่ล่างสุด */
+  const fail = (message: string) => {
+    setFormError(message);
+    formRef.current?.scrollIntoView({ block: 'start' });
+  };
 
   /** สายเรือที่กรอกอยู่ — ช่องนี้ไม่ได้ถือค่าใน state จึงอ่านจากฟอร์มตรง ๆ */
   const currentShipline = () =>
@@ -338,6 +397,7 @@ export function IntakeForm({
     setPickedFile(null);
     setTrimmedFile(null);
     setPageInfo(null);
+    setDroppedPages([]);
     setShowPreview(false);
     setFormKey((n) => n + 1);
   }
@@ -349,16 +409,23 @@ export function IntakeForm({
     <form
       key={formKey}
       ref={formRef}
-      action={(formData) => {
+      /*
+       * ใช้ onSubmit ไม่ใช้ action เพราะ React ล้างช่องที่ไม่ได้ถือค่าใน state กลับเป็นค่าที่อ่านได้
+       * ทุกครั้งที่ action จบ — บันทึกไม่ผ่านแล้วค่าที่แก้ไว้ (เรือ ETA น้ำหนัก ฯลฯ) จะหายเงียบ ๆ
+       */
+      onSubmit={(e) => {
+        e.preventDefault();
+        const formData = new FormData(e.currentTarget);
         formData.set('blRows', JSON.stringify(blRows));
         formData.set('containerRows', JSON.stringify(containerRows));
         // ตัดหน้าแล้วให้ส่งตัวที่ตัดแล้วขึ้นไปแทนต้นฉบับที่ยังอยู่ในช่องเลือกไฟล์
-        if (trimmedFile) formData.set('file', trimmedFile);
+        const upload = trimmedFile ?? queued?.file;
+        if (upload) formData.set('file', upload);
 
         // ตู้เดียวกันอยู่สองแถวในงานเดียวไม่ได้ — หยุดก่อนส่ง แถวที่ซ้ำขึ้นสีแดงให้แล้ว
         const dup = duplicateContainers(containerRows.map((r) => r.containerNo));
         if (dup.length) {
-          setFormError(`เลขตู้ซ้ำกัน: ${dup.join(', ')} — ลบแถวที่ซ้ำก่อนบันทึก`);
+          fail(`เลขตู้ซ้ำกัน: ${dup.join(', ')} — ลบแถวที่ซ้ำก่อนบันทึก`);
           return;
         }
         setFormError('');
@@ -376,11 +443,21 @@ export function IntakeForm({
             if (!ok) return;
             formData.set('allowDuplicateBl', '1');
           }
-          const jobNo = await action(formData);
-          if (jobNo) resetForNext(jobNo);
+          let result: Awaited<ReturnType<typeof action>>;
+          try {
+            result = await action(formData);
+          } catch (error) {
+            // redirect ของ Next ต้องปล่อยผ่าน · ที่เหลือคือเน็ตหลุดหรือเซิร์ฟเวอร์ไม่ตอบ
+            if (String((error as { digest?: unknown } | null)?.digest ?? '').startsWith('NEXT_')) throw error;
+            fail('ส่งข้อมูลไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วกดบันทึกอีกครั้ง');
+            return;
+          }
+          if (!result) return;
+          if (typeof result === 'object') { fail(result.error); return; }
+          if (queued) queued.onSaved(result); else resetForNext(result);
         });
       }}
-      className="intake"
+      className={queued ? undefined : 'intake'}
     >
       {formError ? (
         <div className="alert-bar bad" role="alert">
@@ -396,12 +473,16 @@ export function IntakeForm({
       ) : null}
       <input type="hidden" name="sourceType" value={sourceType} />
 
-      <div className="section-title">อัปโหลด {sourceType === 'AN' ? 'Arrival Notice' : 'Bill of Lading'}</div>
-      <label className="drop-zone">
-        เลือกไฟล์ PDF เพื่อให้ระบบอ่านข้อมูลให้อัตโนมัติ
-        <input type="file" name="file" accept="application/pdf,.pdf" required
-          onChange={(e) => void handleFile(e.target.files?.[0])} />
-      </label>
+      {queued ? null : (
+        <>
+          <div className="section-title">อัปโหลด {sourceType === 'AN' ? 'Arrival Notice' : 'Bill of Lading'}</div>
+          <label className="drop-zone">
+            เลือกไฟล์ PDF เพื่อให้ระบบอ่านข้อมูลให้อัตโนมัติ
+            <input type="file" name="file" accept="application/pdf,.pdf" required
+              onChange={(e) => void handleFile(e.target.files?.[0])} />
+          </label>
+        </>
+      )}
       <div className={`read-status ${statusTone}`}>{readStatus}</div>
       {pickedFile ? (
         <div className="file-bar">
@@ -644,15 +725,17 @@ export function IntakeForm({
       </div>
     </form>
 
-    {showPreview && pickedFile ? (
+    {showPreview && pickedFile && (queued?.active ?? true) ? (
       <PdfPageTrimmer
         file={pickedFile}
+        initialDropped={droppedPages}
         title={`ตัวอย่าง ${sourceType === 'AN' ? 'ARRIVAL NOTICE' : 'BILL OF LADING'}`}
         onClose={() => setShowPreview(false)}
         // ตัดเสร็จแล้วไม่ปิดแผง คนกรอกยังต้องเปิดเอกสารดูไปกรอกไป
-        onApply={(trimmed, kept, total) => {
+        onApply={(trimmed, kept, total, dropped) => {
           setTrimmedFile(trimmed);
           setPageInfo({ kept, total });
+          setDroppedPages(dropped);
         }}
       />
     ) : null}

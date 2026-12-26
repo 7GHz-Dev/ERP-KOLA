@@ -31,6 +31,7 @@
     "test:layers": "tsx --tsconfig tsconfig.json tests/read-layers.ts && tsx --tsconfig tsconfig.json tests/read-ai-sanitize.ts",
     "test:transport": "tsx --tsconfig tsconfig.json tests/transport-request.ts && tsx --tsconfig tsconfig.json tests/transport-sent.ts && tsx --tsconfig tsconfig.json tests/transport-copy.ts && tsx --tsconfig tsconfig.json tests/transport-board.ts && tsx --tsconfig tsconfig.json tests/transport-rounds.ts && tsx --tsconfig tsconfig.json tests/transport-hub.ts && tsx --tsconfig tsconfig.json tests/transport-carry.ts && tsx --tsconfig tsconfig.json tests/transport-hub-board.ts",
     "test:import": "tsx --tsconfig tsconfig.json tests/used-car-type.ts && tsx --tsconfig tsconfig.json tests/shipment-import.ts && tsx --tsconfig tsconfig.json tests/shipment-xlsx.ts",
+    "test:intake": "tsx --tsconfig tsconfig.json tests/intake-queue.ts",
     "test:pending": "tsx --tsconfig tsconfig.json tests/pending-filter.ts",
     "test:bulk": "tsx --tsconfig tsconfig.json tests/bulk-decision.ts",
     "test:vessel": "tsx --tsconfig tsconfig.json tests/vessel-search.ts && tsx --tsconfig tsconfig.json tests/vessel-options.ts",

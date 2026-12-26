@@ -1689,6 +1689,24 @@ table.data td.col-pick, table.data th.col-pick { width: 34px; min-width: 34px; t
 .haul-terminal b { font-size: 13px; }
 .haul-legend { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 
+/* คิวไฟล์ของหน้ารับงาน — อยู่เหนือฟอร์มของใบที่เปิดอยู่ รายการยาวเลื่อนในกรอบ ไม่ดันฟอร์มลงไป */
+/* เผื่อที่ให้แถบ "ระบบทดสอบ" ที่ตรึงบนสุด ไม่งั้นข้อความผลบันทึกถูกบัง */
+.intake, .intake form { scroll-margin-top: 44px; }
+.file-queue { margin: 10px 0 0; padding: 0; list-style: none; max-height: 178px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.file-queue li { display: flex; align-items: center; gap: 8px; padding-right: 8px; }
+.file-queue li + li { border-top: 1px solid var(--line); }
+.file-queue li.active { background: var(--blue-soft); }
+.file-queue-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px;
+  border: 0; background: none; color: var(--ink); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.file-queue-open:disabled { cursor: default; color: var(--muted); }
+.file-queue-open > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-queue li.active .file-queue-open > span { font-weight: 700; }
+.file-queue-remove { border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; padding: 6px; cursor: pointer; }
+.file-queue-remove:hover { color: var(--red); }
+.file-queue-count { margin: 10px 0 0; font-size: 12px; font-weight: 600; color: var(--navy); }
+
 /* โหมดรับงานหลายใบพร้อมกัน */
 .batch { display: flex; flex-direction: column; gap: 12px; }
 .batch-table { max-height: 52vh; }

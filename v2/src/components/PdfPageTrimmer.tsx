@@ -25,17 +25,19 @@ const THUMB_WIDTH = 260;
 type Thumb = { page: number; url: string };
 
 export function PdfPageTrimmer({
-  file, title, onApply, onClose,
+  file, title, initialDropped, onApply, onClose,
 }: {
   file: File;
   title: string;
+  /** หน้าที่ตัดไว้แล้วจากการเปิดแผงครั้งก่อน — เปิดกลับมาต้องเห็นว่าตัดหน้าไหนไป */
+  initialDropped?: number[];
   /** ส่ง null เมื่อไม่ได้ตัดหน้าไหนออก แปลว่าใช้ไฟล์เดิมได้เลย */
-  onApply: (trimmed: File | null, kept: number, total: number) => void;
+  onApply: (trimmed: File | null, kept: number, total: number, dropped: number[]) => void;
   onClose: () => void;
 }) {
   const [thumbs, setThumbs] = useState<Thumb[]>([]);
   const [total, setTotal] = useState(0);
-  const [dropped, setDropped] = useState<Set<number>>(new Set());
+  const [dropped, setDropped] = useState<Set<number>>(() => new Set(initialDropped));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   /** ข้อความยืนยันหลังกดใช้ไฟล์ — แผงยังกางอยู่ ต้องบอกให้รู้ว่าบันทึกการตัดแล้ว */
@@ -152,6 +154,7 @@ export function PdfPageTrimmer({
           : new File([bytes as BlobPart], file.name, { type: 'application/pdf' }),
         keep.length,
         total,
+        [...dropped],
       );
       setApplied(keep.length === total
         ? `ใช้ทั้ง ${total} หน้า`

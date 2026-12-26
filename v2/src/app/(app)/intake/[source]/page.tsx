@@ -2,12 +2,11 @@ import { notFound } from 'next/navigation';
 import { requireUserReady, roleAllows } from '@/lib/auth';
 import { isOtherCargo } from '@/lib/other-cargo';
 import Link from 'next/link';
-import { IntakeForm } from '@/components/IntakeForm';
-import { IntakeBatch } from '@/components/IntakeBatch';
+import { IntakeQueue } from '@/components/IntakeQueue';
 import { ShipmentImport } from '@/components/ShipmentImport';
 import { AttachArrival } from '@/components/AttachArrival';
 import { Tabs } from '@/components/JobTable';
-import { createJobFromIntake } from '@/lib/actions/intake';
+import { submitIntake } from '@/lib/actions/intake';
 import { importShipmentCsv, previewShipmentCsv } from '@/lib/actions/shipment-import';
 import { attachArrivalFile, attachableBls } from '@/lib/actions/attach-arrival';
 import { intakeSetup } from '@/lib/queries/intake-setup';
@@ -15,22 +14,20 @@ import { intakeSetup } from '@/lib/queries/intake-setup';
 export const dynamic = 'force-dynamic';
 
 /*
- * สี่ทางเข้าของการรับงาน เรียงตามลำดับที่คนใช้จริง
+ * ทางเข้าของการรับงาน เรียงตามลำดับที่คนใช้จริง
  *
- * สองแท็บแรกรับงานจากไฟล์ AN/BL โดยตรง — ไฟล์มาก่อน งานตามมา
+ * แท็บแรกรับงานจากไฟล์ AN/BL โดยตรง — ไฟล์มาก่อน งานตามมา เลือกกี่ไฟล์ก็ได้ ตรวจและบันทึกทีละใบ
  * สองแท็บหลังเป็นทางเลือกสำหรับงานที่คีย์ไว้ในตาราง Excel แล้ว — ข้อมูลมาก่อน ไฟล์ตามมาทีหลัง
  * แยกเป็นสองขั้นเพราะไฟล์ PDF ของงานเก่ามักหาไม่ครบในคราวเดียว
  */
 const TABS = [
-  { key: 'one', label: 'ทีละใบ' },
-  { key: 'batch', label: 'หลายใบพร้อมกัน' },
+  { key: 'one', label: 'อัปโหลด PDF' },
   { key: 'import', label: 'นำเข้า Shipment Detail' },
   { key: 'attach', label: 'แนบไฟล์ AN/BL เข้างาน' },
 ];
 
 const HEAD: Record<string, string> = {
-  one: 'อัปโหลด PDF → ระบบอ่านข้อมูลและเติมฟอร์ม → ตรวจสอบ → บันทึก',
-  batch: 'เลือก PDF หลายไฟล์ → ระบบอ่านให้ทุกใบ → ตรวจในตาราง → บันทึกทีเดียว',
+  one: 'เลือก PDF ได้หลายไฟล์ → ระบบอ่านข้อมูลและเติมฟอร์ม → ตรวจสอบทีละใบ → บันทึกแล้วไปใบถัดไปเอง',
   import: 'เลือกไฟล์ตารางงาน (Excel หรือ .csv) → ระบบตรวจทั้งแผ่นให้ดูก่อน → ยืนยันนำเข้าทีเดียว',
   attach: 'เลือก PDF หลายไฟล์ → ระบบจับคู่กับ BL ที่มีในระบบให้เอง → ตรวจ → แนบทีเดียว',
 };
@@ -47,7 +44,7 @@ export default async function IntakePage({
   /*
    * Arrival notice upload เป็นงานของ Import Officer (PAINT)
    * BL Waiting Confirm เปิดให้ Senior / Head Officer ด้วย — เพิ่มงานจากปุ่มในหน้า Waiting list
-   * สองคนนี้ใช้ได้แค่รับทีละใบ/หลายใบ ส่วนนำเข้าไฟล์ตารางกับแนบ AN เข้างานยังเป็นงานของ PAINT
+   * สองคนนี้ใช้ได้แค่รับจากไฟล์ PDF ส่วนนำเข้าไฟล์ตารางกับแนบ AN เข้างานยังเป็นงานของ PAINT
    */
   const query = await searchParams;
   /*
@@ -59,7 +56,7 @@ export default async function IntakePage({
     sourceType === 'BL' ? ['PAINT', 'FAH', 'NAMKANG'] : otherType ? ['PAINT', 'NAMKANG'] : ['PAINT'],
   );
   const isPaint = roleAllows(user.role, ['PAINT']);
-  const tabs = isPaint ? TABS : TABS.filter((t) => t.key === 'one' || t.key === 'batch');
+  const tabs = isPaint ? TABS : TABS.filter((t) => t.key === 'one');
   const tabParam = query.tab;
   const tab = typeof tabParam === 'string' && tabs.some((t) => t.key === tabParam) ? tabParam : 'one';
 
@@ -93,7 +90,9 @@ export default async function IntakePage({
         </p>
       </div>
 
-      <Tabs basePath={`/intake/${source}`} items={tabs} active={tab} carry={otherType ? { jobType: otherType } : undefined} />
+      {tabs.length > 1 ? (
+        <Tabs basePath={`/intake/${source}`} items={tabs} active={tab} carry={otherType ? { jobType: otherType } : undefined} />
+      ) : null}
 
       {tab === 'attach' ? (
         <AttachArrival
@@ -104,21 +103,13 @@ export default async function IntakePage({
         />
       ) : tab === 'import' ? (
         <ShipmentImport preview={previewShipmentCsv} confirm={importShipmentCsv} />
-      ) : tab === 'batch' ? (
-        <IntakeBatch
-          sourceType={sourceType}
-          templates={templates}
-          options={options}
-          defaults={defaults}
-          action={createJobFromIntake}
-        />
       ) : (
-        <IntakeForm
+        <IntakeQueue
           sourceType={sourceType}
           templates={templates}
           options={options}
           defaults={defaults}
-          action={createJobFromIntake}
+          action={submitIntake}
         />
       )}
     </>

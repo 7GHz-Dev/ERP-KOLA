@@ -45,18 +45,14 @@ export function QuickAddMaster({
       fd.set('name', value);
       if (code.trim()) fd.set('code', code.trim());
       const result = await quickAddMaster(fd);
-      /*
-       * action คืนค่าเมื่อสำเร็จ ถ้าไม่มีค่าแปลว่ามีข้อผิดพลาด
-       * ซึ่ง runAction จะ redirect พร้อม ?err= แล้วแถบแจ้งเตือนของ layout เป็นคนแสดง
-       */
-      if (result?.id) {
-        onAdded(result);
-        setName('');
-        setCode('');
-        setOpen(false);
-        // ดึงรายการใหม่มาให้ช่องอื่นในหน้าเห็นด้วย
-        router.refresh();
-      }
+      // เพิ่มไม่ได้ (เช่นชื่อซ้ำ) บอกตรงนี้เลย ค่าที่กรอกค้างในฟอร์มข้างนอกต้องไม่หาย
+      if ('error' in result) { setError(result.error); return; }
+      onAdded(result);
+      setName('');
+      setCode('');
+      setOpen(false);
+      // ดึงรายการใหม่มาให้ช่องอื่นในหน้าเห็นด้วย
+      router.refresh();
     });
   };
 
