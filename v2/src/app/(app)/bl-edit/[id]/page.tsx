@@ -5,7 +5,7 @@ import { roleAllows } from '@/lib/auth';
 import { canDeleteBl, requireBlEditorPage } from '@/lib/job-actor';
 import { NAME_REQUEST_APPROVERS } from '@/lib/name-request';
 import { backTo, canTrimFile, editQueue, loadBlEdit } from '@/lib/queries/bl-edit';
-import { intakeOptions } from '@/lib/queries/master';
+import { intakeFormOptions } from '@/lib/queries/intake-setup';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +17,7 @@ export default async function BlEditPage({ params, searchParams }: {
   const { id } = await params;
   // Other cargo (MO / TO): Head Officer · งานที่รออนุมัติ B/L และงานใน Waiting list: Senior / Head Officer เปิดได้ด้วย
   const user = await requireBlEditorPage(id);
-  const [data, options, queue] = await Promise.all([loadBlEdit(id), intakeOptions(), editQueue(id, (await searchParams).queue)]);
+  const [data, options, queue] = await Promise.all([loadBlEdit(id), intakeFormOptions(), editQueue(id, (await searchParams).queue)]);
   if (!data) notFound();
 
   return (
@@ -31,7 +31,7 @@ export default async function BlEditPage({ params, searchParams }: {
             : <Link className="cell-link" href={data.waitingApproval ? '/nam/approve' : '/waiting-list'}>กลับไปหน้ารายการ</Link>}
         </p>
       </div>
-      <BlEditPanel key={data.job.id} queue={queue} containers={data.containers} job={data.job} options={options} source={data.source} other={data.other}
+      <BlEditPanel key={data.job.id} queue={queue} containers={data.containers} moreBls={data.moreBls} job={data.job} options={options} source={data.source} other={data.other}
         requestNames={!roleAllows(user.role, NAME_REQUEST_APPROVERS)}
         trimmable={canTrimFile(data, user.role)}
         deletable={data.deletable && await canDeleteBl(user, [id]) ? { waiting: data.waitingApproval, returnTo: backTo(data, user.role) } : null} />

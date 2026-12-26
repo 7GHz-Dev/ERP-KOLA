@@ -1,19 +1,20 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
-import { approvals, files, jobs, masterRecords } from '@/db/schema';
+import { approvals, containers, files, jobs, masterRecords } from '@/db/schema';
 import { formatDate } from '@/lib/format';
+import { loadBlRows } from '@/lib/queries/bl-edit';
 
 /**
  * ข้อมูลของงานสำหรับแผงตรวจก่อนอนุมัติของ NAMKANG
  *
- * คืนเป็นคู่ป้าย-ค่าที่จัดรูปแบบแล้ว เพราะฝั่งแผงอ่านอย่างเดียว ไม่ต้องแก้
+ * คืนเป็นค่าที่จัดรูปแบบแล้ว เพราะฝั่งแผงอ่านอย่างเดียว ไม่ต้องแก้
  * ส่ง id ของ master ไปให้แล้วให้ฝั่งนั้นไปหาชื่อเองจะเปลืองรอบโดยไม่จำเป็น
  */
 export async function loadBlReview(jobId: string) {
   const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId)).limit(1);
   if (!job) return null;
 
-  const ids = [job.consigneeId, job.notifyPartyId, job.personId, job.jobTypeId,
+  const ids = [job.shipperId, job.consigneeId, job.notifyPartyId, job.personId, job.jobTypeId,
     job.portId, job.terminalId].filter(Boolean) as string[];
   const masters = ids.length
     ? await db.select({ id: masterRecords.id, name: masterRecords.name })
@@ -37,6 +38,12 @@ export async function loadBlReview(jobId: string) {
     .orderBy(desc(approvals.requestedAt))
     .limit(1);
 
+  const [blRows, boxes] = await Promise.all([
+    loadBlRows(jobId),
+    db.select({ containerNo: containers.containerNo, containerType: containers.containerType, weight: containers.weight })
+      .from(containers).where(eq(containers.jobId, jobId)).orderBy(containers.createdAt, containers.containerNo),
+  ]);
+
   const num = (v: string | null) => (v ? String(Number(v)) : '');
 
   return {
@@ -45,29 +52,28 @@ export async function loadBlReview(jobId: string) {
     source: byCategory.get(job.sourceType === 'BL' ? 'BL' : 'ARRIVAL_NOTICE')
       ?? byCategory.get('ARRIVAL_NOTICE') ?? byCategory.get('BL'),
     other: byCategory.get(job.sourceType === 'BL' ? 'ARRIVAL_NOTICE' : 'BL'),
-    rows: [
-      ['Job No.', job.jobNo],
-      ['B/L No.', job.blNo ?? ''],
-      ['BL Type', job.blType ?? ''],
-      ['Shipline', job.shipline ?? ''],
-      ['Job Type', nameOf(job.jobTypeId)],
-      ['Vessel / Voyage', [job.vessel, job.voyage].filter(Boolean).join(' / ')],
-      ['ETA', formatDate(job.eta)],
-      ['DEM / DET', `${job.demDays ?? 'N/A'} / ${job.detDays ?? 'N/A'}`],
-      ['เมืองต้นทาง', job.originPort ?? ''],
-      ['Port of Discharge', nameOf(job.portId)],
-      ['Port Terminal', nameOf(job.terminalId)],
-      ['สินค้า', job.product ?? ''],
-      ['จำนวน', [num(job.unitAmount), job.packageType].filter(Boolean).join(' ')],
-      ['น้ำหนักรวม (KG)', num(job.grossWeight)],
-      ['มูลค่าสินค้า', [num(job.goodsValue), job.goodsCurrency].filter(Boolean).join(' ')],
-      ['Consignee', nameOf(job.consigneeId)],
-      ['Notify Party', nameOf(job.notifyPartyId)],
-      ['ผู้รับผิดชอบ', nameOf(job.personId)],
-      ['หมายเหตุถึงลูกค้า', job.customerNote ?? ''],
-    ] as Array<[string, string]>,
+    sheet: {
+      jobType: nameOf(job.jobTypeId), product: job.product ?? '',
+      eta: job.eta ? formatDate(job.eta) : '', shipline: job.shipline ?? '', vessel: job.vessel ?? '', voyage: job.voyage ?? '',
+      originPort: job.originPort ?? '', port: nameOf(job.portId), terminal: nameOf(job.terminalId),
+      // BL ใบเดียวคือเลข BL กับ Shipper ของงาน (แผงแก้ข้อมูลแก้ที่งาน)
+      bls: blRows.length > 1
+        ? blRows.map((b, i) => (i === 0
+          ? { shipper: nameOf(job.shipperId) || b.shipperName || '', blNo: job.blNo ?? b.blNo ?? '' }
+          : { shipper: b.shipperName ?? '', blNo: b.blNo ?? '' }))
+        : [{ shipper: nameOf(job.shipperId) || blRows[0]?.shipperName || '', blNo: job.blNo ?? '' }],
+      consignee: nameOf(job.consigneeId), notify: nameOf(job.notifyPartyId), client: nameOf(job.personId),
+      weight: num(job.grossWeight), quantity: num(job.unitAmount), packageType: job.packageType ?? '',
+      containers: boxes.map((b) => ({ containerNo: b.containerNo ?? '', containerType: b.containerType ?? '', weight: num(b.weight) })),
+      dem: job.demDays === null ? 'N/A' : String(job.demDays), det: job.detDays === null ? 'N/A' : String(job.detDays),
+      blType: job.blType ?? '',
+      goodsValue: [num(job.goodsValue), job.goodsValue ? job.goodsCurrency : ''].filter(Boolean).join(' '),
+      customerNote: job.customerNote ?? '',
+    },
   };
 }
+
+export type ReviewSheet = NonNullable<Awaited<ReturnType<typeof loadBlReview>>>['sheet'];
 
 export type ReviewQueue = { approvalIds: string[]; jobIds: string[]; labels: string[]; index: number };
 

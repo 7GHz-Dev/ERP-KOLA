@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { BlReviewPanel } from '@/components/BlReviewPanel';
-import { FileDrawerShell } from '@/components/FileDrawerShell';
+import { IntakeWindow } from '@/components/IntakeWindow';
 import { requireUserReady } from '@/lib/auth';
 import { loadBlReview, reviewQueue } from '@/lib/queries/bl-review';
 
@@ -19,22 +19,21 @@ export default async function BlReviewDrawer({ params, searchParams }: {
   if (!data) notFound();
 
   return (
-    <FileDrawerShell
-      title="ตรวจก่อนอนุมัติ"
-      fileName={data.job.blNo ?? data.job.jobNo}
+    <IntakeWindow
+      title={`ตรวจก่อนอนุมัติ · ${data.job.blNo ?? data.job.jobNo}`}
       meta={queue ? `งาน ${data.job.jobNo} · ${queue.index + 1}/${queue.jobIds.length}` : `งาน ${data.job.jobNo}`}
-      viewHref={data.source ? `/files/${data.source.id}` : '#'}
-      wide
+      escCloses
     >
       <BlReviewPanel
         key={jobId}
         jobId={jobId}
         queue={queue}
-        rows={data.rows}
+        sourceType={data.job.sourceType}
+        sheet={data.sheet}
         approvalId={data.approvalId}
         source={data.source}
         other={data.other}
       />
-    </FileDrawerShell>
+    </IntakeWindow>
   );
 }

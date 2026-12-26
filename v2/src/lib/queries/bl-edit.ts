@@ -1,6 +1,6 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { approvals, containers, files, jobs, masterRecords } from '@/db/schema';
+import { approvals, bls, containers, files, jobs, masterRecords } from '@/db/schema';
 import { OTHER_KINDS } from '@/lib/other-cargo';
 import { roleAllows } from '@/lib/auth';
 
@@ -42,12 +42,15 @@ export async function loadBlEdit(jobId: string) {
     id: containers.id, containerNo: containers.containerNo, containerType: containers.containerType,
     sealNo: containers.sealNo, weight: containers.weight,
   }).from(containers).where(eq(containers.jobId, jobId)).orderBy(containers.createdAt, containers.containerNo);
+  const blRows = await loadBlRows(jobId);
   return {
     job,
     containers: boxes.map((b) => ({
       id: b.id, containerNo: b.containerNo ?? '', containerType: b.containerType ?? '', sealNo: b.sealNo ?? '',
       weight: b.weight === null ? '' : String(Number(b.weight)),
     })),
+    // แผงนี้แก้ BL ใบแรก (เลข BL ของงาน) ใบที่เหลือแสดงให้รู้ว่ามี
+    moreBls: blRows.length > 1 ? blRows.slice(1) : [],
     deletable: !appr.some((a) => a.status === 'APPROVED'),
     waitingApproval: appr.some((a) => a.status === 'PENDING'),
     returnTo: kind ? `/other/${kind}?tab=bl` : '/pending?tab=bl',
@@ -57,6 +60,12 @@ export async function loadBlEdit(jobId: string) {
     other: byCategory.get(job.sourceType === 'BL' ? 'ARRIVAL_NOTICE' : 'BL'),
   };
 }
+
+/** BL ของงาน ใบแรกคือใบที่เป็นเลข BL ของงาน */
+export const loadBlRows = (jobId: string) => db
+  .select({ blNo: bls.blNo, shipperName: bls.shipperName })
+  .from(bls).innerJoin(jobs, eq(jobs.id, bls.jobId)).where(eq(bls.jobId, jobId))
+  .orderBy(sql`${bls.blNo} is not distinct from ${jobs.blNo} desc`, bls.createdAt, bls.blNo);
 
 /** ตัดหน้าไฟล์ AN/BL = อัปไฟล์ทับ ทำได้เฉพาะคนที่อัปไฟล์นี้ได้ (UPLOAD_ROLES ใน actions/files.ts) */
 export const canTrimFile = (data: { returnTo: string }, role: string) =>

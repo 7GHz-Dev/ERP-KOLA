@@ -17,23 +17,27 @@ async function usedProducts() {
   return [...new Set([DEFAULT_PRODUCT, ...rows.map((r) => r.name!.trim())])].map(choice);
 }
 
-/**
- * ข้อมูลตั้งต้นของฟอร์มรับงาน (ตัวเลือก Master Data · ค่าตั้งต้น · แบบร่างพื้นที่อ่าน PDF)
- * ใช้ร่วมกันระหว่างหน้า Arrival notice upload กับหน้า Waiting list — ฟอร์มเดียวกัน ค่าตั้งต้นต้องตรงกัน
- */
-export async function intakeSetup() {
-  const [master, ids, templates, products] = await Promise.all([
-    intakeOptions(),
-    intakeDefaults(),
-    activeParseTemplates(),
-    usedProducts(),
-  ]);
-  const options = {
+/** ตัวเลือกในช่องของฟอร์มรับงาน — แผงแก้ข้อมูล BL ใช้ชุดเดียวกัน */
+export async function intakeFormOptions() {
+  const [master, products] = await Promise.all([intakeOptions(), usedProducts()]);
+  return {
     ...master,
     products,
     // รายชื่อเดียวกับแบบฟอร์มจดหมายแลก DO · ที่นั่นเก็บ YANG MING ไว้เป็น "KOLA YANG MING"
     shiplines: SHIPPING_LINES.map((l) => choice(l.replace('KOLA ', ''))),
   };
+}
+
+/**
+ * ข้อมูลตั้งต้นของฟอร์มรับงาน (ตัวเลือก Master Data · ค่าตั้งต้น · แบบร่างพื้นที่อ่าน PDF)
+ * ใช้ร่วมกันระหว่างหน้า Arrival notice upload กับหน้า Waiting list — ฟอร์มเดียวกัน ค่าตั้งต้นต้องตรงกัน
+ */
+export async function intakeSetup() {
+  const [options, ids, templates] = await Promise.all([
+    intakeFormOptions(),
+    intakeDefaults(),
+    activeParseTemplates(),
+  ]);
   // DEM / DET ตั้งต้นเป็น N/A (ว่าง) — FAH กรอกจาก Invoice DO ที่หน้า Upload Invoice of D/O ก่อนส่ง Partner
   const demDays = '';
   const detDays = '';

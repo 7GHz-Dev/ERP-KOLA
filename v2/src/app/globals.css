@@ -1689,12 +1689,17 @@ table.data td.col-do-pay .do-pay-cell b { font-size: 12px; overflow-wrap: anywhe
 a.name-card:hover { border-color: var(--blue); }
 .name-card.open { gap: 8px; border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 .name-asked { font-size: 17px; }
+/* ชนิดชื่อที่ขอ (Shipper / Consignee / …) — ต้องเห็นก่อนอย่างอื่นว่ากำลังอนุมัติอะไร */
+.name-kind {
+  align-self: flex-start; padding: 2px 10px; border-radius: 6px; font-size: 14px; font-weight: 700; line-height: 1.5;
+  background: var(--blue-soft); color: var(--blue);
+}
+.name-card.open > .name-kind { padding: 4px 16px; font-size: 24px; line-height: 1.4; background: var(--blue); color: #fff; }
 .name-decide { display: flex; flex-direction: column; gap: 6px; }
 .name-decide input {
   width: 100%; min-height: 34px; padding: 6px 10px; font: inherit; font-weight: 600; color: var(--ink);
   border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
 }
-.bl-review-edit { margin-right: auto; }
 
 /* รายงานอนุมัติ / แก้ไข (Admin) */
 .report-filter input:not([type="checkbox"]) {
@@ -1797,15 +1802,55 @@ table.data td.col-pick, table.data th.col-pick { width: 34px; min-width: 34px; t
 .intake-popup .form-actions {
   position: sticky; bottom: 0; padding: 10px 0; background: var(--surface); border-top: 1px solid var(--line);
 }
-.intake-popup .trim-root { position: static; }
-.intake-popup .trim-drawer { position: absolute; inset: 0 0 0 auto; width: var(--doc-w); box-shadow: none; border-left: 1px solid var(--line); }
-.intake-popup .trim-drawer .drawer-header { min-height: 44px; padding: 6px 14px; }
+.intake-popup .trim-root, .bl-sheet .trim-root { position: static; }
+.intake-popup .trim-drawer, .bl-sheet .trim-drawer { position: absolute; inset: 0 0 0 auto; width: var(--doc-w); box-shadow: none; border-left: 1px solid var(--line); }
+.intake-popup .trim-drawer .drawer-header, .bl-sheet .drawer-header { min-height: 44px; padding: 6px 14px; }
 .intake-popup:has(.trim-drawer) .intake-popup-scroll { margin-right: var(--doc-w); }
 /* หน้าหลังไม่ต้องหลบแผง เพราะแผงอยู่ในหน้าต่างแล้ว */
-body.has-trim-pane:has(.intake-popup) .main { padding-right: 20px; }
+body.has-trim-pane:has(.intake-popup, .bl-sheet) .main { padding-right: 20px; }
 @media (max-width: 1000px) {
   .intake-popup { --doc-w: 100%; inset: 30px 0 0; border-radius: 0; }
   .intake-popup:has(.trim-drawer) .intake-popup-scroll { margin-right: 0; }
+}
+
+/*
+ * แผงแก้ข้อมูล BL / ตรวจก่อนอนุมัติ — หน้าตาและสัดส่วนเดียวกับหน้าต่าง Arrival notice upload ข้างบน
+ * ช่องอยู่ซ้าย เอกสารอยู่ขวากว้าง --doc-w เท่ากัน · เปิดเป็นหน้าเต็ม (รีเฟรช) ก็ใช้โครงเดียวกัน
+ */
+.bl-edit.bl-sheet {
+  --doc-w: 64%;
+  position: relative; flex: 1; min-width: 0; gap: 0; overflow: hidden; background: var(--surface);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) var(--doc-w);
+}
+.main > .bl-sheet { border: 1px solid var(--line); border-radius: 8px; }
+.bl-sheet > .bl-edit-form { display: block; padding: 16px 16px 0; }
+.bl-sheet > .bl-edit-view { border-left: 1px solid var(--line); background: var(--canvas); }
+.bl-sheet .file-bar { margin: 0 0 12px; }
+.bl-sheet .sheet-doc-body { flex: 1; min-height: 0; display: flex; padding: 8px; }
+.bl-sheet .sheet-doc-body .slip-empty { flex: 1; }
+.bl-sheet .drawer-nav .button.on { background: var(--blue); border-color: var(--blue); }
+.bl-sheet .bl-edit-actions {
+  justify-content: flex-start; margin-top: 14px; padding: 10px 0; background: var(--surface);
+}
+.bl-sheet .bl-edit-actions .bl-edit-delete, .bl-sheet .bl-edit-actions .bl-review-edit { margin: 0 0 0 auto; }
+.bl-sheet .extract-control input, .bl-sheet .extract-control select, .bl-sheet .extract-control textarea { font-size: 12px; }
+.bl-sheet .extract-control textarea {
+  display: block; width: 100%; padding: 5px 7px; resize: vertical;
+  border: 1px solid var(--line); border-radius: 6px; font-family: inherit; color: var(--ink);
+}
+.bl-sheet .field-with-add > select, .bl-sheet .field-with-add > .search-select { min-width: 0; }
+/* แถวที่ไม่มีปุ่มลบท้ายแถว */
+.intake-grid .repeat-row.fixed { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.intake-grid .repeat-row.container.fixed { grid-template-columns: minmax(0, 1.3fr) minmax(0, .7fr) minmax(0, .8fr); }
+.sheet-value {
+  min-height: 32px; padding: 6px 7px; font-size: 12px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); color: var(--ink);
+}
+@media (max-width: 1000px) {
+  .bl-edit.bl-sheet { --doc-w: 100%; display: block; height: auto; overflow: visible; }
+  .intake-popup-body:has(> .bl-sheet) { display: block; overflow: auto; }
+  .bl-sheet > .bl-edit-form { overflow: visible; }
+  .bl-sheet .bl-edit-file { height: 60vh; }
 }
 
 /* โหมดรับงานหลายใบพร้อมกัน */
@@ -3168,12 +3213,6 @@ img.cgi-doc-file { overflow: auto; }
 .bl-queue { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; padding: 6px 8px; border-radius: 8px; background: var(--blue-soft); border: 1px solid var(--line); }
 .bl-queue select { flex: 1; min-width: 160px; font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .bl-queue-dirty { color: var(--amber); font-weight: 700; }
-
-/* แผงแก้ข้อมูล BL — ตารางตู้ */
-.bl-boxes { margin-top: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.bl-boxes-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 13px; }
-.bl-boxes-table td { padding: 3px 4px; }
-.bl-boxes-table input, .bl-boxes-table select { width: 100%; font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; }
 
 /* Upload Invoice of D/O — แผงแบบแก้ข้อมูล BL (ฟอร์มซ้าย ไฟล์ขวา) */
 .do-pane-grid .do-pane-form .do-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }

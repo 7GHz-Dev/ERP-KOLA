@@ -31,7 +31,8 @@ export default async function BlReviewPage({ params, searchParams }: {
         key={jobId}
         jobId={jobId}
         queue={queue}
-        rows={data.rows}
+        sourceType={data.job.sourceType}
+        sheet={data.sheet}
         approvalId={data.approvalId}
         source={data.source}
         other={data.other}

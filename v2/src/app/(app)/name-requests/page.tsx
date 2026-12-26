@@ -10,6 +10,9 @@ export const dynamic = 'force-dynamic';
 
 const coded = (r: { code: string | null; name: string }) => [r.code, r.name].filter(Boolean).join(' · ');
 
+/** ข้อมูลของใบงานที่ไม่ต้องแสดงในคำขอ (ทีมขอ) — ดูจากเอกสารที่แนบด้านขวาได้อยู่แล้ว */
+const HIDDEN = new Set(['B/L No.', 'Vessel / Voyage', 'ETA', 'Shipper', 'Consignee', 'Notify Party']);
+
 /**
  * คำขอเพิ่ม Shipper / Consignee / Notify Party / Client in charge — Senior หรือ Head Officer คนใดคนหนึ่งอนุมัติ
  *
@@ -38,7 +41,7 @@ export default async function NameRequestsPage({ searchParams }: {
             {/* ใบที่กำลังตรวจอยู่บนสุดเสมอ ปุ่มอนุมัติไม่ต้องเลื่อนหา */}
             {[current, ...rows.filter((r) => r !== current)].map((r) => (r.id !== current.id ? (
               <Link key={r.id} className="name-card" href={`/name-requests?id=${r.id}`} scroll={false}>
-                <small>{r.label} · {r.sources[0]?.label}</small>
+                <small><span className="name-kind">{r.label}</span>{r.sources[0]?.label}</small>
                 <b>{r.name}</b>
                 <small>
                   Client in charge: {r.sources[0]?.client || 'ไม่ได้ระบุ'}
@@ -47,7 +50,7 @@ export default async function NameRequestsPage({ searchParams }: {
               </Link>
             ) : (
               <section key={r.id} className="name-card open" aria-current="true">
-                <small>{r.label}</small>
+                <span className="name-kind">{r.label}</span>
                 <b className="name-asked">{r.name}</b>
                 <small>ขอโดย {r.request.byName} · {formatDateTime(r.request.at)}</small>
 
@@ -70,7 +73,7 @@ export default async function NameRequestsPage({ searchParams }: {
                   {r.type === 'people' ? null : (
                     <div className="review-row client"><dt>Client in charge</dt><dd>{source?.client || 'ไม่ได้ระบุ'}</dd></div>
                   )}
-                  {source?.rows.map(([k, v]) => <div key={k} className="review-row"><dt>{k}</dt><dd>{v}</dd></div>)}
+                  {source?.rows.filter(([k]) => !HIDDEN.has(k)).map(([k, v]) => <div key={k} className="review-row"><dt>{k}</dt><dd>{v}</dd></div>)}
                 </dl>
                 <DecideName id={r.id} asked={r.name} label={r.label} similar={r.similar.map(coded)} />
               </section>
