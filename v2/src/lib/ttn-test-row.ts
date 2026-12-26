@@ -34,6 +34,15 @@ export function sheetValuesForTtn(row: Pick<SheetRowForTtn, 'sheetCustomer' | 'w
 }
 
 /**
+ * แถวจากงาน KOLA + ค่าของแถวชีต / แพลน
+ * ท่า: ใช้ Port Terminal ของงาน · งานไม่ได้กรอก = ใช้ท่าของแถวแพลน
+ */
+export function jobRowWithSheet<T extends Record<string, unknown>>(jobRow: T, row: Pick<SheetRowForTtn, 'sheetCustomer' | 'weightKg' | 'port'>) {
+  const port = String(jobRow.port ?? '').trim() || (row.port ?? '').trim() || null;
+  return { ...jobRow, ...sheetValuesForTtn(row), port };
+}
+
+/**
  * แถวชีตที่ไม่มีตู้ของงาน KOLA ให้ใช้ (จับคู่งานไม่ได้ หรืองานยังไม่มีรายการตู้) → แถวทดสอบจากข้อมูลในชีต ตู้ละแถว
  * source_ref = KTEST-SHEET-<BL>-<เลขตู้> (ส่งซ้ำ = อัปเดตงานทดสอบเดิม) · ไม่มีเลขตู้ = ไม่มีแถว (TTN รับตู้ละแถว)
  * ปลายทางใส่เฉพาะที่แน่ใจ (แท็บ MAESOT FREEZONE = MSFZ) เหมือนการสั่งลากจริง

@@ -63,3 +63,16 @@ assert.equal(transit[0].port, null);
 assert.deepEqual(sheetTtnRows({ ...sheetRow, containers: [] }, null), []);
 
 console.log('ttn-test sheet rows: ok');
+
+// ---- ท่า: งาน KOLA ไม่ได้กรอก Port Terminal → ใช้ท่าของแถวแพลน (26 ธ.ค. 69: 4 ตู้ไปถึง ERP TTN โดยไม่มีท่า ทั้งที่แพลนมี) ----
+import { jobRowWithSheet } from '../src/lib/ttn-test-row';
+
+const plan = { sheetCustomer: 'ลูกค้า ก', weightKg: 40180, port: ' 2853 (SiamCSP) ' };
+assert.deepEqual(jobRowWithSheet({ container_no: 'X', port: null, weight_doc_kg: 9000 }, plan),
+  { container_no: 'X', port: '2853 (SiamCSP)', weight_doc_kg: 40180, pic: 'ลูกค้า ก' });
+assert.equal(jobRowWithSheet({ port: '  ' }, plan).port, '2853 (SiamCSP)');
+// งานกรอกท่าไว้แล้ว = ใช้ของงานเหมือนเดิม · ไม่มีทั้งสองฝั่ง = null
+assert.equal(jobRowWithSheet({ port: 'B5' }, plan).port, 'B5');
+assert.equal(jobRowWithSheet({ port: null }, { ...plan, port: '' }).port, null);
+
+console.log('ttn-test port fallback: ok');

@@ -2,7 +2,7 @@ import { inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { containers } from '@/db/schema';
 import { ttnRows, type TtnRow } from '@/lib/ttn';
-import { sheetTtnRows, sheetValuesForTtn } from '@/lib/ttn-test-row';
+import { jobRowWithSheet, sheetTtnRows } from '@/lib/ttn-test-row';
 import type { TrPreviewRow } from '@/lib/transport-request/parse';
 
 /**
@@ -32,8 +32,8 @@ export async function ttnRowsForSheetRows(merged: TrPreviewRow[]): Promise<{ byL
     if (!r.bl) { skip('ไม่มีเลข BL'); continue; }
     if (r.jobId && doneJobs.has(r.jobId)) { skip('งาน KOLA เดียวกับแถวก่อนหน้า (ส่งไปแล้วในรอบนี้)'); continue; }
     const ids = r.jobId ? boxIdsOf.get(r.jobId) ?? [] : [];
-    // แถวจากงาน KOLA ก็ใช้ CUSTOMER / WEIGHT ของชีต (PIC · น้ำหนักรวม) — sheetTtnRows ใส่ให้เองอยู่แล้ว
-    const fromJob = ids.length ? (await ttnRows(ids, r.transportDate)).map((x) => ({ ...x, ...sheetValuesForTtn(r) })) : [];
+    // แถวจากงาน KOLA ก็ใช้ CUSTOMER / WEIGHT ของชีต (PIC · น้ำหนักรวม) และท่าของชีตเมื่องานไม่ได้กรอก — sheetTtnRows ใส่ให้เองอยู่แล้ว
+    const fromJob = ids.length ? (await ttnRows(ids, r.transportDate)).map((x) => jobRowWithSheet(x, r)) : [];
     const built = fromJob.length ? fromJob : sheetTtnRows(r, r.jobNo);
     if (!built.length) { skip(r.jobId ? 'งาน KOLA และชีตยังไม่มีเลขตู้' : 'ไม่พบใน KOLA และชีตไม่มีเลขตู้'); continue; }
     if (r.jobId) doneJobs.add(r.jobId);
