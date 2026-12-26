@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '@/db';
 import { doHandoffs, jobs } from '@/db/schema';
+import { PENDING_PREFIX } from '@/lib/name-request';
 import { latestApproval, notPartnerRelease, otherCargo, otherQueue, QUEUE, type JoinContext } from './jobs';
 
 /** ตัวเลขสรุปทั้งหมดใน query เดียว แทนการนับทีละอย่างแบบระบบเดิม */
@@ -144,6 +145,9 @@ async function navCountsMain() {
                            where dh.job_id = ${jobs.id} and dh.sent_at is not null)))::int`,
       queue: sql<number>`(select count(*) from automation_tasks
                           where status in ('QUEUED', 'PROCESSING'))::int`,
+      // คำขอเพิ่ม Shipper / Consignee / Notify Party ที่รอ Senior หรือ Head Officer อนุมัติ
+      nameRequests: sql<number>`(select count(*) from master_records
+                                 where is_active = false and value like ${`${PENDING_PREFIX}%`})::int`,
       // ต้องตรงกับ QUEUE.haul('wait') — งาน (ไม่ใช่ MUO) ที่ส่ง Partner แล้วแต่ยังมีตู้ที่ไม่ได้ส่งแพลน
       haulWait: sql<number>`count(*) filter (
         where ${jobs.eofficeSentAt} is not null

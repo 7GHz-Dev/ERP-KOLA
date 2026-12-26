@@ -29,8 +29,6 @@ export type QueueState<F extends QueueFile> = {
 
 export type QueueEvent<F extends QueueFile> =
   | { type: 'add'; files: F[] }
-  /** ข้ามใบที่เปิดอยู่ไปก่อน — ยังอยู่ในคิว วนกลับมาหลังใบอื่น */
-  | { type: 'skip' }
   | { type: 'read'; id: number; found: boolean }
   | { type: 'saved'; id: number; jobNo: string }
   | { type: 'remove'; id: number };
@@ -40,11 +38,10 @@ export const emptyQueue = { items: [], activeId: null, nextId: 1 };
 const sameFile = (a: QueueFile, b: QueueFile) =>
   a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
 
-/** ใบที่ยังไม่บันทึกถัดจากใบนี้ ถ้าไม่มีแล้ววนกลับไปหาใบที่ข้ามไว้ข้างหน้า */
+/** ใบที่ยังไม่บันทึกถัดจากใบนี้ */
 function openAfter<F extends QueueFile>(items: QueueItem<F>[], id: number): number | null {
   const at = items.findIndex((i) => i.id === id);
-  const order = [...items.slice(at + 1), ...items.slice(0, Math.max(at, 0))];
-  return order.find((i) => !i.jobNo)?.id ?? null;
+  return items.slice(at + 1).find((i) => !i.jobNo)?.id ?? null;
 }
 
 /** ไม่มีใบไหนกำลังอ่านอยู่ ก็เริ่มอ่านใบที่เปิดอยู่ก่อน แล้วค่อยไล่ตามลำดับ */
@@ -73,9 +70,6 @@ function apply<F extends QueueFile>(state: QueueState<F>, event: QueueEvent<F>):
         : items.find((i) => !i.jobNo)?.id ?? null;
       return { items, activeId, nextId };
     }
-    case 'skip':
-      return state.activeId === null
-        ? state : { ...state, activeId: openAfter(state.items, state.activeId) ?? state.activeId };
     case 'read':
       return {
         ...state,
@@ -84,7 +78,6 @@ function apply<F extends QueueFile>(state: QueueState<F>, event: QueueEvent<F>):
       };
     case 'saved': {
       const items = state.items.map((i) => (i.id === event.id ? { ...i, jobNo: event.jobNo } : i));
-      // ระหว่างรอบันทึกอาจข้ามไปใบอื่นแล้ว ไม่ดึงกลับ
       const activeId = state.activeId === event.id ? openAfter(items, event.id) : state.activeId;
       return { ...state, items, activeId };
     }

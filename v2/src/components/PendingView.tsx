@@ -14,6 +14,8 @@ import { sql } from 'drizzle-orm';
 import { jobs } from '@/db/schema';
 import { hasArrivalFiles, listJobs, otherQueue, QUEUE, type JobRow } from '@/lib/queries/jobs';
 import { queueCounts } from '@/lib/queries/dashboard';
+import { nameRequestMessage, type JobNameRequest } from '@/lib/name-request';
+import { nameRequestsOfJobs } from '@/lib/queries/name-request';
 import { DRAFT_WORKER_MODE, onlineWorkers } from '@/lib/worker-status';
 import { DraftWorkerBar } from '@/components/DraftWorkerBar';
 
@@ -88,6 +90,8 @@ function columnsFor(
   sub: 'wait' | 'approve',
   other: boolean,
   signed: Column[] = [],
+  /** งานที่ใช้ชื่อซึ่งยังไม่ผ่านอนุมัติ — ส่งอนุมัติ B/L ยังไม่ได้ */
+  names: Map<string, JobNameRequest[]> = new Map(),
 ): Column[] {
   // ไม่บังคับราคาจาก Sale ที่ขั้น Draft ใบขนแล้ว (ทีมขอ)
   // งาน Other cargo กดแล้วอนุมัติทันที — ใช้คำว่า "ยืนยัน" แทน "ส่งอนุมัติ" ให้ตรงกับที่เกิดขึ้นจริง
@@ -113,7 +117,7 @@ function columnsFor(
         label: '', kind: 'actions' as const, className: 'col-pick',
         header: <PickAllBox />,
         // งานที่ยังไม่มีไฟล์ติ๊กไม่ได้ ไม่งั้นกด "ส่งอนุมัติทั้งหมด" แล้วจะติดเป็นใบ ๆ
-        render: (r: JobRow) => (hasFile(r) ? <PickBox id={r.id} /> : null),
+        render: (r: JobRow) => (hasFile(r) && !names.has(r.id) ? <PickBox id={r.id} /> : null),
       }] : []),
       col.createdAt(), col.clientInCharge(), col.source(), col.shipper(), col.blNo(),
       col.consignee(), col.eta(), col.demDet(),
@@ -122,6 +126,15 @@ function columnsFor(
         render: (r) => (
           <div className="row-actions">
             <ApprovalBadge status={r.anStatus} />
+            {(['PENDING', 'REJECTED'] as const).map((state) => {
+              const list = (names.get(r.id) ?? []).filter((n) => n.state === state);
+              const labels = [...new Set(list.map((n) => n.label))].join(' · ');
+              return list.length ? (
+                <span key={state} className={`badge ${state === 'PENDING' ? 'pending' : 'rejected'}`} title={list.map(nameRequestMessage).join('\n')}>
+                  {state === 'PENDING' ? `รออนุมัติชื่อ ${labels}` : `${labels} ไม่ผ่าน — แก้ไข`}
+                </span>
+              ) : null;
+            })}
             <ShowReason reason={r.anStatus === 'REJECTED' ? r.anReason : null} />
             {/* ยังไม่เข้าตารางหลัก ลบได้ทั้งตอนรอส่ง และตอนส่งไปรอ Head Officer อนุมัติ */}
             {sub === 'approve' ? <DeleteJob jobId={r.id} jobNo={r.jobNo} waiting /> : null}
@@ -133,7 +146,7 @@ function columnsFor(
                 */}
                 <Link className="button tiny" href={`/bl-edit/${r.id}`}>แก้ไข</Link>
                 <DeleteJob jobId={r.id} jobNo={r.jobNo} />
-                {hasFile(r) ? (
+                {hasFile(r) && names.has(r.id) ? null : hasFile(r) ? (
                   <RequestApproval jobId={r.id} type="AN" label={sendLabel('AN', r.anStatus === 'REJECTED')} auto={other} />
                 ) : other ? (
                   <span className="badge pending">ยังไม่มีไฟล์ AN/BL — แนบที่แผงสรุปงาน</span>
@@ -448,6 +461,7 @@ export async function PendingView({
     tab === 'signed' ? signedColumns(false) : Promise.resolve([] as Column[]),
   ]);
 
+  const names = tab === 'bl' ? await nameRequestsOfJobs(rows.map((r) => r.id)) : undefined;
   const tabsWithCount = tabs.map((t) => ({ ...t, count: counts[t.key] || undefined }));
 
   /*
@@ -465,7 +479,7 @@ export async function PendingView({
   const table = (
     <JobTable
       basePath={basePath}
-      columns={columnsFor(tab, sub, other, signed)}
+      columns={columnsFor(tab, sub, other, signed, names)}
       rows={rows}
       total={total}
       carry={fullCarry}

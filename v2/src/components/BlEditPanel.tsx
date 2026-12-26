@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { updateBlInfo } from '@/lib/actions/jobs';
 import { deleteJobs } from '@/lib/actions/job-delete';
 import { PdfPageTrimmer } from '@/components/PdfPageTrimmer';
-import { SearchSelect, SearchText } from '@/components/SearchSelect';
+import { choiceLabel, SearchSelect, SearchText } from '@/components/SearchSelect';
 import { QuickAddMaster } from '@/components/QuickAddMaster';
 import type { Option } from '@/lib/queries/master';
 import type { EditQueue } from '@/lib/queries/bl-edit';
@@ -57,11 +57,16 @@ function Field({ label, wide, children }: { label: string; wide?: boolean; child
 }
 
 /** nameOnly — JOB TYPE แสดงชื่อเต็มอย่างเดียว ไม่มีรหัสย่อ */
-function Opts({ list, nameOnly = false }: { list: Option[]; nameOnly?: boolean }) {
+function Opts({ list, nameOnly = false, current }: {
+  list: Option[]; nameOnly?: boolean;
+  /** ค่าเดิมของงาน — ไม่อยู่ในรายการแล้ว (ไม่ผ่านอนุมัติ / ปิดใช้) ต้องยังเห็น ไม่งั้นกดบันทึกแล้วหายเงียบ ๆ */
+  current?: string | null;
+}) {
   return (
     <>
+      {current && !list.some((o) => o.id === current) ? <option value={current}>⚠ ชื่อเดิมใช้ไม่ได้แล้ว — เลือกใหม่</option> : null}
       {list.map((o) => (
-        <option key={o.id} value={o.id}>{o.code && !nameOnly ? `${o.code} · ${o.name}` : o.name}</option>
+        <option key={o.id} value={o.id}>{nameOnly ? o.name : choiceLabel(o)}</option>
       ))}
     </>
   );
@@ -261,7 +266,7 @@ export function BlEditPanel({
             <div className="field-with-add">
               <select name="consigneeId" value={consigneeId} onChange={(e) => setConsigneeId(e.target.value)}>
                 <option value="">— ไม่ระบุ —</option>
-                <Opts list={[
+                <Opts current={job.consigneeId} list={[
                   ...options.consignees,
                   ...addedConsignees.filter((a) => !options.consignees.some((o) => o.id === a.id)),
                 ]} />
@@ -278,7 +283,7 @@ export function BlEditPanel({
           <Field label="NOTIFY PARTY">
             <select name="notifyPartyId" defaultValue={job.notifyPartyId ?? ''}>
               <option value="">— ไม่ระบุ —</option>
-              <Opts list={options.notify} />
+              <Opts list={options.notify} current={job.notifyPartyId} />
             </select>
           </Field>
           <Field label="CLIENT IN CHARGE">

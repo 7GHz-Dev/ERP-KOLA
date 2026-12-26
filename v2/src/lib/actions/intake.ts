@@ -11,9 +11,11 @@ import { requireActiveSession, roleAllows } from '@/lib/auth';
 import { isOtherCargo } from '@/lib/other-cargo';
 import { buildKey, ensureBucket, uploadFile } from '@/lib/storage';
 import { nextContainerNos } from '@/lib/container-no';
+import { nextMasterCode } from '@/lib/master-code';
+import { NAME_REQUEST_APPROVERS, NAME_REQUEST_LABELS, readNameRequest, writeNameRequest } from '@/lib/name-request';
 import { day, logActivity, newId, number, recordStatus, required, runAction, runInline, text } from './common';
 import {
-  duplicateBlMessage, duplicateContainers, isBlDuplicateExempt, normalizeBlNo,
+  averageWeight, duplicateBlMessage, duplicateContainers, isBlDuplicateExempt, normalizeBlNo,
   type DuplicateBl,
 } from '@/lib/intake-checks';
 
@@ -149,7 +151,7 @@ async function createJobFromIntakeImpl(formData: FormData) {
 
   // รายการ BL และตู้ ส่งมาเป็น JSON เพราะจำนวนแถวไม่แน่นอน
   let blRows: Array<{ blNo: string; shipperId: string; shipperName: string }> = [];
-  let containerRows: Array<{ containerNo: string; containerType: string; sealNo: string }> = [];
+  let containerRows: Array<{ containerNo: string; containerType: string; sealNo?: string }> = [];
   try {
     blRows = JSON.parse(text(formData.get('blRows'), 20000) || '[]');
     containerRows = JSON.parse(text(formData.get('containerRows'), 20000) || '[]');
@@ -201,6 +203,7 @@ async function createJobFromIntakeImpl(formData: FormData) {
     }
   }
 
+  const grossWeight = number(formData.get('grossWeight'));
   const jobId = newId('JOB');
   const fileId = newId('FIL');
   const category = sourceType === 'AN' ? 'ARRIVAL_NOTICE' : 'BL';
@@ -236,7 +239,7 @@ async function createJobFromIntakeImpl(formData: FormData) {
       product,
       unitAmount: String(number(formData.get('unitAmount'))),
       packageType: text(formData.get('packageType'), 40),
-      grossWeight: String(number(formData.get('grossWeight'))),
+      grossWeight: String(grossWeight),
       shipline,
       // ว่าง = N/A — FAH กรอกที่ Upload Invoice of D/O ก่อนส่ง Partner
       demDays: readDays(formData, 'demDays', null, 'DEM FREE'),
@@ -271,6 +274,8 @@ async function createJobFromIntakeImpl(formData: FormData) {
         containerNo: r.containerNo.trim(),
         containerType: r.containerType ?? '',
         sealNo: r.sealNo ?? '',
+        // น้ำหนักต่อตู้ = น้ำหนักรวมเฉลี่ยเท่ากันทุกตู้ · แก้รายตู้ได้ที่แผงแก้ข้อมูล BL
+        weight: averageWeight(grossWeight, containerRows.length) || null,
       })));
     }
 
@@ -304,39 +309,40 @@ async function createJobFromIntakeImpl(formData: FormData) {
 }
 
 /**
- * หัวข้อที่ PAINT เพิ่มเองได้จากหน้ารับงานและแผงแก้ BL โดยไม่ต้องเป็น ADMIN
- * สองหัวข้อนี้เจอรายชื่อใหม่บ่อยตอนคีย์ใบแรกของลูกค้าใหม่
+ * เพิ่มชื่อใหม่จากกลางฟอร์มรับงาน แผงแก้ BL และ Create Cargo Invoice โดยไม่ต้องเป็น ADMIN
+ *
+ * Shipper / Consignee / Notify Party ที่ Import Officer เพิ่ม เป็นคำขอให้ Senior หรือ Head Officer อนุมัติก่อน
+ * ระหว่างรอเลือกใช้ในงานได้ แต่งานจะส่งอนุมัติ B/L ไม่ได้ (assertNamesApproved)
+ * Senior / Head Officer เพิ่มเองใช้ได้ทันที · request=1 = หน้าของ Import Officer เปิดเป็นคำขอเสมอ
  */
-const QUICK_ADD: Record<string, { label: string; prefix: string }> = {
-  shippers: { label: 'Shipper', prefix: 'SHP' },
-  consignees: { label: 'Consignee', prefix: 'CNE' },
-};
-
 async function quickAddMasterImpl(formData: FormData) {
   const user = await requireActiveSession(INTAKE_ROLES);
   const type = text(formData.get('type'), 40);
-  const spec = QUICK_ADD[type];
-  if (!spec) throw new Error('หัวข้อนี้เพิ่มจากหน้านี้ไม่ได้');
-  const name = required(formData.get('name'), `ชื่อ ${spec.label}`, 180);
-  let code = text(formData.get('code'), 60).toUpperCase();
+  const label = type === 'people' ? 'Client in charge' : NAME_REQUEST_LABELS[type];
+  if (!label) throw new Error('หัวข้อนี้เพิ่มจากหน้านี้ไม่ได้');
+  const name = required(formData.get('name'), `ชื่อ ${label}`, 180);
+  const pending = type !== 'people'
+    && (text(formData.get('request'), 4) === '1' || !roleAllows(user.role, NAME_REQUEST_APPROVERS));
+  const value = pending
+    ? writeNameRequest({ nameRequest: 'PENDING', by: user.id, byName: user.displayName, at: new Date().toISOString() })
+    : null;
 
   const [dup] = await db
-    .select({ id: masterRecords.id })
+    .select({
+      id: masterRecords.id, code: masterRecords.code, name: masterRecords.name,
+      isActive: masterRecords.isActive, value: masterRecords.value,
+    })
     .from(masterRecords)
     .where(and(eq(masterRecords.type, type), sql`upper(${masterRecords.name}) = ${name.toUpperCase()}`))
     .limit(1);
-  if (dup) throw new Error('ชื่อนี้มีอยู่ใน Master Data แล้ว');
+  if (dup?.isActive) throw new Error('ชื่อนี้มีอยู่แล้ว ค้นหาในช่องแล้วเลือกได้เลย');
+  const asked = dup ? readNameRequest(dup) : null;
+  if (dup && !asked) throw new Error('ชื่อนี้มีอยู่แต่ถูกปิดใช้ — ให้ผู้ดูแลระบบเปิดที่ Master Data');
+  // มีคนขอชื่อนี้ไว้แล้ว ใช้คำขอเดิม ไม่เปิดซ้ำ
+  if (dup && asked?.nameRequest === 'PENDING' && pending) return { id: dup.id, code: dup.code, name: dup.name, pending };
 
-  // เว้นรหัสว่างไว้ = ให้ระบบรันต่อจากเลขสูงสุดที่ใช้แล้ว ไม่ใช่นับจำนวนแถว
-  if (!code) {
-    const [max] = await db
-      .select({
-        value: sql<number>`coalesce(max(nullif(regexp_replace(code, ${`^${spec.prefix}`}, ''), '')::int), 0)`,
-      })
-      .from(masterRecords)
-      .where(and(eq(masterRecords.type, type), sql`code ~ ${`^${spec.prefix}[0-9]+$`}`));
-    code = `${spec.prefix}${String(Number(max?.value ?? 0) + 1).padStart(4, '0')}`;
-  } else {
+  let code = text(formData.get('code'), 60).toUpperCase() || dup?.code || '';
+  if (code && code !== dup?.code) {
     const [taken] = await db
       .select({ id: masterRecords.id })
       .from(masterRecords)
@@ -344,17 +350,22 @@ async function quickAddMasterImpl(formData: FormData) {
       .limit(1);
     if (taken) throw new Error(`รหัส ${code} มีอยู่แล้ว เว้นว่างให้ระบบตั้งให้ได้`);
   }
+  // คำขอยังไม่ออกรหัส — ออกให้ตอนอนุมัติ ชื่อที่ไม่ผ่านจะได้ไม่กินเลข
+  if (!code && !pending) code = await nextMasterCode(type);
 
-  const id = newId('MD');
-  await db.insert(masterRecords).values({ id, type, code, name });
-  await logActivity(user.id, 'CREATE_MASTER', type, id, { code, name });
+  const id = dup?.id ?? newId('MD');
+  const row = { code: code || null, isActive: !pending, value };
+  if (dup) await db.update(masterRecords).set({ ...row, updatedAt: new Date() }).where(eq(masterRecords.id, id));
+  else await db.insert(masterRecords).values({ id, type, name, ...row });
+  await logActivity(user.id, pending ? 'REQUEST_MASTER' : 'CREATE_MASTER', type, id, { code, name });
 
   revalidatePath('/intake/an');
   revalidatePath('/intake/bl');
   revalidatePath('/master');
+  revalidatePath('/name-requests');
 
   // คืนค่าให้หน้ารับงานเลือกรายการที่เพิ่งเพิ่มในแถวที่กำลังกรอกได้ทันที
-  return { id, code, name };
+  return { id, code: row.code, name: dup?.name ?? name, pending };
 }
 
 export async function intakeDefaults() {

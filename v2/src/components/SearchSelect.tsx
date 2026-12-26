@@ -9,7 +9,11 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
  * ค้นทั้งรหัสและชื่อ และไม่บังคับให้พิมพ์ตรงเป๊ะ — ต้องเลือกจากรายการเสมอ
  * เพื่อให้ได้ id จริงจาก Master Data ไม่ใช่ชื่อที่สะกดกันคนละแบบ
  */
-export type Choice = { id: string; code: string | null; name: string };
+export type Choice = { id: string; code: string | null; name: string; pending?: boolean };
+
+/** ป้ายในรายการเลือก — ชื่อที่ยังรออนุมัติบอกไว้ท้ายชื่อ */
+export const choiceLabel = (c: Choice) =>
+  `${c.code ? `${c.code} · ` : ''}${c.name}${c.pending ? ' (รออนุมัติ)' : ''}`;
 
 export function SearchSelect({
   choices, value, onChange, placeholder, floating,
@@ -49,7 +53,6 @@ export function SearchSelect({
   }, [floating, open]);
 
   const selected = choices.find((c) => c.id === value) ?? null;
-  const label = (c: Choice) => (c.code ? `${c.code} · ${c.name}` : c.name);
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -68,7 +71,7 @@ export function SearchSelect({
       <input
         ref={inputRef}
         type="text"
-        value={open ? query : selected ? label(selected) : ''}
+        value={open ? query : selected ? choiceLabel(selected) : ''}
         placeholder={placeholder}
         onFocus={(e) => {
           setQuery('');
@@ -106,7 +109,7 @@ export function SearchSelect({
                     setOpen(false);
                   }}
                 >
-                  {label(c)}
+                  {choiceLabel(c)}
                 </button>
               </li>
             ))

@@ -2,6 +2,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { masterRecords } from '@/db/schema';
 import { requireUserReady } from '@/lib/auth';
+import { selectableMaster } from '@/lib/queries/name-request';
 import { CargoInvoiceTool } from '@/components/CargoInvoiceTool';
 
 export const dynamic = 'force-dynamic';
@@ -16,7 +17,7 @@ export default async function CargoInvoicePage() {
   await requireUserReady(['PAINT']);
   // Shipper พร้อมที่อยู่ — ฟอร์ม NORMAL ใช้เลือก Shipper และพิมพ์ที่อยู่บนหัว Final Invoice
   const shippers = await db.select({ id: masterRecords.id, code: masterRecords.code, name: masterRecords.name, address: masterRecords.address })
-    .from(masterRecords).where(and(eq(masterRecords.type, 'shippers'), eq(masterRecords.isActive, true))).orderBy(asc(masterRecords.name));
+    .from(masterRecords).where(and(eq(masterRecords.type, 'shippers'), selectableMaster())).orderBy(asc(masterRecords.name));
   return (
     <>
       <div className="page-head">

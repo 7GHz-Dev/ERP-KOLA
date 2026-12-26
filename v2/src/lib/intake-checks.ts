@@ -40,6 +40,15 @@ export function dedupeContainers<T>(rows: T[], containerNo: (row: T) => string) 
   return { kept, removed };
 }
 
+/** สินค้าตั้งต้นของงานใหม่ */
+export const DEFAULT_PRODUCT = 'รถยนต์เก่าใช้แล้ว';
+
+/** น้ำหนักเฉลี่ยต่อตู้ (กก.) — คืนค่าว่างเมื่อยังไม่มีน้ำหนักรวม ทศนิยมไม่เกิน 3 ตำแหน่งเท่ากับช่องในฐานข้อมูล */
+export function averageWeight(total: string | number, containers: number): string {
+  const kg = Number(String(total).replace(/,/g, ''));
+  return kg > 0 ? String(Number((kg / Math.max(containers, 1)).toFixed(3))) : '';
+}
+
 /** เทียบเลข BL โดยไม่สนช่องว่างและตัวพิมพ์ */
 export function normalizeBlNo(value: string): string {
   return String(value ?? '').toUpperCase().replace(/\s+/g, '');

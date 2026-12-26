@@ -393,6 +393,32 @@ a.file-link:hover { text-decoration: underline; }
 .read-status.error { background: var(--red-soft); color: var(--red); font-weight: 600; }
 
 .extract-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+/*
+ * ฟอร์มรับงาน — ลำดับและความกว้างช่องตามแบบที่ทีมวาด แบ่งแถวละ 12 ส่วน (s3 = หนึ่งในสี่แถว)
+ * วัดจากความกว้างของฟอร์มเอง ไม่ใช่ของจอ เพราะแผงเอกสารกางอยู่ข้าง ๆ
+ */
+.intake-fields { container-type: inline-size; }
+.intake-grid { display: grid; gap: 8px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.intake-grid > .extract-field { grid-column: span 12; min-width: 0; }
+.intake-grid > .s3 { grid-column: span 3; }
+.intake-grid > .s4 { grid-column: span 4; }
+.intake-grid > .s5 { grid-column: span 5; }
+.intake-grid > .s6 { grid-column: span 6; }
+.intake-grid .field-with-add { gap: 4px; }
+.intake-grid .field-with-add > select, .intake-grid .field-with-add > .search-select { flex: 1; min-width: 0; }
+.intake-grid .quick-add { min-width: 0; }
+.intake-grid .quick-add-plus { min-height: 32px; }
+.intake-grid .repeat-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; }
+.intake-grid .repeat-row.container { grid-template-columns: minmax(0, 1.3fr) minmax(0, .7fr) minmax(0, .8fr) 32px; }
+/* ช่องพิมพ์ค้นหา — ลูกศรบอกว่ากดแล้วมีรายการให้เลือก */
+.intake-grid .search-select > input {
+  padding-right: 22px;
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23333' stroke-width='1.6'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 7px center;
+}
+.intake-grid input[readonly] { background: var(--canvas); }
+@container (max-width: 540px) {
+  .intake-grid > .s3, .intake-grid > .s4, .intake-grid > .s5 { grid-column: span 6; }
+}
 .extract-field { border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
 .extract-field.wide { grid-column: 1 / -1; }
 .extract-label {
@@ -824,8 +850,9 @@ label.mini span { font-size: 12px; }
 .page-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px;
 }
-/* เลือกหน้าที่จะใช้ — แถวละสองหน้า ให้เห็นรายละเอียดในเอกสารตอนเลือก */
-.page-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+/* เลือกหน้าที่จะใช้ — แถวละสี่หน้า (จอเล็กเหลือสอง) */
+.page-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; }
+@media (max-width: 900px) { .page-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .page-card {
   display: block; padding: 0; cursor: pointer; text-align: left; overflow: hidden;
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
@@ -1691,7 +1718,6 @@ table.data td.col-pick, table.data th.col-pick { width: 34px; min-width: 34px; t
 .haul-terminal b { font-size: 13px; }
 .haul-legend { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 
-/* คิวไฟล์ของหน้ารับงาน — อยู่เหนือฟอร์มของใบที่เปิดอยู่ รายการยาวเลื่อนในกรอบ ไม่ดันฟอร์มลงไป */
 /* เผื่อที่ให้แถบ "ระบบทดสอบ" ที่ตรึงบนสุด ไม่งั้นข้อความผลบันทึกถูกบัง */
 .intake, .intake form { scroll-margin-top: 44px; }
 .intake-step {
@@ -1701,10 +1727,6 @@ table.data td.col-pick, table.data th.col-pick { width: 34px; min-width: 34px; t
 .intake-step b { font-size: 14px; }
 .intake-step small { margin-left: 8px; font-size: 12px; color: var(--muted); }
 .intake-step > span { flex: 1; min-width: 160px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* ช่องเลือกไฟล์ซ่อนไว้ในปุ่ม — ยังกดด้วยคีย์บอร์ดได้ จึงไม่ใช้ display: none */
-.intake-add { position: relative; overflow: hidden; }
-.intake-add input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
-.intake-add:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
 
 /*
  * หน้าต่าง popup Arrival notice upload (เปิดจาก Pending jobs) — เกือบเต็มจอ ฟอร์มซ้าย เอกสารขวา

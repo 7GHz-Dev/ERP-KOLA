@@ -111,6 +111,8 @@ export default async function IntakePage({
           options={options}
           defaults={defaults}
           action={submitIntake}
+          // Other cargo เป็นงานของ Head Officer เอง ไม่ต้องขออนุมัติ
+          requestNames={sourceType === 'AN' && !otherType}
         />
       )}
     </>

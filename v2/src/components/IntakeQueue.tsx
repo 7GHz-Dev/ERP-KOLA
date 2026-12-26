@@ -15,7 +15,7 @@ import type { ParseTemplate } from '@/lib/parse-template';
  * ไฟล์ยังอยู่ในเบราว์เซอร์ ไม่ถูกส่งขึ้นเซิร์ฟเวอร์จนกว่าจะกดบันทึกใบนั้น
  */
 export function IntakeQueue({
-  sourceType, options, defaults, action, templates = [], onLeft,
+  sourceType, options, defaults, action, templates = [], onLeft, requestNames,
 }: {
   sourceType: 'AN' | 'BL';
   options: IntakeOptions;
@@ -24,6 +24,8 @@ export function IntakeQueue({
   action: (formData: FormData) => Promise<string | { error: string } | undefined>;
   /** จำนวนใบที่ยังไม่บันทึก — หน้าต่าง popup ใช้ถามก่อนปิด */
   onLeft?: (left: number) => void;
+  /** เพิ่ม Shipper / Consignee / Notify Party เป็นคำขออนุมัติ — หน้าของ Import Officer */
+  requestNames?: boolean;
 }) {
   const [queue, send] = useReducer(
     intakeQueue as (state: QueueState<File>, event: QueueEvent<File>) => QueueState<File>,
@@ -66,25 +68,6 @@ export function IntakeQueue({
     send({ type: 'remove', id: item.id });
   }
 
-  function skip() {
-    setSaved('');
-    send({ type: 'skip' });
-    topRef.current?.scrollIntoView({ block: 'start' });
-  }
-
-  const fileInput = (
-    <input
-      type="file"
-      accept="application/pdf,.pdf"
-      multiple
-      onChange={(e) => {
-        pick(e.target.files);
-        // ล้างช่อง ไม่งั้นเลือกไฟล์เดิมซ้ำหลังเอาออกแล้วเบราว์เซอร์จะไม่แจ้งว่าเปลี่ยน
-        e.target.value = '';
-      }}
-    />
-  );
-
   return (
     <div className="intake" ref={topRef}>
       {saved ? (
@@ -111,27 +94,28 @@ export function IntakeQueue({
             <small>บันทึกแล้ว {savedCount} · เหลือ {left}</small>
           </div>
           <span title={current.file.name}>{current.file.name}</span>
-          <div className="row-actions">
-            {left > 1 ? (
-              <button type="button" className="button tiny" title="ยังไม่บันทึกใบนี้ วนกลับมาทำหลังใบอื่น" onClick={skip}>
-                ข้ามไปก่อน
-              </button>
-            ) : null}
-            <button type="button" className="button tiny" onClick={() => remove(current)}>เอาใบนี้ออก</button>
-            <label className="button tiny intake-add">+ เพิ่มไฟล์{fileInput}</label>
-          </div>
+          <button type="button" className="button tiny" onClick={() => remove(current)}>เอาใบนี้ออก</button>
         </div>
       ) : (
         <>
           <div className="section-title">อัปโหลด {sourceType === 'AN' ? 'Arrival Notice' : 'Bill of Lading'}</div>
           <label className="drop-zone">
             เลือกไฟล์ PDF ได้หลายไฟล์พร้อมกัน · หนึ่งไฟล์เป็นหนึ่งงาน
-            {fileInput}
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              multiple
+              onChange={(e) => {
+                pick(e.target.files);
+                // ล้างช่อง ไม่งั้นเลือกไฟล์เดิมซ้ำหลังเอาออกแล้วเบราว์เซอร์จะไม่แจ้งว่าเปลี่ยน
+                e.target.value = '';
+              }}
+            />
           </label>
         </>
       )}
 
-      {/* ทุกใบที่ยังไม่บันทึกมีฟอร์มค้างไว้ แค่ซ่อน — สลับใบแล้วค่าที่แก้ไว้ไม่หาย */}
+      {/* ทุกใบที่ยังไม่บันทึกมีฟอร์มค้างไว้ แค่ซ่อน — อ่านไฟล์ใบถัดไปรอไว้ระหว่างกรอกใบนี้ */}
       {items.filter((i) => !i.jobNo).map((item) => (
         <div key={item.id} hidden={item.id !== activeId}>
           <IntakeForm
@@ -140,6 +124,7 @@ export function IntakeQueue({
             defaults={defaults}
             templates={templates}
             action={action}
+            requestNames={requestNames}
             queued={{
               file: item.file,
               active: item.id === activeId,

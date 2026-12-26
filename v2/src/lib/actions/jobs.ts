@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from '@/db';
+import { assertNamesApproved } from '@/lib/queries/name-request';
 import { approvals, bls, containers, customsEntries, doCharges, doHandoffs, files, jobs, masterRecords, users } from '@/db/schema';
 import { requireActiveSession } from '@/lib/auth';
 import { notifyDoQueue } from '@/lib/line-accounts';
@@ -73,6 +74,7 @@ async function requestApprovalImpl(formData: FormData) {
       ))
       .limit(1);
     if (!file) throw new Error('ยังไม่มีไฟล์ AN หรือ BL แนบไว้ — แนบไฟล์ก่อนส่งอนุมัติ');
+    await assertNamesApproved(jobId);
   }
 
   /*
@@ -222,6 +224,8 @@ async function decideApprovalImpl(formData: FormData) {
   const user = await requireActiveSession(
     approval.approvalType === 'AN' ? ['NAMKANG', 'FAH'] : ['FAH'],
   );
+  // แก้งานระหว่างรออนุมัติแล้วเปลี่ยนไปใช้ชื่อที่ยังไม่ผ่าน ก็อนุมัติ B/L ไม่ได้
+  if (approval.approvalType === 'AN' && decision === 'APPROVED') await assertNamesApproved(approval.jobId);
 
   /*
    * ตัดสินได้ครั้งเดียว — สองคนกดชุดเดียวกันพร้อมกัน ผ่านการเช็กข้างบนได้ทั้งคู่

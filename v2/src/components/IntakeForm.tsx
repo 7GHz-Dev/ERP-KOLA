@@ -6,12 +6,12 @@ import type { Option } from '@/lib/queries/master';
 import { extractPdfPieces, parseArrivalText } from '@/lib/parse-arrival';
 import { combineRead, matchTemplate, type ParseTemplate } from '@/lib/parse-template';
 import { matchShipper } from '@/lib/match-shipper';
-import { SearchSelect, SearchText } from '@/components/SearchSelect';
-import { QuickAddMaster } from '@/components/QuickAddMaster';
+import { choiceLabel, SearchSelect, SearchText } from '@/components/SearchSelect';
+import { QuickAddMaster, type AddedMaster, type QuickAddType } from '@/components/QuickAddMaster';
 import { PdfPageTrimmer } from '@/components/PdfPageTrimmer';
 import { findDuplicateBls } from '@/lib/actions/intake';
 import {
-  dedupeContainers, duplicateBlMessage, duplicateContainers, normalizeContainerNo,
+  averageWeight, dedupeContainers, DEFAULT_PRODUCT, duplicateBlMessage, duplicateContainers, normalizeContainerNo,
   type DuplicateBl,
 } from '@/lib/intake-checks';
 
@@ -26,6 +26,8 @@ export type IntakeOptions = {
   shippers: Option[]; consignees: Option[]; notify: Option[]; people: Option[];
   ports: Option[]; originPorts: Option[]; terminals: Option[]; jobTypes: Option[];
   containerTypes: Option[]; packageTypes: Option[];
+  /** เลือกหรือพิมพ์เองก็ได้ — เก็บเป็นข้อความ ไม่ใช่ id */
+  products: Option[]; shiplines: Option[];
 };
 
 export type IntakeDefaults = {
@@ -36,7 +38,7 @@ export type IntakeDefaults = {
 };
 
 type BlRow = { blNo: string; shipperId: string; shipperName: string };
-type ContainerRow = { containerNo: string; containerType: string; sealNo: string };
+type ContainerRow = { containerNo: string; containerType: string };
 
 const byCode = (list: Option[], code: string) => list.find((o) => o.code?.toUpperCase() === code)?.name ?? '';
 
@@ -83,7 +85,7 @@ export type QueuedFile = {
 };
 
 export function IntakeForm({
-  sourceType, options, defaults, action, templates = [], queued,
+  sourceType, options, defaults, action, templates = [], queued, requestNames = false,
 }: {
   sourceType: 'AN' | 'BL';
   options: IntakeOptions;
@@ -93,6 +95,8 @@ export function IntakeForm({
   /** คืนเลขงานที่สร้าง เพื่อขึ้นข้อความแล้วล้างฟอร์มรอใบถัดไป · คืน error = แสดงในฟอร์มนี้ */
   action: (formData: FormData) => Promise<string | { error: string } | undefined>;
   queued?: QueuedFile;
+  /** เพิ่ม Shipper / Consignee / Notify Party เป็นคำขออนุมัติ — หน้าของ Import Officer */
+  requestNames?: boolean;
 }) {
   const [blRows, setBlRows] = useState<BlRow[]>([{ blNo: '', shipperId: '', shipperName: '' }]);
   const [personId, setPersonId] = useState('');
@@ -103,9 +107,24 @@ export function IntakeForm({
   const [jobTypeId, setJobTypeId] = useState(defaults.jobTypeId ?? '');
   const [notifyId, setNotifyId] = useState(defaults.notifyId ?? '');
   const [consigneeId, setConsigneeId] = useState(defaults.consigneeId ?? '');
-  // Consignee ที่เพิ่งเพิ่ม — ใส่ในรายการเองก่อน router.refresh() ดึงรายการใหม่มาถึง
-  const [addedConsignees, setAddedConsignees] = useState<Option[]>([]);
-  const [product, setProduct] = useState('รถยนต์เก่าใช้แล้ว');
+  // ชื่อที่เพิ่งเพิ่ม — ใส่ในรายการเองก่อน router.refresh() ดึงรายการใหม่มาถึง
+  const [added, setAdded] = useState<Record<QuickAddType, Option[]>>({ shippers: [], consignees: [], notify: [], people: [] });
+  const listOf = (type: QuickAddType) => withAdded(options[type], added[type]);
+  const quickAdd = (type: QuickAddType, select: (row: AddedMaster) => void) => (
+    <QuickAddMaster
+      type={type}
+      compact={type !== 'shippers'}
+      request={requestNames && type !== 'people'}
+      onAdded={(row) => {
+        setAdded((all) => ({ ...all, [type]: [...all[type], row] }));
+        select(row);
+      }}
+    />
+  );
+  const [product, setProduct] = useState(DEFAULT_PRODUCT);
+  const [shipline, setShipline] = useState('');
+  // น้ำหนักรวมทั้งใบ — น้ำหนักต่อตู้คิดเฉลี่ยจากช่องนี้
+  const [weight, setWeight] = useState('');
   /*
    * เมืองต้นทางต้องคุมค่าเอง เพราะเป็นช่องพิมพ์ค้นหาที่เลือกจากรายการได้ด้วย
    * ค่าที่อ่านจากไฟล์เติมให้ตอนอ่าน แล้วผู้ใช้แก้ทับได้
@@ -120,7 +139,7 @@ export function IntakeForm({
   // เปลี่ยน key แล้ว React สร้างฟอร์มใหม่ทั้งชุด ช่องทุกช่องกลับไปเป็นค่าตั้งต้น
   const [formKey, setFormKey] = useState(0);
   const [containerRows, setContainerRows] = useState<ContainerRow[]>([
-    { containerNo: '', containerType: defaults.containerType, sealNo: '' },
+    { containerNo: '', containerType: defaults.containerType },
   ]);
   const [readStatus, setReadStatus] = useState(queued ? 'รออ่านไฟล์…' : 'รองรับ Maersk · Evergreen · OOCL · ONE · Wan Hai · CNC · Namsung · Jinjiang · ESL');
   const [statusTone, setStatusTone] = useState<'' | 'ok' | 'error'>('');
@@ -139,13 +158,15 @@ export function IntakeForm({
    * สลับให้เฉพาะตอนที่ประเภทงานปัจจุบันเป็น MU หรือ MUB อยู่แล้ว
    * ถ้าผู้ใช้เลือกประเภทอื่นไว้เอง (เช่น TRANSIT) แปลว่าตั้งใจ ไม่ไปทับของเขา
    */
-  const applyMuoRule = (nextNotifyId: string, nextProduct: string, currentJobType: string) => {
+  const applyMuoRule = (
+    nextNotifyId: string, nextProduct: string, currentJobType: string,
+    notifyName = listOf('notify').find((o) => o.id === nextNotifyId)?.name ?? '',
+  ) => {
     const currentCode = options.jobTypes
       .find((o) => o.id === currentJobType)?.code?.toUpperCase() ?? '';
     if (!USED_CAR_CODES.includes(currentCode)) return currentJobType;
     if (!isUsedCarProduct(nextProduct)) return currentJobType;
 
-    const notifyName = options.notify.find((o) => o.id === nextNotifyId)?.name ?? '';
     // ยังไม่ได้เลือก notify ก็ยังตัดสินไม่ได้ คงค่าเดิมไว้ก่อน
     if (!nextNotifyId) return currentJobType;
 
@@ -194,6 +215,9 @@ export function IntakeForm({
     setPageInfo(null);
     setDroppedPages([]);
     setShowPreview(true);
+    // ค่าของไฟล์ก่อนหน้าต้องไม่ค้างมาถึงใบนี้
+    setShipline('');
+    setWeight('');
     try {
       /*
        * อ่านสองทางแล้วรวมกัน — ตัวอ่านอัตโนมัติจากรูปแบบข้อความ
@@ -206,7 +230,8 @@ export function IntakeForm({
       const filled: Record<string, string> = {};
       (['blNo', 'blType', 'vessel', 'voyage', 'eta', 'grossWeight', 'unitAmount', 'portOfLoading'] as const)
         .forEach((k) => { if (result[k]) filled[k] = result[k]; });
-      if (result.carrier) filled.shipline = result.carrier;
+      if (result.carrier) { filled.shipline = result.carrier; setShipline(result.carrier); }
+      if (filled.grossWeight) setWeight(filled.grossWeight);
       setParsed(filled);
 
       // จับชื่อผู้ส่งออกที่อ่านได้กับรายชื่อใน Master Data — ไม่มั่นใจก็ปล่อยให้เลือกเอง
@@ -224,18 +249,12 @@ export function IntakeForm({
       }
       // เอกสารบางใบพิมพ์รายการตู้ซ้ำสองที่ ตัดตู้ที่ซ้ำออกให้เหลือแถวเดียว
       const { kept: readContainers, removed: dupRemoved } = dedupeContainers(
-        result.containers.map((c, i) => ({
-          containerNo: c,
-          containerType: defaults.containerType,
-          sealNo: result.seals[i] ?? '',
-        })),
+        result.containers.map((c) => ({ containerNo: c, containerType: defaults.containerType })),
         (r) => r.containerNo,
       );
       if (readContainers.length) setContainerRows(readContainers);
       if (result.blNo) void checkBlDuplicates([result.blNo], result.carrier ?? '');
 
-      // ซีลที่อ่านได้จริง — บางใบมีตู้ครบแต่ไม่มีเลขซีลในเอกสาร
-      const sealCount = result.seals.filter((v) => v).length;
       const found = Object.keys(filled).length + (result.containers.length ? 1 : 0);
       setStatusTone(found ? 'ok' : 'error');
       // บอกด้วยว่าใช้แบบร่างไหน ผู้ดูแลจึงรู้ว่ากรอบที่ตั้งไว้ทำงานจริง
@@ -246,7 +265,6 @@ export function IntakeForm({
         ? `อ่านได้ ${found} รายการ${byTemplate}${result.carrier ? ` · สายเรือ ${result.carrier}` : ''}` +
           `${readContainers.length ? ` · ตู้ ${readContainers.length} ตู้` : ''}` +
           `${dupRemoved.length ? ` (ตัดเลขตู้ที่ซ้ำออก ${dupRemoved.length} แถว)` : ''}` +
-          `${sealCount ? ` · ซีล ${sealCount} เลข` : ''}` +
           `${shipper ? ` · Shipper ${shipper.name}` : ''} — กรุณาตรวจทานก่อนบันทึก`
         : 'อ่านไฟล์ได้แต่ไม่พบข้อมูลที่รู้จัก กรุณากรอกเอง');
 
@@ -308,6 +326,7 @@ export function IntakeForm({
       }
       if (Object.keys(extra).length) setParsed((p) => ({ ...p, ...extra }));
       if (extra.portOfLoading) setOriginPort((cur) => cur || extra.portOfLoading);
+      if (extra.grossWeight) setWeight((cur) => cur || extra.grossWeight);
 
       if (typeof got.blNo === 'string' && got.blNo && !have.blNo) {
         setBlRows((rows) => [{ ...rows[0], blNo: rows[0].blNo || String(got.blNo) }, ...rows.slice(1)]);
@@ -323,12 +342,9 @@ export function IntakeForm({
       }
 
       const containers = Array.isArray(got.containers) ? got.containers as string[] : [];
-      const seals = Array.isArray(got.seals) ? got.seals as string[] : [];
       if (containers.length && !haveContainers) {
-        setContainerRows((rows) => (rows.some((r) => r.containerNo.trim()) ? rows : containers.map((c, i) => ({
-          containerNo: c,
-          containerType: defaults.containerType,
-          sealNo: seals[i] ?? '',
+        setContainerRows((rows) => (rows.some((r) => r.containerNo.trim()) ? rows : containers.map((c) => ({
+          containerNo: c, containerType: defaults.containerType,
         }))));
         added.push(`ตู้ ${containers.length} ตู้`);
       }
@@ -362,16 +378,12 @@ export function IntakeForm({
     formRef.current?.scrollIntoView({ block: 'start' });
   };
 
-  /** สายเรือที่กรอกอยู่ — ช่องนี้ไม่ได้ถือค่าใน state จึงอ่านจากฟอร์มตรง ๆ */
-  const currentShipline = () =>
-    (formRef.current?.elements.namedItem('shipline') as HTMLInputElement | null)?.value ?? '';
-
   /** ถามเซิร์ฟเวอร์ว่าเลข BL ซ้ำกับงานไหน แล้วขึ้นเตือนใต้ช่อง (SEALS ไม่เตือน) */
-  async function checkBlDuplicates(blNos: string[], shipline = currentShipline()) {
+  async function checkBlDuplicates(blNos: string[], line = shipline) {
     const list = blNos.map((b) => b.trim()).filter(Boolean);
     if (!list.length) { setBlDuplicates([]); return []; }
     try {
-      const found = await findDuplicateBls(list, shipline);
+      const found = await findDuplicateBls(list, line);
       setBlDuplicates(found);
       return found;
     } catch {
@@ -385,13 +397,15 @@ export function IntakeForm({
     setFormError('');
     setBlDuplicates([]);
     setBlRows([{ blNo: '', shipperId: '', shipperName: '' }]);
-    setContainerRows([{ containerNo: '', containerType: defaults.containerType, sealNo: '' }]);
+    setContainerRows([{ containerNo: '', containerType: defaults.containerType }]);
     setPersonId('');
-    // สามช่องนี้อยู่นอกฟอร์ม การเปลี่ยน key จึงไม่ล้างให้ ต้องคืนค่าตั้งต้นเอง
+    // ช่องพวกนี้ถือค่าใน state การเปลี่ยน key จึงไม่ล้างให้ ต้องคืนค่าตั้งต้นเอง
     setJobTypeId(defaults.jobTypeId ?? '');
     setNotifyId(defaults.notifyId ?? '');
     setConsigneeId(defaults.consigneeId ?? '');
-    setProduct('รถยนต์เก่าใช้แล้ว');
+    setProduct(DEFAULT_PRODUCT);
+    setShipline('');
+    setWeight('');
     setOriginPort('');
     setParsed({});
     setReadStatus('ยังไม่ได้อ่านไฟล์');
@@ -403,6 +417,15 @@ export function IntakeForm({
     setShowPreview(false);
     setFormKey((n) => n + 1);
   }
+
+  const boxCount = containerRows.filter((r) => r.containerNo.trim()).length;
+  const boxWeight = averageWeight(weight, boxCount);
+  // ชื่อที่เลือกไว้แต่ยังรออนุมัติ — บันทึกงานได้ แต่ส่งอนุมัติ B/L ต่อไม่ได้
+  const waitingNames = [
+    ...listOf('shippers').filter((o) => blRows.some((r) => r.shipperId === o.id)),
+    ...listOf('consignees').filter((o) => o.id === consigneeId),
+    ...listOf('notify').filter((o) => o.id === notifyId),
+  ].filter((o) => o.pending).map((o) => o.name);
 
   const dupContainerSet = new Set(duplicateContainers(containerRows.map((r) => r.containerNo)));
 
@@ -509,8 +532,10 @@ export function IntakeForm({
       ) : null}
 
       <div className="section-title">ข้อมูลจาก {sourceType === 'AN' ? 'Arrival Notice' : 'BL'}</div>
-      <div className="extract-grid">
-        <Field label="JOB TYPE">
+      {/* ลำดับช่องตามแบบที่ทีมวาด */}
+      <div className="intake-fields">
+      <div className="intake-grid">
+        <Field label="JOB TYPE" size="s6">
           <select
             name="jobTypeId"
             value={jobTypeId}
@@ -523,35 +548,73 @@ export function IntakeForm({
             <small className="field-note">เปลี่ยนเป็น MUO ให้เพราะ notify ไม่ใช่ KOLA</small>
           ) : null}
         </Field>
-        <Field label="PRODUCT">
-          <input
+        <Field label="PRODUCT" size="s6">
+          <SearchText
             name="product"
+            choices={options.products}
             value={product}
-            onChange={(e) => {
-              setProduct(e.target.value);
-              setJobTypeId((cur) => applyMuoRule(notifyId, e.target.value, cur));
+            onChange={(value) => {
+              setProduct(value);
+              setJobTypeId((cur) => applyMuoRule(notifyId, value, cur));
             }}
+            placeholder="เลือกหรือพิมพ์ชื่อสินค้า"
           />
         </Field>
-        <Field label="BL TYPE">
-          <select name="blType" key={parsed.blType} defaultValue={parsed.blType ?? 'SWB'}>
-            {['SWB', 'OBL', 'S', 'TWB', 'HBL', 'MBL', 'Original'].map((v) => <option key={v}>{v}</option>)}
-          </select>
+
+        <Field label="ETA" size="s3">
+          <input name="eta" type="date" key={parsed.eta} defaultValue={parsed.eta ?? ''} />
         </Field>
-        <Field label="SHIPLINE">
-          <input name="shipline" key={parsed.shipline} defaultValue={parsed.shipline ?? ''} />
+        <Field label="SHIPLINE" size="s3">
+          <SearchText
+            name="shipline"
+            choices={options.shiplines}
+            value={shipline}
+            onChange={setShipline}
+            placeholder="เลือกหรือพิมพ์"
+          />
+        </Field>
+        <Field label="VESSEL" size="s3">
+          <input name="vessel" required key={parsed.vessel} defaultValue={parsed.vessel ?? ''} />
+        </Field>
+        <Field label="VOYAGE" size="s3">
+          <input name="voyage" key={parsed.voyage} defaultValue={parsed.voyage ?? ''} />
         </Field>
 
-        <Field label="SHIPPER / B/L" wide>
+        <Field label="PORT OF LOADING" size="s4">
+          {/*
+            * เมืองต้นทาง อ่านจากไฟล์ให้ก่อน แล้วเลือกจากรายการหรือพิมพ์เองก็ได้
+            * กางรายการให้เห็นทั้งหมดตั้งแต่กดช่อง ไม่ต้องเดาว่าพิมพ์อะไรถึงจะขึ้น
+            */}
+          <SearchText
+            name="originPort"
+            choices={options.originPorts}
+            value={originPort}
+            onChange={setOriginPort}
+            placeholder="เลือกหรือพิมพ์ เช่น NAGOYA"
+          />
+        </Field>
+        <Field label="PORT OF DISCHARGE" size="s4">
+          <select name="portId" defaultValue={defaults.portId ?? ''}>
+            <Options list={options.ports} />
+          </select>
+        </Field>
+        <Field label="PORT TERMINAL" size="s4">
+          <select name="terminalId" defaultValue="">
+            <option value="">— เลือก —</option>
+            <Options list={options.terminals} />
+          </select>
+        </Field>
+
+        <Field label="SHIPPER / B/L">
           <div className="repeat-list">
             {blRows.map((row, i) => (
               <div className="repeat-row" key={i}>
                 <SearchSelect
-                  choices={options.shippers}
+                  choices={listOf('shippers')}
                   value={row.shipperId}
                   placeholder="พิมพ์ค้นหา Shipper"
                   onChange={(id) => {
-                    const name = options.shippers.find((s) => s.id === id)?.name ?? '';
+                    const name = listOf('shippers').find((s) => s.id === id)?.name ?? '';
                     setBlRows((rows) => rows.map((r, j) => (j === i ? { ...r, shipperId: id, shipperName: name } : r)));
                   }}
                 />
@@ -579,22 +642,68 @@ export function IntakeForm({
               onClick={() => setBlRows((rows) => [...rows, { blNo: '', shipperId: '', shipperName: '' }])}>
               + เพิ่ม BL
             </button>
-            {/*
-              เพิ่ม Shipper ที่ยังไม่มีในระบบได้จากตรงนี้เลย
-              เพิ่มเสร็จเลือกให้ในแถวแรกที่ยังว่าง ไม่ต้องไปหาในรายการเอง
-            */}
-            <QuickAddMaster
-              type="shippers"
-              onAdded={({ id, name }) => setBlRows((rows) => {
-                const at = rows.findIndex((r) => !r.shipperId);
-                const target = at >= 0 ? at : rows.length - 1;
-                return rows.map((r, i) => (i === target ? { ...r, shipperId: id, shipperName: name } : r));
-              })}
-            />
+            {/* เพิ่มเสร็จเลือกให้ในแถวแรกที่ยังว่าง ไม่ต้องไปหาในรายการเอง */}
+            {quickAdd('shippers', ({ id, name }) => setBlRows((rows) => {
+              const at = rows.findIndex((r) => !r.shipperId);
+              const target = at >= 0 ? at : rows.length - 1;
+              return rows.map((r, i) => (i === target ? { ...r, shipperId: id, shipperName: name } : r));
+            }))}
           </div>
         </Field>
 
-        <Field label="CONTAINER NO." wide>
+        <Field label="CONSIGNEE" size="s6">
+          <div className="field-with-add">
+            <select name="consigneeId" value={consigneeId} onChange={(e) => setConsigneeId(e.target.value)}>
+              <Options list={listOf('consignees')} />
+            </select>
+            {quickAdd('consignees', ({ id }) => setConsigneeId(id))}
+          </div>
+        </Field>
+        <Field label="NOTIFY PARTY" size="s6">
+          <div className="field-with-add">
+            <select
+              name="notifyPartyId"
+              value={notifyId}
+              onChange={(e) => {
+                setNotifyId(e.target.value);
+                setJobTypeId((cur) => applyMuoRule(e.target.value, product, cur));
+              }}
+            >
+              <Options list={listOf('notify')} />
+            </select>
+            {quickAdd('notify', ({ id, name }) => {
+              setNotifyId(id);
+              setJobTypeId((cur) => applyMuoRule(id, product, cur, name));
+            })}
+          </div>
+        </Field>
+
+        <Field label="CLIENT IN CHARGE" size="s5">
+          {/* ค่าที่ส่งไปกับฟอร์มเก็บใน hidden เพราะ SearchSelect เป็นช่องพิมพ์ ไม่ใช่ <select> */}
+          <input type="hidden" name="personId" value={personId} />
+          <div className="field-with-add">
+            <SearchSelect
+              choices={listOf('people')}
+              value={personId}
+              placeholder="พิมพ์ค้นหาผู้รับผิดชอบ"
+              onChange={setPersonId}
+            />
+            {quickAdd('people', ({ id }) => setPersonId(id))}
+          </div>
+        </Field>
+        <Field label="WEIGHT (KG) น้ำหนักรวม" size="s3">
+          <input name="grossWeight" inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value)} />
+        </Field>
+        <Field label="QUANTITY" size="s4">
+          <div className="qty-pair">
+            <input name="unitAmount" type="number" step="any" key={parsed.unitAmount} defaultValue={parsed.unitAmount ?? ''} />
+            <select name="packageType" defaultValue={defaults.packageType}>
+              {options.packageTypes.map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}
+            </select>
+          </div>
+        </Field>
+
+        <Field label="CONTAINER NO. · ขนาดตู้ · น้ำหนักเฉลี่ยต่อตู้ (KG)">
           <div className="repeat-list">
             {containerRows.map((row, i) => (
               <div className="repeat-row container" key={i}>
@@ -613,11 +722,13 @@ export function IntakeForm({
                 >
                   {options.containerTypes.map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}
                 </select>
+                {/* คิดจากน้ำหนักรวม ÷ จำนวนตู้ที่กรอกเลขแล้ว — เซิร์ฟเวอร์คิดซ้ำด้วยสูตรเดียวกันตอนบันทึก */}
                 <input
-                  placeholder="SEAL NO."
-                  value={row.sealNo}
-                  onChange={(e) =>
-                    setContainerRows((rows) => rows.map((r, j) => (j === i ? { ...r, sealNo: e.target.value } : r)))}
+                  readOnly
+                  aria-label="น้ำหนักเฉลี่ยต่อตู้"
+                  title="น้ำหนักรวม ÷ จำนวนตู้"
+                  placeholder="น้ำหนักเฉลี่ย"
+                  value={row.containerNo.trim() ? boxWeight : ''}
                 />
                 <button type="button" className="icon-button" title="ลบแถว"
                   onClick={() => setContainerRows((rows) => (rows.length > 1 ? rows.filter((_, j) => j !== i) : rows))}>×</button>
@@ -628,101 +739,36 @@ export function IntakeForm({
             <small className="dup-note bad">เลขตู้ซ้ำกัน: {[...dupContainerSet].join(', ')} — ตู้หนึ่งอยู่ได้แถวเดียว</small>
           ) : null}
           <button type="button" className="button tiny"
-            onClick={() => setContainerRows((rows) => [...rows, { containerNo: '', containerType: defaults.containerType, sealNo: '' }])}>
+            onClick={() => setContainerRows((rows) => [...rows, { containerNo: '', containerType: defaults.containerType }])}>
             + เพิ่มตู้
           </button>
         </Field>
 
-        <Field label="QUANTITY">
-          <div className="qty-pair">
-            <input name="unitAmount" type="number" step="any" key={parsed.unitAmount} defaultValue={parsed.unitAmount ?? ''} />
-            <select name="packageType" defaultValue={defaults.packageType}>
-              {options.packageTypes.map((o) => <option key={o.id} value={o.name}>{o.name}</option>)}
-            </select>
-          </div>
-        </Field>
-        <Field label="WEIGHT (KG)">
-          <input name="grossWeight" key={parsed.grossWeight} defaultValue={parsed.grossWeight ?? ''} />
-        </Field>
-        <Field label="VESSEL">
-          <input name="vessel" required key={parsed.vessel} defaultValue={parsed.vessel ?? ''} />
-        </Field>
-        <Field label="VOYAGE">
-          <input name="voyage" key={parsed.voyage} defaultValue={parsed.voyage ?? ''} />
-        </Field>
-        <Field label="ETA">
-          <input name="eta" type="date" key={parsed.eta} defaultValue={parsed.eta ?? ''} />
-        </Field>
-        <Field label="CONSIGNEE">
-          <div className="field-with-add">
-            <select name="consigneeId" value={consigneeId} onChange={(e) => setConsigneeId(e.target.value)}>
-              <Options list={withAdded(options.consignees, addedConsignees)} />
-            </select>
-            <QuickAddMaster
-              type="consignees"
-              onAdded={(added) => {
-                setAddedConsignees((list) => [...list, added]);
-                setConsigneeId(added.id);
-              }}
-            />
-          </div>
-        </Field>
-        <Field label="NOTIFY PARTY">
-          <select
-            name="notifyPartyId"
-            value={notifyId}
-            onChange={(e) => {
-              setNotifyId(e.target.value);
-              setJobTypeId((cur) => applyMuoRule(e.target.value, product, cur));
-            }}
-          >
-            <Options list={options.notify} />
-          </select>
-        </Field>
-        <Field label="CLIENT IN CHARGE">
-          {/* ค่าที่ส่งไปกับฟอร์มเก็บใน hidden เพราะ SearchSelect เป็นช่องพิมพ์ ไม่ใช่ <select> */}
-          <input type="hidden" name="personId" value={personId} />
-          <SearchSelect
-            choices={options.people}
-            value={personId}
-            placeholder="พิมพ์ค้นหาผู้รับผิดชอบ"
-            onChange={setPersonId}
-          />
-        </Field>
-        <Field label="PORT OF LOADING">
-          {/*
-            * เมืองต้นทาง อ่านจากไฟล์ให้ก่อน แล้วเลือกจากรายการหรือพิมพ์เองก็ได้
-            * กางรายการให้เห็นทั้งหมดตั้งแต่กดช่อง ไม่ต้องเดาว่าพิมพ์อะไรถึงจะขึ้น
-            */}
-          <SearchText
-            name="originPort"
-            choices={options.originPorts}
-            value={originPort}
-            onChange={setOriginPort}
-            placeholder="เลือกหรือพิมพ์ เช่น NAGOYA"
-          />
-        </Field>
-        <Field label="PORT OF DISCHARGE">
-          <select name="portId" defaultValue={defaults.portId ?? ''}>
-            <Options list={options.ports} />
-          </select>
-        </Field>
-        <Field label="PORT TERMINAL">
-          <select name="terminalId" defaultValue="">
-            <option value="">— เลือก —</option>
-            <Options list={options.terminals} />
-          </select>
-        </Field>
-        <Field label="DEM FREE (วัน)">
+        <Field label="DEM FREE (วัน)" size="s3">
           <input name="demDays" type="number" min={0} placeholder="N/A" defaultValue={defaults.demDays} />
         </Field>
-        <Field label="DET FREE (วัน)">
+        <Field label="DET FREE (วัน)" size="s3">
           <input name="detDays" type="number" min={0} placeholder="N/A" defaultValue={defaults.detDays} />
         </Field>
+        {/* ใบ AN ไม่มีช่อง BL TYPE ให้กรอก (ทีมขอ) — ส่งค่าที่อ่านได้ไปตามเดิม แก้ได้ที่แผงแก้ข้อมูล BL */}
+        {sourceType === 'AN' ? <input type="hidden" name="blType" value={parsed.blType ?? 'SWB'} /> : (
+          <Field label="BL TYPE" size="s3">
+            <select name="blType" key={parsed.blType} defaultValue={parsed.blType ?? 'SWB'}>
+              {['SWB', 'OBL', 'S', 'TWB', 'HBL', 'MBL', 'Original'].map((v) => <option key={v}>{v}</option>)}
+            </select>
+          </Field>
+        )}
+      </div>
       </div>
 
+      {waitingNames.length ? (
+        <div className="dup-note" role="status">
+          ⏳ รอ Senior หรือ Head Officer อนุมัติ: {waitingNames.join(', ')} — บันทึกงานได้เลย แต่จะส่งอนุมัติ B/L ได้หลังชื่อผ่านแล้ว
+        </div>
+      ) : null}
+
       <div className="notice">
-        ตู้ {containerRows.filter((r) => r.containerNo.trim()).length} ตู้ ·
+        ตู้ {boxCount} ตู้ ·
         BL {blRows.filter((r) => r.blNo.trim()).length} ฉบับ ·
         กดบันทึก 1 ครั้ง = Job No. ใหม่ 1 เลข
       </div>
@@ -752,9 +798,10 @@ export function IntakeForm({
   );
 }
 
-function Field({ label, wide, children }: { label: string; wide?: boolean; children: React.ReactNode }) {
+/** size — ความกว้างในแถว 12 ส่วน (ดู .intake-grid) ไม่ระบุ = เต็มแถว */
+function Field({ label, size = '', children }: { label: string; size?: 's3' | 's4' | 's5' | 's6' | ''; children: React.ReactNode }) {
   return (
-    <div className={`extract-field ${wide ? 'wide' : ''}`}>
+    <div className={`extract-field ${size}`}>
       <div className="extract-label">{label}</div>
       <div className="extract-control">{children}</div>
     </div>
@@ -772,7 +819,7 @@ function Options({ list, nameOnly = false }: { list: Option[]; nameOnly?: boolea
     <>
       {list.map((o) => (
         <option key={o.id} value={o.id}>
-          {o.code && !nameOnly ? `${o.code} · ${o.name}` : o.name}
+          {nameOnly ? o.name : choiceLabel(o)}
         </option>
       ))}
     </>

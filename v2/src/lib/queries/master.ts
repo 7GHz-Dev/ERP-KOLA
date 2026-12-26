@@ -2,6 +2,8 @@ import { cache } from 'react';
 import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { masterRecords } from '@/db/schema';
+import { readNameRequest } from '@/lib/name-request';
+import { selectableMaster } from '@/lib/queries/name-request';
 import { MAX_ROWS } from '@/lib/table-filter';
 import { sortJobTypes } from '@/lib/job-types';
 
@@ -51,18 +53,23 @@ export const masterCounts = cache(async function masterCounts() {
   return new Map(rows.map((r) => [r.type, r.count]));
 })
 
-export type Option = { id: string; code: string | null; name: string };
+/** pending = ชื่อที่ขอเพิ่มไว้ ยังรอ Senior หรือ Head Officer อนุมัติ */
+export type Option = { id: string; code: string | null; name: string; pending?: boolean };
 
 /** ตัวเลือกทั้งหมดของ master ที่หน้ารับงานต้องใช้ ดึงรอบเดียวแล้วแยกตามชนิด */
 export async function intakeOptions() {
   const rows = await db
-    .select({ id: masterRecords.id, type: masterRecords.type, code: masterRecords.code, name: masterRecords.name })
+    .select({
+      id: masterRecords.id, type: masterRecords.type, code: masterRecords.code, name: masterRecords.name,
+      isActive: masterRecords.isActive, value: masterRecords.value,
+    })
     .from(masterRecords)
-    .where(eq(masterRecords.isActive, true))
+    .where(selectableMaster())
     .orderBy(asc(masterRecords.code), asc(masterRecords.name));
 
   const group = (type: string): Option[] =>
-    rows.filter((r) => r.type === type).map(({ id, code, name }) => ({ id, code, name }));
+    rows.filter((r) => r.type === type)
+      .map((r) => ({ id: r.id, code: r.code, name: r.name, ...(readNameRequest(r) ? { pending: true } : {}) }));
 
   return {
     shippers: group('shippers'),

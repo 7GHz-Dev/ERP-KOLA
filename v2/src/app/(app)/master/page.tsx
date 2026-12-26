@@ -6,6 +6,7 @@ import { FilterTh, TableFilterScope } from '@/components/TableFilter';
 import { ConfirmSubmit } from '@/components/Interactions';
 import { saveGmail, testPartnerChannels, toggleCustomsSimulation } from '@/lib/actions/master';
 import { isCustomsSimulation } from '@/lib/customs-simulation';
+import { readNameRequest } from '@/lib/name-request';
 import { isShipmePartner, parseEmails } from '@/lib/partner-message';
 import { gmailSender, hasChannel, recentLineGroups } from '@/lib/partner-notify';
 
@@ -143,7 +144,8 @@ export default async function MasterPage({
                     <td>
                       {r.isActive
                         ? <span className="badge approved">ACTIVE</span>
-                        : <span className="badge rejected">INACTIVE</span>}
+                        : readNameRequest(r)?.nameRequest === 'PENDING' ? <span className="badge pending">รออนุมัติ</span>
+                          : <span className="badge rejected">{readNameRequest(r) ? 'ไม่อนุมัติ' : 'INACTIVE'}</span>}
                     </td>
                     <td className="col-actions">
                       <MasterRecordForm

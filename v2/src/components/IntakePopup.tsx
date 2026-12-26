@@ -10,7 +10,7 @@ import { IntakeQueue } from '@/components/IntakeQueue';
  * ปิดได้จากปุ่มเท่านั้น กดพื้นหลังหรือ Esc ไม่ปิด เพราะไฟล์ทั้งคิวกับค่าที่กรอกอยู่ในหน้าต่างนี้
  * เผลอกดครั้งเดียวต้องเลือกไฟล์ใหม่หมด
  */
-export function IntakePopup(props: Omit<ComponentProps<typeof IntakeQueue>, 'sourceType' | 'onLeft'>) {
+export function IntakePopup(props: Omit<ComponentProps<typeof IntakeQueue>, 'sourceType' | 'onLeft' | 'requestNames'>) {
   const router = useRouter();
   const [left, setLeft] = useState(0);
 
@@ -38,7 +38,7 @@ export function IntakePopup(props: Omit<ComponentProps<typeof IntakeQueue>, 'sou
         </header>
         <div className="intake-popup-body">
           <div className="intake-popup-scroll">
-            <IntakeQueue {...props} sourceType="AN" onLeft={setLeft} />
+            <IntakeQueue {...props} sourceType="AN" onLeft={setLeft} requestNames />
           </div>
         </div>
       </section>

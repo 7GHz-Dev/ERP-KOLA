@@ -6,45 +6,14 @@ import { db } from '@/db';
 import { masterRecords } from '@/db/schema';
 import { requireActiveSession } from '@/lib/auth';
 import { MASTER_TYPES } from '@/lib/queries/master';
+import { nextMasterCode } from '@/lib/master-code';
+import { readNameRequest } from '@/lib/name-request';
 import { isShipmePartner, parseEmails } from '@/lib/partner-message';
 import { setCustomsSimulation } from '@/lib/customs-simulation';
 import { clearGmailSender, describeResults, partnerById, saveGmailSender, testPartner } from '@/lib/partner-notify';
 import { backWithOk, logActivity, newId, required, runAction, text } from './common';
 
-/**
- * เพิ่มและแก้ Master Data ทุกหัวข้อ
- *
- * รหัสเว้นว่างได้ ระบบจะรันต่อจากเลขสูงสุดที่ใช้อยู่ในหัวข้อนั้น
- * (ไม่ใช่นับจำนวนแถว เพราะถ้าเคยลบแถวไปเลขจะชนกับของเดิม)
- */
-const CODE_PREFIX: Record<string, string> = {
-  shippers: 'SHP',
-  consignees: 'CNE',
-  notify: 'NTP',
-  people: 'PSN',
-  ports: 'PORT',
-  // ท่าต้นทาง แยกรหัสจาก ports (ท่าปลายทาง) เพราะเป็นคนละชุดข้อมูล
-  originPorts: 'POL',
-  terminals: 'TML',
-  jobTypes: 'JT',
-  partners: 'PTN',
-  loadingTypes: 'LT',
-  containerTypes: 'CT',
-  packageTypes: 'PKG',
-  settings: 'SET',
-};
-
-async function nextCode(type: string): Promise<string> {
-  const prefix = CODE_PREFIX[type] ?? 'MD';
-  const [row] = await db
-    .select({
-      max: sql<number>`coalesce(max(nullif(regexp_replace(code, ${`^${prefix}`}, ''), '')::int), 0)`,
-    })
-    .from(masterRecords)
-    .where(and(eq(masterRecords.type, type), sql`code ~ ${`^${prefix}[0-9]+$`}`));
-  return `${prefix}${String(Number(row?.max ?? 0) + 1).padStart(4, '0')}`;
-}
-
+/** เพิ่มและแก้ Master Data ทุกหัวข้อ — รหัสเว้นว่างได้ ระบบรันต่อให้ (lib/master-code.ts) */
 async function saveMasterRecordImpl(formData: FormData) {
   const user = await requireActiveSession(['ADMIN']);
   const type = required(formData.get('type'), 'หัวข้อ', 40);
@@ -104,11 +73,16 @@ async function saveMasterRecordImpl(formData: FormData) {
       .where(eq(masterRecords.id, id)).limit(1);
     if (!existing) throw new Error('ไม่พบรายการที่จะแก้');
     await db.update(masterRecords)
-      .set({ code: code || existing.code, name, description, value, isActive, ...extra, updatedAt: new Date() })
+      .set({
+        code: code || existing.code || (isActive ? await nextMasterCode(type) : null), name, description, isActive,
+        // คำขอเพิ่มชื่อที่ยังไม่เปิดใช้ ต้องคงสถานะคำขอไว้ · เปิดใช้จากตรงนี้ = อนุมัติ
+        value: !isActive && readNameRequest(existing) ? existing.value : value,
+        ...extra, updatedAt: new Date(),
+      })
       .where(eq(masterRecords.id, id));
     await logActivity(user.id, 'UPDATE_MASTER', type, id, { name });
   } else {
-    if (!code) code = await nextCode(type);
+    if (!code) code = await nextMasterCode(type);
     const created = newId('MD');
     await db.insert(masterRecords).values({
       id: created, type, code, name, description, value, isActive, ...extra,
