@@ -29,7 +29,8 @@ export default async function NamCustomerPage({
     listMaster('people'),
   ]);
   const people = peopleRows
-    .filter((p) => p.isActive)
+    // ชื่อที่งานใช้อยู่ต้องยังแสดง แม้ถูกปิดหรือยังรออนุมัติ
+    .filter((p) => p.isActive || rows.some((r) => r.personId === p.id))
     .map((p) => ({ id: p.id, code: p.code, name: p.name }));
 
   const done = tab === 'done';

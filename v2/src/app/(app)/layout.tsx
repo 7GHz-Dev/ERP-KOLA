@@ -61,7 +61,7 @@ const NAV: NavGroup[] = [
       { href: '/waiting-list', label: 'Waiting list', count: 'waitingList' },
       { href: '/fah/pending', label: 'Pending Jobs', count: 'seniorPending' },
       { href: '/nam/approve', label: 'Approve B/L', count: 'pendingAn' },
-      { href: '/name-requests', label: 'Approve Shipper / Consignee / Notify', count: 'nameRequests' },
+      { href: '/name-requests', label: 'Approve Shipper / Consignee / Notify / Client', count: 'nameRequests' },
       { href: '/fah/do', label: 'Upload Invoice of D/O', count: 'fahDoWait' },
       { href: '/fah/draft', label: 'Submit import decl.', count: 'draftReview' },
       // ตารางขนส่งของ ERP SHIPME — อ่านอย่างเดียว ไม่มีค่าใช้จ่าย (ผู้ใช้กำหนด 3 ธ.ค. 69)
@@ -75,7 +75,7 @@ const NAV: NavGroup[] = [
       { href: '/waiting-list', label: 'Waiting list', count: 'waitingList' },
       { href: '/nam/pending', label: 'Pending Jobs', count: 'headPending' },
       { href: '/nam/approve', label: 'Approve B/L', count: 'pendingAn' },
-      { href: '/name-requests', label: 'Approve Shipper / Consignee / Notify', count: 'nameRequests' },
+      { href: '/name-requests', label: 'Approve Shipper / Consignee / Notify / Client', count: 'nameRequests' },
       { href: '/nam/customer', label: 'Upload cargo Invoice', count: 'namCustomerWait' },
       { href: '/nam/haul', label: 'Transport Request', count: 'haulWait' },
       // ชั่วคราว — ระหว่างที่ KOLA ยังส่งแพลนลากตู้ / ใบขน / E-Office ให้ SHIPME เองไม่ได้ (docs/SHIPME-TRANSPORT-REQUEST.md)

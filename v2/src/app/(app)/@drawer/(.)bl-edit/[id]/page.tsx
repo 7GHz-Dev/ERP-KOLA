@@ -1,7 +1,9 @@
 import { notFound } from 'next/navigation';
 import { BlEditPanel } from '@/components/BlEditPanel';
 import { FileDrawerShell } from '@/components/FileDrawerShell';
+import { roleAllows } from '@/lib/auth';
 import { requireBlEditorPage } from '@/lib/job-actor';
+import { NAME_REQUEST_APPROVERS } from '@/lib/name-request';
 import { backTo, editQueue, loadBlEdit } from '@/lib/queries/bl-edit';
 import { intakeOptions } from '@/lib/queries/master';
 
@@ -39,6 +41,7 @@ export default async function BlEditDrawer({ params, searchParams }: {
         options={options}
         source={data.source}
         other={data.other}
+        requestNames={!roleAllows(user.role, NAME_REQUEST_APPROVERS)}
         deletable={data.deletable ? { waiting: data.waitingApproval, returnTo: backTo(data, user.role) } : null}
       />
     </FileDrawerShell>

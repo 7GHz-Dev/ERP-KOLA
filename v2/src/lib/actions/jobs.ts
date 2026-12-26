@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from '@/db';
-import { assertNamesApproved } from '@/lib/queries/name-request';
+import { assertNamesApproved, assertNamesUsable } from '@/lib/queries/name-request';
 import { approvals, bls, containers, customsEntries, doCharges, doHandoffs, files, jobs, masterRecords, users } from '@/db/schema';
 import { requireActiveSession } from '@/lib/auth';
 import { notifyDoQueue } from '@/lib/line-accounts';
@@ -428,6 +428,7 @@ async function saveClientInChargeImpl(formData: FormData) {
     const [person] = await db.select({ id: masterRecords.id })
       .from(masterRecords).where(eq(masterRecords.id, personId)).limit(1);
     if (!person) throw new Error('ไม่พบ Client in Charge ที่เลือก');
+    await assertNamesUsable([personId]);
   }
 
   await db.update(jobs)
@@ -756,6 +757,13 @@ async function updateBlInfoImpl(formData: FormData) {
       .limit(1);
     if (!found) throw new Error('ไม่พบ Shipper ที่เลือก');
   }
+  // เปลี่ยนไปใช้ชื่อที่ยังรออนุมัติไม่ได้ · ชื่อเดิมของงานที่ค้างอยู่ก่อนแล้วไม่ขวางการแก้ช่องอื่น
+  const changed = (field: string, current: string | null) => {
+    const value = keep(field, current, 80);
+    return value === current ? null : value;
+  };
+  await assertNamesUsable([changed('shipperId', job.shipperId), changed('consigneeId', job.consigneeId),
+    changed('notifyPartyId', job.notifyPartyId), changed('personId', job.personId)]);
 
   await db.update(jobs).set({
     blNo: text(formData.get('blNo'), 120) || job.blNo,

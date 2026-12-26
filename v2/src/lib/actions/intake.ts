@@ -9,10 +9,14 @@ import { db } from '@/db';
 import { bls, containers, files, jobSequences, jobs, masterRecords } from '@/db/schema';
 import { requireActiveSession, roleAllows } from '@/lib/auth';
 import { isOtherCargo } from '@/lib/other-cargo';
-import { buildKey, ensureBucket, uploadFile } from '@/lib/storage';
+import { buildKey, ensureBucket, removeFile, uploadFile } from '@/lib/storage';
 import { nextContainerNos } from '@/lib/container-no';
-import { nextMasterCode } from '@/lib/master-code';
-import { NAME_REQUEST_APPROVERS, NAME_REQUEST_LABELS, readNameRequest, writeNameRequest } from '@/lib/name-request';
+import { masterNames, nextMasterCode, withMasterLock } from '@/lib/master-code';
+import { nameKey, similarNames } from '@/lib/name-similar';
+import {
+  NAME_REQUEST_APPROVERS, NAME_REQUEST_LABELS, readDetails, readNameRequest, writeNameRequest, type NameRequest,
+} from '@/lib/name-request';
+import { assertNamesUsable } from '@/lib/queries/name-request';
 import { day, logActivity, newId, number, recordStatus, required, runAction, runInline, text } from './common';
 import {
   averageWeight, duplicateBlMessage, duplicateContainers, isBlDuplicateExempt, normalizeBlNo,
@@ -203,6 +207,11 @@ async function createJobFromIntakeImpl(formData: FormData) {
     }
   }
 
+  // ชื่อที่ยังรออนุมัติหรือไม่ผ่าน บันทึกงานไม่ได้ — หน้าจอล็อกปุ่มไว้แล้ว ตรวจซ้ำเพราะฟอร์มถูกยิงตรงได้
+  await assertNamesUsable([
+    ...blRows.map((r) => r.shipperId), text(formData.get('consigneeId'), 80), notifyPartyId, text(formData.get('personId'), 80),
+  ]);
+
   const grossWeight = number(formData.get('grossWeight'));
   const jobId = newId('JOB');
   const fileId = newId('FIL');
@@ -311,53 +320,100 @@ async function createJobFromIntakeImpl(formData: FormData) {
 /**
  * เพิ่มชื่อใหม่จากกลางฟอร์มรับงาน แผงแก้ BL และ Create Cargo Invoice โดยไม่ต้องเป็น ADMIN
  *
- * Shipper / Consignee / Notify Party ที่ Import Officer เพิ่ม เป็นคำขอให้ Senior หรือ Head Officer อนุมัติก่อน
- * ระหว่างรอเลือกใช้ในงานได้ แต่งานจะส่งอนุมัติ B/L ไม่ได้ (assertNamesApproved)
+ * ชื่อที่ Import Officer เพิ่ม (Shipper / Consignee / Notify Party / Client in charge) เป็นคำขอให้ Senior หรือ Head Officer อนุมัติก่อน
+ * ระหว่างรอเลือกไว้ในฟอร์มได้ แต่บันทึกงานไม่ได้จนกว่าจะอนุมัติ (assertNamesUsable)
  * Senior / Head Officer เพิ่มเองใช้ได้ทันที · request=1 = หน้าของ Import Officer เปิดเป็นคำขอเสมอ
  */
-async function quickAddMasterImpl(formData: FormData) {
+/** เก็บเอกสารและข้อมูลใบงานไปกับคำขอ — คำขอที่มีเอกสารอยู่แล้วไม่ทับ */
+async function attachRequestDoc(id: string, asked: NameRequest, file: File | null) {
+  const [row] = await db.select({ isActive: masterRecords.isActive, value: masterRecords.value })
+    .from(masterRecords).where(eq(masterRecords.id, id)).limit(1);
+  const request = row ? readNameRequest(row) : null;
+  if (!row || request?.nameRequest !== 'PENDING' || request.doc || (request.jobId && !file)) return;
+  const next: NameRequest = {
+    ...request,
+    personId: request.personId ?? asked.personId,
+    jobId: request.jobId ?? asked.jobId,
+    details: request.details?.length ? request.details : asked.details,
+  };
+  if (file) {
+    const key = buildKey('name-requests', id, newId('FIL'), file.name);
+    await ensureBucket();
+    await uploadFile(key, Buffer.from(await file.arrayBuffer()), file.type);
+    next.doc = { key, name: file.name.slice(0, 200), type: file.type || 'application/pdf' };
+  }
+  const saved = await db.update(masterRecords).set({ value: writeNameRequest(next) })
+    .where(and(eq(masterRecords.id, id), eq(masterRecords.value, row.value!))).returning({ id: masterRecords.id });
+  // ตัดสินไปแล้วหรือมีคนแนบก่อนหน้า — ไฟล์นี้ไม่มีใครอ้างถึง
+  if (!saved.length && next.doc) await removeFile(next.doc.key);
+}
+
+export type AddedMaster = { id: string; code: string | null; name: string; pending?: boolean };
+/** added = เพิ่มแล้ว · same = มีชื่อนี้อยู่แล้ว เพิ่มไม่ได้ · similar = มีชื่อใกล้เคียง ต้องยืนยันก่อน (confirm=1) */
+export type QuickAddResult = { added: AddedMaster } | { same: AddedMaster } | { similar: AddedMaster[] };
+
+async function quickAddMasterImpl(formData: FormData): Promise<QuickAddResult> {
   const user = await requireActiveSession(INTAKE_ROLES);
   const type = text(formData.get('type'), 40);
-  const label = type === 'people' ? 'Client in charge' : NAME_REQUEST_LABELS[type];
+  const label = NAME_REQUEST_LABELS[type];
   if (!label) throw new Error('หัวข้อนี้เพิ่มจากหน้านี้ไม่ได้');
   const name = required(formData.get('name'), `ชื่อ ${label}`, 180);
-  const pending = type !== 'people'
-    && (text(formData.get('request'), 4) === '1' || !roleAllows(user.role, NAME_REQUEST_APPROVERS));
-  const value = pending
-    ? writeNameRequest({ nameRequest: 'PENDING', by: user.id, byName: user.displayName, at: new Date().toISOString() })
-    : null;
+  const pending = text(formData.get('request'), 4) === '1' || !roleAllows(user.role, NAME_REQUEST_APPROVERS);
+  const personId = text(formData.get('personId'), 80);
+  const jobId = text(formData.get('jobId'), 80);
+  const file = formData.get('file');
+  const doc = file instanceof File && file.size > 0 ? file : null;
+  if (doc && doc.size > 8 * 1024 * 1024) throw new Error('ไฟล์ต้องมีขนาดไม่เกิน 8 MB');
+  const asked: NameRequest = {
+    nameRequest: 'PENDING', by: user.id, byName: user.displayName, at: new Date().toISOString(),
+    ...(personId ? { personId } : {}), ...(jobId ? { jobId } : {}), details: readDetails(text(formData.get('details'), 4000)),
+  };
+  const wantCode = text(formData.get('code'), 60).toUpperCase();
+  const confirmed = text(formData.get('confirm'), 4) === '1';
 
-  const [dup] = await db
-    .select({
-      id: masterRecords.id, code: masterRecords.code, name: masterRecords.name,
-      isActive: masterRecords.isActive, value: masterRecords.value,
-    })
-    .from(masterRecords)
-    .where(and(eq(masterRecords.type, type), sql`upper(${masterRecords.name}) = ${name.toUpperCase()}`))
-    .limit(1);
-  if (dup?.isActive) throw new Error('ชื่อนี้มีอยู่แล้ว ค้นหาในช่องแล้วเลือกได้เลย');
-  const asked = dup ? readNameRequest(dup) : null;
-  if (dup && !asked) throw new Error('ชื่อนี้มีอยู่แต่ถูกปิดใช้ — ให้ผู้ดูแลระบบเปิดที่ Master Data');
-  // มีคนขอชื่อนี้ไว้แล้ว ใช้คำขอเดิม ไม่เปิดซ้ำ
-  if (dup && asked?.nameRequest === 'PENDING' && pending) return { id: dup.id, code: dup.code, name: dup.name, pending };
+  const result = await withMasterLock(type, async (tx): Promise<QuickAddResult> => {
+    const rows = await masterNames(eq(masterRecords.type, type), tx);
+    const asMatch = (r: (typeof rows)[number]): AddedMaster =>
+      ({ id: r.id, code: r.code, name: r.name, pending: !r.isActive });
 
-  let code = text(formData.get('code'), 60).toUpperCase() || dup?.code || '';
-  if (code && code !== dup?.code) {
-    const [taken] = await db
-      .select({ id: masterRecords.id })
-      .from(masterRecords)
-      .where(and(eq(masterRecords.type, type), eq(masterRecords.code, code)))
-      .limit(1);
-    if (taken) throw new Error(`รหัส ${code} มีอยู่แล้ว เว้นว่างให้ระบบตั้งให้ได้`);
-  }
-  // คำขอยังไม่ออกรหัส — ออกให้ตอนอนุมัติ ชื่อที่ไม่ผ่านจะได้ไม่กินเลข
-  if (!code && !pending) code = await nextMasterCode(type);
+    const same = rows.filter((r) => nameKey(r.name) === nameKey(name));
+    const active = same.find((r) => r.isActive);
+    if (active) return { same: asMatch(active) };
+    const dup = same.find((r) => readNameRequest(r)?.nameRequest === 'PENDING') ?? same.find((r) => readNameRequest(r));
+    if (!dup && same.length) throw new Error('ชื่อนี้มีอยู่แต่ถูกปิดใช้ — ให้ผู้ดูแลระบบเปิดที่ Master Data');
+    // มีคนขอชื่อนี้ไว้แล้ว ใช้คำขอเดิม ไม่เปิดซ้ำ
+    if (dup && pending && readNameRequest(dup)?.nameRequest === 'PENDING') return { added: asMatch(dup) };
 
-  const id = dup?.id ?? newId('MD');
-  const row = { code: code || null, isActive: !pending, value };
-  if (dup) await db.update(masterRecords).set({ ...row, updatedAt: new Date() }).where(eq(masterRecords.id, id));
-  else await db.insert(masterRecords).values({ id, type, name, ...row });
-  await logActivity(user.id, pending ? 'REQUEST_MASTER' : 'CREATE_MASTER', type, id, { code, name });
+    // ผู้อนุมัติใช้ชื่อ Client in charge ประกอบการตัดสินใจ (งานที่บันทึกแล้วดูจากตัวงาน)
+    if (pending && type !== 'people' && !personId && (!jobId || formData.has('personId'))) {
+      throw new Error('เลือก Client in charge ก่อน — ส่งไปให้ผู้อนุมัติประกอบการพิจารณา');
+    }
+
+    if (!confirmed) {
+      const similar = similarNames(name, rows.filter((r) => r.id !== dup?.id
+        && (r.isActive || readNameRequest(r)?.nameRequest === 'PENDING')));
+      if (similar.length) return { similar: similar.map(asMatch) };
+    }
+
+    let code = wantCode || dup?.code || '';
+    if (code && rows.some((r) => r.code === code && r.id !== dup?.id)) {
+      throw new Error(`รหัส ${code} มีอยู่แล้ว เว้นว่างให้ระบบตั้งให้ได้`);
+    }
+    // คำขอยังไม่ออกรหัส — ออกให้ตอนอนุมัติ ชื่อที่ไม่ผ่านจะได้ไม่กินเลข
+    if (!code && !pending) code = await nextMasterCode(type, tx);
+
+    const id = dup?.id ?? newId('MD');
+    const row = { name, code: code || null, isActive: !pending, value: pending ? writeNameRequest(asked) : null };
+    if (dup) await tx.update(masterRecords).set({ ...row, updatedAt: new Date() }).where(eq(masterRecords.id, id));
+    else await tx.insert(masterRecords).values({ id, type, ...row });
+    return { added: { id, code: row.code, name, pending } };
+  });
+  // แนบหลังได้ id แล้ว — คำขอเดิมที่ยังไม่มีเอกสาร (หรือส่งไฟล์ไม่สำเร็จรอบก่อน) ได้เอกสารจากรอบนี้
+  if ('added' in result && result.added.pending) await attachRequestDoc(result.added.id, asked, doc);
+  // ยังไม่ได้เพิ่ม — ให้คนกดเลือกชื่อเดิม หรือยืนยันว่าเป็นคนละราย
+  if (!('added' in result)) return result;
+  await logActivity(user.id, pending ? 'REQUEST_MASTER' : 'CREATE_MASTER', type, result.added.id,
+    { code: result.added.code, name: result.added.name, confirmedDifferent: confirmed });
 
   revalidatePath('/intake/an');
   revalidatePath('/intake/bl');
@@ -365,7 +421,7 @@ async function quickAddMasterImpl(formData: FormData) {
   revalidatePath('/name-requests');
 
   // คืนค่าให้หน้ารับงานเลือกรายการที่เพิ่งเพิ่มในแถวที่กำลังกรอกได้ทันที
-  return { id, code: row.code, name: dup?.name ?? name, pending };
+  return result;
 }
 
 export async function intakeDefaults() {

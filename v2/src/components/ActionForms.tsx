@@ -104,14 +104,16 @@ export function ApproveReject({ approvalId }: { approvalId: string }) {
   );
 }
 
-/** อนุมัติ / ไม่อนุมัติ คำขอเพิ่ม Shipper / Consignee / Notify Party */
-export function DecideNameRequest({ id, name }: { id: string; name: string }) {
+/** อนุมัติ / ไม่อนุมัติ คำขอเพิ่มชื่อ · similar = ชื่อเดิมที่ใกล้เคียง เตือนซ้ำตอนยืนยัน */
+export function DecideNameRequest({ id, name, similar = [] }: { id: string; name: string; similar?: string[] }) {
   return (
     <div className="row-actions">
       <form action={decideNameRequest} className="inline-form">
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="decision" value="APPROVED" />
-        <ConfirmSubmit label="อนุมัติ" tone="ok" confirm={`อนุมัติชื่อ ${name} ใช่ไหม`} detail="ชื่อนี้จะเข้า Master Data และเลือกใช้ได้ทุกงาน" />
+        <ConfirmSubmit label="อนุมัติ" tone="ok" confirm={`อนุมัติชื่อ ${name} ใช่ไหม`} detail={similar.length
+            ? `⚠ อาจซ้ำกับ ${similar.join(', ')} — อนุมัติเมื่อแน่ใจว่าเป็นคนละราย`
+            : 'ชื่อนี้จะเข้า Master Data และเลือกใช้ได้ทุกงาน'} />
       </form>
       <details className="disclosure">
         <summary className="button tiny danger">ไม่อนุมัติ</summary>

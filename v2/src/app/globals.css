@@ -1588,7 +1588,7 @@ table.data td.col-do-pay .do-pay-cell b { font-size: 12px; overflow-wrap: anywhe
 }
 /* ปุ่มบันทึกติดท้ายแผง ฟอร์มยาวกว่าจอจึงไม่ต้องเลื่อนลงไปหา */
 .bl-edit-actions {
-  position: sticky; bottom: 0; display: flex; gap: 8px; justify-content: flex-end;
+  position: sticky; bottom: 0; z-index: 4; display: flex; gap: 8px; justify-content: flex-end;
   padding: 10px 0 2px; margin-top: 4px;
   background: var(--canvas); border-top: 1px solid var(--line);
 }
@@ -1629,7 +1629,7 @@ table.data td.col-do-pay .do-pay-cell b { font-size: 12px; overflow-wrap: anywhe
 .review-row dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
-  .bl-edit { grid-template-columns: 1fr; height: auto; }
+  .bl-edit, .bl-edit.name-review { grid-template-columns: 1fr; height: auto; }
   .bl-edit-form { overflow: visible; }
   .bl-edit-file { flex: none; height: 52vh; min-height: 0; }
   .job-drawer .drawer-content:has(> .bl-edit) { display: block; overflow: auto; }
@@ -1659,9 +1659,38 @@ table.data td.col-do-pay .do-pay-cell b { font-size: 12px; overflow-wrap: anywhe
   border: 1px solid var(--blue); border-radius: 8px;
 }
 .quick-add-actions { display: flex; justify-content: flex-end; gap: 7px; }
+
+/* ชื่อซ้ำ / ใกล้เคียงกับที่มีอยู่ — กล่องเพิ่มชื่อ และหน้าอนุมัติชื่อ */
+.name-match {
+  padding: 8px 10px; border-radius: 8px; font-size: 12.5px;
+  background: var(--amber-soft); border: 1px solid var(--amber);
+}
+.name-match p { margin: 0 0 4px; font-weight: 600; color: var(--amber); }
+.name-match ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.name-match li { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.name-match li .button { flex: none; }
+.name-clear { padding: 6px 10px; border-radius: 8px; font-size: 12.5px; background: var(--green-soft); color: var(--green); }
+.form-actions { flex-wrap: wrap; }
+.form-actions > .dup-note, .form-actions > .name-clear { flex: 1 0 100%; margin: 0; }
+.form-actions .button:disabled, .bl-edit-actions .button:disabled { opacity: .5; cursor: not-allowed; }
+.bl-edit .field-with-add > select, .bl-edit .field-with-add > .search-select { min-width: 100px; }
+.dup-note.name-wait { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* หน้าอนุมัติชื่อ — รายการซ้าย เอกสารขวา */
+.name-review { grid-template-columns: minmax(320px, 36fr) minmax(0, 64fr); }
+.name-card {
+  display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; flex: none;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); color: inherit; text-decoration: none;
+}
+.name-card > small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }
+.name-card > b { overflow-wrap: anywhere; }
+a.name-card:hover { border-color: var(--blue); }
+.name-card.open { gap: 8px; border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.name-asked { font-size: 17px; }
+.review-row.client dd { color: var(--blue); }
 /* ช่องเลือกที่มีปุ่มเพิ่มต่อท้าย กางฟอร์มเพิ่มแล้วขึ้นบรรทัดใหม่เต็มความกว้าง */
 .field-with-add { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
-.field-with-add > select { flex: 1; min-width: 180px; }
+.field-with-add > select, .field-with-add > .search-select { flex: 1; min-width: 150px; }
 .field-with-add > .quick-add { flex-basis: 100%; }
 
 .do-cell-bl { grid-column: 1 / -1; }

@@ -110,7 +110,7 @@ export function CargoInvoiceNormal({
   const [jobQuery, setJobQuery] = useState('');
   const job = jobs.find((j) => j.id === jobId) ?? null;
   const [added, setAdded] = useState<ShipperChoice[]>([]);
-  const allShippers = useMemo(() => [...shippers, ...added], [shippers, added]);
+  const allShippers = useMemo(() => [...shippers, ...added.filter((a) => !shippers.some((s) => s.id === a.id))], [shippers, added]);
   const matchShipper = (name: string) => allShippers.find((s) => name && norm(s.name) === norm(name))?.id ?? '';
   const draft = prefill.draft ?? null;
   const [shipperId, setShipperId] = useState(() => draft?.shipperId || matchShipper(prefill.supplier));
@@ -434,7 +434,7 @@ export function CargoInvoiceNormal({
             <div className="extract-label">SHIPPER</div>
             <div className="extract-control bl-edit-shipper">
               <SearchSelect choices={allShippers} value={shipperId} placeholder="พิมพ์ค้นหา Shipper" onChange={setShipperId} />
-              <QuickAddMaster type="shippers" onAdded={(s) => { setAdded((list) => [...list, { ...s, address: null }]); setShipperId(s.id); }} />
+              <QuickAddMaster type="shippers" context={() => ({ jobId })} onAdded={(s) => { setAdded((list) => [...list, { ...s, address: null }]); setShipperId(s.id); }} />
             </div>
           </div>
           <div className="extract-field">

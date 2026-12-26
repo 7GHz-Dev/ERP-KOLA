@@ -7,8 +7,9 @@ import { extractPdfPieces, parseArrivalText } from '@/lib/parse-arrival';
 import { combineRead, matchTemplate, type ParseTemplate } from '@/lib/parse-template';
 import { matchShipper } from '@/lib/match-shipper';
 import { choiceLabel, SearchSelect, SearchText } from '@/components/SearchSelect';
-import { QuickAddMaster, type AddedMaster, type QuickAddType } from '@/components/QuickAddMaster';
+import { QuickAddMaster, type AddedMaster, type QuickAddType, type RequestContext } from '@/components/QuickAddMaster';
 import { PdfPageTrimmer } from '@/components/PdfPageTrimmer';
+import { applyStates, useNameStates } from '@/components/useNameStates';
 import { findDuplicateBls } from '@/lib/actions/intake';
 import {
   averageWeight, dedupeContainers, DEFAULT_PRODUCT, duplicateBlMessage, duplicateContainers, normalizeContainerNo,
@@ -80,6 +81,8 @@ export type QueuedFile = {
   readNow: boolean;
   onRead: (found: boolean) => void;
   onSaved: (jobNo: string) => void;
+  /** ใบนี้รออนุมัติชื่อ ไปทำใบอื่นก่อน */
+  onLater: () => void;
   /** ชั้น OCR/AI ของทุกใบเข้าแถวเดียวกัน ไม่ยิงขึ้นเซิร์ฟเวอร์พร้อมกันทั้งชุด */
   runDeep: (job: () => Promise<void>) => void;
 };
@@ -95,7 +98,7 @@ export function IntakeForm({
   /** คืนเลขงานที่สร้าง เพื่อขึ้นข้อความแล้วล้างฟอร์มรอใบถัดไป · คืน error = แสดงในฟอร์มนี้ */
   action: (formData: FormData) => Promise<string | { error: string } | undefined>;
   queued?: QueuedFile;
-  /** เพิ่ม Shipper / Consignee / Notify Party เป็นคำขออนุมัติ — หน้าของ Import Officer */
+  /** เพิ่มชื่อใหม่เป็นคำขออนุมัติ — หน้าของ Import Officer */
   requestNames?: boolean;
 }) {
   const [blRows, setBlRows] = useState<BlRow[]>([{ blNo: '', shipperId: '', shipperName: '' }]);
@@ -109,13 +112,60 @@ export function IntakeForm({
   const [consigneeId, setConsigneeId] = useState(defaults.consigneeId ?? '');
   // ชื่อที่เพิ่งเพิ่ม — ใส่ในรายการเองก่อน router.refresh() ดึงรายการใหม่มาถึง
   const [added, setAdded] = useState<Record<QuickAddType, Option[]>>({ shippers: [], consignees: [], notify: [], people: [] });
-  const listOf = (type: QuickAddType) => withAdded(options[type], added[type]);
+  const all = (type: QuickAddType) => withAdded(options[type], added[type]);
+  // ชื่อที่เลือกไว้ในใบนี้ — ที่ยังรออนุมัติบันทึกงานไม่ได้ ถามผลเป็นระยะโดยไม่ต้องรีเฟรช
+  const chosen = (['shippers', 'consignees', 'notify', 'people'] as const).flatMap((type) => {
+    const ids = type === 'shippers' ? blRows.map((r) => r.shipperId) : [{ consignees: consigneeId, notify: notifyId, people: personId }[type]];
+    return all(type).filter((o) => ids.includes(o.id));
+  });
+  const { decided, forget } = useNameStates(chosen.filter((o) => o.pending).map((o) => o.id));
+  const waitingNames = chosen.filter((o) => o.pending && !decided[o.id]).map((o) => o.name);
+  const approvedNames = chosen.filter((o) => o.pending && decided[o.id]?.state === 'APPROVED').map((o) => o.name);
+  const [refused, setRefused] = useState<string[]>([]);
+  useEffect(() => {
+    // ไม่ผ่าน — เอาออกจากช่องให้เลือกใหม่ พร้อมบอกเหตุผล
+    const out = chosen.filter((o) => decided[o.id]?.state === 'REJECTED');
+    if (!out.length) return;
+    const gone = (id: string) => out.some((o) => o.id === id);
+    setRefused((list) => [...list, ...out.map((o) => `${o.name}${decided[o.id].reason ? ` (${decided[o.id].reason})` : ''}`)]);
+    setBlRows((rows) => rows.map((r) => (gone(r.shipperId) ? { ...r, shipperId: '', shipperName: '' } : r)));
+    if (gone(consigneeId)) setConsigneeId('');
+    if (gone(notifyId)) setNotifyId('');
+    if (gone(personId)) setPersonId('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [decided]);
+  const listOf = (type: QuickAddType) => applyStates(all(type), decided);
+
+  /** เอกสารและข้อมูลที่กรอกอยู่ ส่งไปกับคำขอ — ไม่ส่งค่าเดิมของช่องที่กำลังขอชื่อใหม่ จะอ่านสับสน */
+  const requestContext = (type: QuickAddType): RequestContext => {
+    const field = (name: string) => {
+      const el = formRef.current?.elements.namedItem(name);
+      return el instanceof HTMLInputElement ? el.value.trim() : '';
+    };
+    const nameIn = (of: QuickAddType, id: string) => (of === type ? '' : listOf(of).find((o) => o.id === id)?.name ?? '');
+    return {
+      file: trimmedFile ?? queued?.file ?? pickedFile,
+      details: [
+        ['B/L No.', blRows.map((r) => r.blNo.trim()).filter(Boolean).join(', ')],
+        ['Vessel / Voyage', [field('vessel'), field('voyage')].filter(Boolean).join(' / ')],
+        ['ETA', field('eta').split('-').reverse().join('/')],
+        ['Shipper', [...new Set(blRows.map((r) => nameIn('shippers', r.shipperId)))].filter(Boolean).join(', ')],
+        ['Consignee', nameIn('consignees', consigneeId)],
+        ['Notify Party', nameIn('notify', notifyId)],
+        ['สินค้า', product],
+      ],
+    };
+  };
   const quickAdd = (type: QuickAddType, select: (row: AddedMaster) => void) => (
     <QuickAddMaster
       type={type}
       compact={type !== 'shippers'}
-      request={requestNames && type !== 'people'}
+      request={requestNames}
+      context={() => requestContext(type)}
+      client={{ choices: listOf('people'), value: personId, onChange: setPersonId }}
       onAdded={(row) => {
+        forget(row.id);
+        setRefused([]);
         setAdded((all) => ({ ...all, [type]: [...all[type], row] }));
         select(row);
       }}
@@ -399,6 +449,7 @@ export function IntakeForm({
     setBlRows([{ blNo: '', shipperId: '', shipperName: '' }]);
     setContainerRows([{ containerNo: '', containerType: defaults.containerType }]);
     setPersonId('');
+    setRefused([]);
     // ช่องพวกนี้ถือค่าใน state การเปลี่ยน key จึงไม่ล้างให้ ต้องคืนค่าตั้งต้นเอง
     setJobTypeId(defaults.jobTypeId ?? '');
     setNotifyId(defaults.notifyId ?? '');
@@ -420,12 +471,6 @@ export function IntakeForm({
 
   const boxCount = containerRows.filter((r) => r.containerNo.trim()).length;
   const boxWeight = averageWeight(weight, boxCount);
-  // ชื่อที่เลือกไว้แต่ยังรออนุมัติ — บันทึกงานได้ แต่ส่งอนุมัติ B/L ต่อไม่ได้
-  const waitingNames = [
-    ...listOf('shippers').filter((o) => blRows.some((r) => r.shipperId === o.id)),
-    ...listOf('consignees').filter((o) => o.id === consigneeId),
-    ...listOf('notify').filter((o) => o.id === notifyId),
-  ].filter((o) => o.pending).map((o) => o.name);
 
   const dupContainerSet = new Set(duplicateContainers(containerRows.map((r) => r.containerNo)));
 
@@ -654,6 +699,7 @@ export function IntakeForm({
         <Field label="CONSIGNEE" size="s6">
           <div className="field-with-add">
             <select name="consigneeId" value={consigneeId} onChange={(e) => setConsigneeId(e.target.value)}>
+              {consigneeId ? null : <option value="">— เลือก —</option>}
               <Options list={listOf('consignees')} />
             </select>
             {quickAdd('consignees', ({ id }) => setConsigneeId(id))}
@@ -669,6 +715,7 @@ export function IntakeForm({
                 setJobTypeId((cur) => applyMuoRule(e.target.value, product, cur));
               }}
             >
+              {notifyId ? null : <option value="">— เลือก —</option>}
               <Options list={listOf('notify')} />
             </select>
             {quickAdd('notify', ({ id, name }) => {
@@ -761,12 +808,6 @@ export function IntakeForm({
       </div>
       </div>
 
-      {waitingNames.length ? (
-        <div className="dup-note" role="status">
-          ⏳ รอ Senior หรือ Head Officer อนุมัติ: {waitingNames.join(', ')} — บันทึกงานได้เลย แต่จะส่งอนุมัติ B/L ได้หลังชื่อผ่านแล้ว
-        </div>
-      ) : null}
-
       <div className="notice">
         ตู้ {boxCount} ตู้ ·
         BL {blRows.filter((r) => r.blNo.trim()).length} ฉบับ ·
@@ -774,8 +815,27 @@ export function IntakeForm({
       </div>
 
       <div className="form-actions">
-        <button className="button primary" type="submit" disabled={pending}>
-          {pending ? 'กำลังบันทึก...' : queued && !queued.last ? 'SENT TO DRAFT → ใบถัดไป' : 'SENT TO DRAFT'}
+        {/* อยู่ในแถบปุ่มที่ติดท้ายจอ — ต้องเห็นว่าทำไมกดบันทึกไม่ได้โดยไม่ต้องเลื่อนหา */}
+        {refused.length ? (
+          <div className="dup-note bad" role="alert">
+            ✗ ไม่ผ่านการอนุมัติ: {refused.join(', ')} — เลือกชื่ออื่นในช่องที่ว่างไว้
+          </div>
+        ) : null}
+        {waitingNames.length ? (
+          <div className="dup-note name-wait" role="status">
+            <span>
+              ⏳ รอ Senior หรือ Head Officer อนุมัติ: {waitingNames.join(', ')} — ยังบันทึกงานไม่ได้
+              อย่าปิดหน้านี้ ข้อมูลที่กรอกจะหาย · อนุมัติแล้วปุ่มบันทึกจะกดได้เอง
+            </span>
+            {queued && !queued.last ? (
+              <button type="button" className="button tiny" onClick={queued.onLater}>ทำใบอื่นก่อน</button>
+            ) : null}
+          </div>
+        ) : approvedNames.length ? (
+          <div className="name-clear" role="status">✓ อนุมัติแล้ว: {approvedNames.join(', ')}{refused.length ? '' : ' — บันทึกงานได้'}</div>
+        ) : null}
+        <button className="button primary" type="submit" disabled={pending || waitingNames.length > 0}>
+          {pending ? 'กำลังบันทึก...' : waitingNames.length ? 'รออนุมัติชื่อก่อนบันทึก' : queued && !queued.last ? 'SENT TO DRAFT → ใบถัดไป' : 'SENT TO DRAFT'}
         </button>
       </div>
     </form>

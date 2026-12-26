@@ -22,6 +22,12 @@ const saved = run([{ type: 'saved', id: 1, jobNo: 'J1' }], three);
 assert.equal(saved.activeId, 2, 'บันทึกแล้วไปใบถัดไป');
 assert.equal(reads(run([{ type: 'saved', id: 1, jobNo: 'J1' }, { type: 'read', id: 1, found: false }], three)), 'empty reading wait');
 
+const later = run([{ type: 'later', id: 1 }], three);
+assert.equal(later.activeId, 2, 'รออนุมัติชื่อ ไปทำใบถัดไปก่อน');
+const back = run([2, 3].map((id) => ({ type: 'saved', id, jobNo: `J${id}` })), later);
+assert.equal(back.activeId, 1, 'ทำใบอื่นครบแล้วกลับมาใบที่รอไว้');
+assert.equal(run([{ type: 'later', id: 3 }], run([{ type: 'later', id: 2 }, { type: 'later', id: 1 }], three)).activeId, 2, 'รออยู่ทุกใบ วนกลับใบแรกที่รอ');
+
 const removed = run([{ type: 'remove', id: 1 }], three);
 assert.equal(removed.activeId, 2);
 assert.equal(reads(removed), 'reading wait', 'เอาใบที่กำลังอ่านออก ใบถัดไปได้อ่านต่อ');

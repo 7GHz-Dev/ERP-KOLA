@@ -1,3 +1,4 @@
+import { assertNamesUsable } from '@/lib/queries/name-request';
 import { revalidatePath } from 'next/cache';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
@@ -57,6 +58,9 @@ export async function POST(request: Request) {
   const [shipper] = body.shipperId ? await db.select({ name: masterRecords.name, address: masterRecords.address })
     .from(masterRecords).where(and(eq(masterRecords.id, String(body.shipperId)), eq(masterRecords.type, 'shippers'))).limit(1) : [];
   if (!shipper && mode === 'save') return json({ error: 'เลือก Shipper ก่อน' }, 400);
+  if (mode === 'save') {
+    try { await assertNamesUsable([String(body.shipperId)]); } catch (e) { return json({ error: (e as Error).message }, 400); }
+  }
 
   const currency = String(body.currency ?? '').trim().toUpperCase() || 'JPY';
   if (!/^[A-Z]{3}$/.test(currency)) return json({ error: 'สกุลเงิน (Currency) ต้องเป็นตัวอักษร 3 ตัว เช่น USD' }, 400);

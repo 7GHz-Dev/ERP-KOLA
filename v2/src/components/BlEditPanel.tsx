@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { updateBlInfo } from '@/lib/actions/jobs';
 import { deleteJobs } from '@/lib/actions/job-delete';
 import { PdfPageTrimmer } from '@/components/PdfPageTrimmer';
 import { choiceLabel, SearchSelect, SearchText } from '@/components/SearchSelect';
-import { QuickAddMaster } from '@/components/QuickAddMaster';
+import { QuickAddMaster, type QuickAddType } from '@/components/QuickAddMaster';
+import { applyStates, useNameStates } from '@/components/useNameStates';
 import type { Option } from '@/lib/queries/master';
 import type { EditQueue } from '@/lib/queries/bl-edit';
 
@@ -73,7 +74,7 @@ function Opts({ list, nameOnly = false, current }: {
 }
 
 export function BlEditPanel({
-  job, options, source, other, deletable, queue, containers,
+  job, options, source, other, deletable, queue, containers, requestNames = false,
 }: {
   job: BlEditJob;
   options: Opts;
@@ -85,6 +86,8 @@ export function BlEditPanel({
   queue?: EditQueue | null;
   /** ตู้ของงาน — แก้/เพิ่ม/ลบในแผงนี้ (ส่งไปกับฟอร์มบันทึก) */
   containers?: BoxRow[];
+  /** เพิ่มชื่อใหม่เป็นคำขออนุมัติ — คนที่อนุมัติเองไม่ได้ (Import Officer) */
+  requestNames?: boolean;
 }) {
   const router = useRouter();
   // แก้ช่องไหนแล้วยังไม่บันทึก — เลื่อนไปงานอื่นต้องถามก่อน ไม่งั้นค่าที่พิมพ์ไว้หาย
@@ -107,8 +110,51 @@ export function BlEditPanel({
   const [personId, setPersonId] = useState(job.personId ?? '');
   const [shipperId, setShipperId] = useState(job.shipperId ?? '');
   const [consigneeId, setConsigneeId] = useState(job.consigneeId ?? '');
-  // Consignee ที่เพิ่งเพิ่ม — ใส่ในรายการเองก่อน router.refresh() ดึงรายการใหม่มาถึง
-  const [addedConsignees, setAddedConsignees] = useState<Option[]>([]);
+  const [notifyId, setNotifyId] = useState(job.notifyPartyId ?? '');
+  // ชื่อที่เพิ่งเพิ่ม — ใส่ในรายการเองก่อน router.refresh() ดึงรายการใหม่มาถึง
+  const [added, setAdded] = useState<Array<Option & { type: QuickAddType }>>([]);
+  const all = (type: QuickAddType): Option[] => [
+    ...options[type], ...added.filter((a) => a.type === type && !options[type].some((o) => o.id === a.id)),
+  ];
+  /*
+   * เปลี่ยนไปใช้ชื่อที่ยังรออนุมัติ บันทึกไม่ได้จนกว่าจะผ่าน (กติกาเดียวกับหน้ารับงาน)
+   * ชื่อเดิมของงานที่ค้างอยู่ก่อนแล้วไม่ขวางการแก้ช่องอื่น
+   */
+  const names: Array<{ type: QuickAddType; id: string; was: string; set: (id: string) => void }> = [
+    { type: 'shippers', id: shipperId, was: job.shipperId ?? '', set: setShipperId },
+    { type: 'consignees', id: consigneeId, was: job.consigneeId ?? '', set: setConsigneeId },
+    { type: 'notify', id: notifyId, was: job.notifyPartyId ?? '', set: setNotifyId },
+    { type: 'people', id: personId, was: job.personId ?? '', set: setPersonId },
+  ];
+  const chosen = names.filter((n) => n.id !== n.was).flatMap((n) => all(n.type).filter((o) => o.id === n.id && o.pending));
+  const { decided, forget } = useNameStates(chosen.map((o) => o.id));
+  const waitingNames = chosen.filter((o) => !decided[o.id]).map((o) => o.name);
+  const [refused, setRefused] = useState<string[]>([]);
+  useEffect(() => {
+    // ไม่ผ่าน — กลับไปใช้ชื่อเดิมของงาน พร้อมบอกเหตุผล
+    const out = names.filter((n) => n.id !== n.was && decided[n.id]?.state === 'REJECTED');
+    if (!out.length) return;
+    setRefused(out.map((n) => `${decided[n.id].name}${decided[n.id].reason ? ` (${decided[n.id].reason})` : ''}`));
+    out.forEach((n) => n.set(n.was));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [decided]);
+  const listOf = (type: QuickAddType) => applyStates(all(type), decided);
+  const quickAdd = (type: QuickAddType) => (
+    <QuickAddMaster
+      type={type}
+      compact={type !== 'shippers'}
+      request={requestNames}
+      context={() => ({ jobId: job.id })}
+      client={{ choices: listOf('people'), value: personId, onChange: (id) => { setPersonId(id); setDirty(true); } }}
+      onAdded={(row) => {
+        forget(row.id);
+        setRefused([]);
+        setDirty(true);
+        setAdded((list) => [...list, { ...row, type }]);
+        names.find((n) => n.type === type)?.set(row.id);
+      }}
+    />
+  );
   // เมืองต้นทางคุมค่าเอง เพราะเป็นช่องพิมพ์ค้นหาที่เลือกจากรายการได้ด้วย
   const [originPort, setOriginPort] = useState(job.originPort ?? '');
   const docs = [source, other].filter(Boolean) as PreviewDoc[];
@@ -254,47 +300,44 @@ export function BlEditPanel({
             */}
             <div className="bl-edit-shipper">
               <SearchSelect
-                choices={options.shippers}
+                choices={listOf('shippers')}
                 value={shipperId}
                 placeholder="พิมพ์ค้นหา Shipper"
                 onChange={setShipperId}
               />
-              <QuickAddMaster type="shippers" onAdded={({ id }) => setShipperId(id)} />
+              {quickAdd('shippers')}
             </div>
           </Field>
           <Field label="CONSIGNEE">
             <div className="field-with-add">
               <select name="consigneeId" value={consigneeId} onChange={(e) => setConsigneeId(e.target.value)}>
                 <option value="">— ไม่ระบุ —</option>
-                <Opts current={job.consigneeId} list={[
-                  ...options.consignees,
-                  ...addedConsignees.filter((a) => !options.consignees.some((o) => o.id === a.id)),
-                ]} />
+                <Opts current={job.consigneeId} list={listOf('consignees')} />
               </select>
-              <QuickAddMaster
-                type="consignees"
-                onAdded={(added) => {
-                  setAddedConsignees((list) => [...list, added]);
-                  setConsigneeId(added.id);
-                }}
-              />
+              {quickAdd('consignees')}
             </div>
           </Field>
           <Field label="NOTIFY PARTY">
-            <select name="notifyPartyId" defaultValue={job.notifyPartyId ?? ''}>
-              <option value="">— ไม่ระบุ —</option>
-              <Opts list={options.notify} current={job.notifyPartyId} />
-            </select>
+            <div className="field-with-add">
+              <select name="notifyPartyId" value={notifyId} onChange={(e) => setNotifyId(e.target.value)}>
+                <option value="">— ไม่ระบุ —</option>
+                <Opts list={listOf('notify')} current={job.notifyPartyId} />
+              </select>
+              {quickAdd('notify')}
+            </div>
           </Field>
           <Field label="CLIENT IN CHARGE">
             {/* ค่าที่ส่งไปกับฟอร์มเก็บใน hidden เพราะ SearchSelect เป็นช่องพิมพ์ ไม่ใช่ <select> */}
             <input type="hidden" name="personId" value={personId} />
-            <SearchSelect
-              choices={options.people}
-              value={personId}
-              placeholder="พิมพ์ค้นหาผู้รับผิดชอบ"
-              onChange={setPersonId}
-            />
+            <div className="field-with-add">
+              <SearchSelect
+                choices={listOf('people')}
+                value={personId}
+                placeholder="พิมพ์ค้นหาผู้รับผิดชอบ"
+                onChange={setPersonId}
+              />
+              {quickAdd('people')}
+            </div>
           </Field>
           <Field label="PORT OF LOADING">
             {/* กางรายการท่าต้นทางให้เลือก และยังพิมพ์ค่าที่ไม่มีในรายการได้ */}
@@ -372,6 +415,14 @@ export function BlEditPanel({
         </>) : null}
 
         {/* ปุ่มติดอยู่ท้ายแผงเสมอ ฟอร์มยาวกว่าจอจึงไม่ต้องเลื่อนลงไปหา */}
+        {refused.length ? (
+          <div className="dup-note bad" role="alert">✗ ไม่ผ่านการอนุมัติ: {refused.join(', ')} — กลับไปใช้ชื่อเดิมให้แล้ว เลือกชื่ออื่นได้</div>
+        ) : null}
+        {waitingNames.length ? (
+          <div className="dup-note" role="status">
+            ⏳ รอ Senior หรือ Head Officer อนุมัติ: {waitingNames.join(', ')} — ยังบันทึกไม่ได้ อนุมัติแล้วปุ่มจะกดได้เอง
+          </div>
+        ) : null}
         <div className="bl-edit-actions">
           {/* ปุ่มธรรมดา (ไม่ใช่ฟอร์มซ้อนในฟอร์มบันทึก) เรียกคำสั่งลบตรง ๆ หลังยืนยัน */}
           {deletable ? (
@@ -395,8 +446,8 @@ export function BlEditPanel({
             </button>
           ) : null}
           <button type="button" className="button" onClick={() => router.back()}>{queue ? 'ปิด' : 'ยกเลิก'}</button>
-          <button type="submit" className="button primary" disabled={saving}>
-            {saving ? 'กำลังบันทึก…' : next !== null ? `บันทึก → งานถัดไป (${next + 1}/${queue!.ids.length})` : 'บันทึก'}
+          <button type="submit" className="button primary" disabled={saving || waitingNames.length > 0}>
+            {waitingNames.length ? 'รออนุมัติชื่อก่อนบันทึก' : saving ? 'กำลังบันทึก…' : next !== null ? `บันทึก → งานถัดไป (${next + 1}/${queue!.ids.length})` : 'บันทึก'}
           </button>
         </div>
       </form>

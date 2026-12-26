@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { DecideNameRequest } from '@/components/ActionForms';
+import { DocPane } from '@/components/DocPane';
 import { requireUserReady } from '@/lib/auth';
 import { formatDateTime } from '@/lib/format';
 import { NAME_REQUEST_APPROVERS } from '@/lib/name-request';
@@ -7,41 +8,77 @@ import { listNameRequests } from '@/lib/queries/name-request';
 
 export const dynamic = 'force-dynamic';
 
-/** คำขอเพิ่ม Shipper / Consignee / Notify Party จาก Import Officer — Senior หรือ Head Officer คนใดคนหนึ่งอนุมัติ */
-export default async function NameRequestsPage() {
+const coded = (r: { code: string | null; name: string }) => [r.code, r.name].filter(Boolean).join(' · ');
+
+/**
+ * คำขอเพิ่ม Shipper / Consignee / Notify Party / Client in charge — Senior หรือ Head Officer คนใดคนหนึ่งอนุมัติ
+ *
+ * รายการอยู่ซ้าย เอกสารของคำขอที่เลือกอยู่ขวา · ตัดสินแล้วคำขอถัดไปขึ้นมาเอง
+ */
+export default async function NameRequestsPage({ searchParams }: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   await requireUserReady(NAME_REQUEST_APPROVERS);
-  const rows = await listNameRequests();
+  const [query, rows] = await Promise.all([searchParams, listNameRequests()]);
+  const current = rows.find((r) => r.id === query.id) ?? rows[0];
+  const at = Math.max(0, current?.sources.findIndex((s) => (s.jobId ?? 'new') === query.job) ?? 0);
+  const source = current?.sources[at];
+
   return (
     <>
       <div className="page-head">
-        <h1>Approve Shipper / Consignee / Notify</h1>
-        <p>ชื่อใหม่ที่ Import Officer ขอเพิ่ม · งานที่ใช้ชื่อเหล่านี้จะส่งอนุมัติ B/L ได้หลังชื่อผ่านแล้ว</p>
+        <h1>Approve Shipper / Consignee / Notify / Client</h1>
+        <p>ชื่อใหม่ที่ Import Officer ขอเพิ่ม · ระหว่างรอ ใบงานที่ใช้ชื่อเหล่านี้ยังบันทึกไม่ได้</p>
       </div>
-      <div className="table-wrap">
-        <table className="data">
-          <thead>
-            <tr><th className="col-no">No.</th><th>ประเภท</th><th>ชื่อที่ขอเพิ่ม</th><th>ผู้ขอ</th><th>เวลาที่ขอ</th><th>งานที่ใช้ชื่อนี้ (กดดูเอกสาร)</th><th className="col-actions">จัดการ</th></tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 ? <tr><td className="empty" colSpan={7}>ไม่มีคำขอที่รออนุมัติ</td></tr> : rows.map((r, i) => (
-              <tr key={r.id}>
-                <td className="col-no">{i + 1}</td>
-                <td>{r.label}</td>
-                <td><b>{r.name}</b></td>
-                <td>{r.request.byName}</td>
-                <td>{formatDateTime(r.request.at)}</td>
-                <td className="col-wrap">
-                  {r.jobs.length
-                    ? r.jobs.map((j) => <Link key={j.id} className="button tiny" href={`/job/${j.id}`}>{j.label}</Link>)
-                    : 'ยังไม่มีงานที่บันทึก'}
-                </td>
-                <td className="col-actions"><DecideNameRequest id={r.id} name={r.name} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="meta">{rows.length} รายการ</p>
+      {!current ? <div className="notice">ไม่มีคำขอที่รออนุมัติ</div> : (
+        <div className="bl-edit name-review">
+          {/* key: เปลี่ยนคำขอแล้วเริ่มดูจากบนสุด ไม่ค้างตำแหน่งที่เลื่อนไว้ */}
+          <div key={current.id} className="bl-edit-form">
+            <p className="meta">{rows.length} รายการรออนุมัติ</p>
+            {/* ใบที่กำลังตรวจอยู่บนสุดเสมอ ปุ่มอนุมัติไม่ต้องเลื่อนหา */}
+            {[current, ...rows.filter((r) => r !== current)].map((r) => (r.id !== current.id ? (
+              <Link key={r.id} className="name-card" href={`/name-requests?id=${r.id}`} scroll={false}>
+                <small>{r.label} · {r.sources[0]?.label}</small>
+                <b>{r.name}</b>
+                <small>
+                  Client in charge: {r.sources[0]?.client || '-'}
+                  {r.similar.length ? <span className="badge rejected">⚠ อาจซ้ำ</span> : null}
+                </small>
+              </Link>
+            ) : (
+              <section key={r.id} className="name-card open" aria-current="true">
+                <small>{r.label}</small>
+                <b className="name-asked">{r.name}</b>
+                <small>ขอโดย {r.request.byName} · {formatDateTime(r.request.at)}</small>
+
+                {r.similar.length ? (
+                  <div className="name-match" role="alert">
+                    <p>⚠ อาจซ้ำกับ {r.label} ที่มีอยู่ — ตรวจก่อนอนุมัติ</p>
+                    <ul>{r.similar.map((s) => <li key={s.id}>{coded(s)}{s.isActive ? '' : ' (รออนุมัติ)'}</li>)}</ul>
+                  </div>
+                ) : <div className="name-clear">✓ ไม่พบชื่อที่ซ้ำหรือใกล้เคียง</div>}
+
+                {r.sources.length > 1 ? (
+                  <div className="chip-row">
+                    {r.sources.map((s, i) => (
+                      <Link key={s.jobId ?? 'new'} scroll={false} className={`button tiny${i === at ? ' primary' : ''}`}
+                        href={`/name-requests?id=${r.id}&job=${s.jobId ?? 'new'}`}>{s.label}</Link>
+                    ))}
+                  </div>
+                ) : null}
+                <dl className="review-kv">
+                  {r.type === 'people' ? null : (
+                    <div className="review-row client"><dt>Client in charge</dt><dd>{source?.client || '-'}</dd></div>
+                  )}
+                  {source?.rows.map(([k, v]) => <div key={k} className="review-row"><dt>{k}</dt><dd>{v}</dd></div>)}
+                </dl>
+                <DecideNameRequest id={r.id} name={r.name} similar={r.similar.map(coded)} />
+              </section>
+            )))}
+          </div>
+          <DocPane key={`${current.id}/${at}`} docs={source?.docs ?? []} title="เอกสารแนบ" empty="คำขอนี้ไม่มีเอกสารแนบ" />
+        </div>
+      )}
     </>
   );
 }

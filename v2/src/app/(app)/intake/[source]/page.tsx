@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { requireUserReady, roleAllows } from '@/lib/auth';
+import { NAME_REQUEST_APPROVERS } from '@/lib/name-request';
 import { isOtherCargo } from '@/lib/other-cargo';
 import Link from 'next/link';
 import { IntakeQueue } from '@/components/IntakeQueue';
@@ -111,8 +112,8 @@ export default async function IntakePage({
           options={options}
           defaults={defaults}
           action={submitIntake}
-          // Other cargo เป็นงานของ Head Officer เอง ไม่ต้องขออนุมัติ
-          requestNames={sourceType === 'AN' && !otherType}
+          // Arrival notice upload ขออนุมัติเสมอ · หน้าอื่นเฉพาะคนที่อนุมัติเองไม่ได้
+          requestNames={(sourceType === 'AN' && !otherType) || !roleAllows(user.role, NAME_REQUEST_APPROVERS)}
         />
       )}
     </>

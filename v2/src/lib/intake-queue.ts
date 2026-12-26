@@ -31,6 +31,8 @@ export type QueueEvent<F extends QueueFile> =
   | { type: 'add'; files: F[] }
   | { type: 'read'; id: number; found: boolean }
   | { type: 'saved'; id: number; jobNo: string }
+  /** ใบนี้รออนุมัติชื่ออยู่ ทำใบอื่นก่อน — ไปต่อท้ายคิว */
+  | { type: 'later'; id: number }
   | { type: 'remove'; id: number };
 
 export const emptyQueue = { items: [], activeId: null, nextId: 1 };
@@ -80,6 +82,13 @@ function apply<F extends QueueFile>(state: QueueState<F>, event: QueueEvent<F>):
       const items = state.items.map((i) => (i.id === event.id ? { ...i, jobNo: event.jobNo } : i));
       const activeId = state.activeId === event.id ? openAfter(items, event.id) : state.activeId;
       return { ...state, items, activeId };
+    }
+    case 'later': {
+      const item = state.items.find((i) => i.id === event.id);
+      if (!item) return state;
+      const items = [...state.items.filter((i) => i !== item), item];
+      const next = openAfter(state.items, event.id) ?? items.find((i) => !i.jobNo)?.id ?? null;
+      return { ...state, items, activeId: state.activeId === event.id ? next : state.activeId };
     }
     case 'remove': {
       const activeId = state.activeId === event.id ? openAfter(state.items, event.id) : state.activeId;

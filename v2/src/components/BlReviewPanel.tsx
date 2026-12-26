@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
 import { ApproveReject } from '@/components/ActionForms';
+import { DocPane } from '@/components/DocPane';
 import type { PreviewDoc } from '@/components/BlEditPanel';
 import { QueueNav } from '@/components/QueueNav';
 import type { ReviewQueue } from '@/lib/queries/bl-review';
@@ -27,12 +27,6 @@ export function BlReviewPanel({
   /** ตรวจหลายใบต่อกัน (ติ๊กจากหน้า Approve B/L) */
   queue?: ReviewQueue | null;
 }) {
-  const [shown, setShown] = useState(source?.id ?? '');
-  const docs = [source, other].filter(Boolean) as PreviewDoc[];
-  const doc = docs.find((d) => d.id === shown) ?? docs[0];
-  const src = doc ? `/files/${doc.id}` : null;
-  const isImage = (doc?.mimeType ?? '').startsWith('image/');
-
   return (
     <div className="bl-edit">
       <div className="bl-edit-form">
@@ -56,41 +50,13 @@ export function BlReviewPanel({
         ) : null}
       </div>
 
-      <div className="bl-edit-view">
-        <div className="slip-pane-head">
-          {docs.length > 1 ? (
-            <span className="chip-row">
-              {docs.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  className={`button tiny${d.id === doc?.id ? ' primary' : ''}`}
-                  onClick={() => setShown(d.id)}
-                >
-                  {LABEL[d.category] ?? d.category}
-                </button>
-              ))}
-            </span>
-          ) : (
-            <span>{doc ? LABEL[doc.category] ?? doc.category : 'เอกสารต้นทาง'}</span>
-          )}
-          {src ? (
-            <a className="button tiny" href={src} target="_blank" rel="noreferrer">เปิดเต็มจอ</a>
-          ) : null}
-        </div>
-        {!src ? (
-          <div className="slip-empty">ไม่มีไฟล์ AN หรือ BL ของงานนี้</div>
-        ) : isImage ? (
-          <img className="bl-edit-file" src={src} alt={doc?.fileName ?? ''} />
-        ) : (
-          <object className="bl-edit-file" data={src} type="application/pdf">
-            <p className="slip-empty">
-              เบราว์เซอร์นี้แสดง PDF ในหน้าไม่ได้ ·{' '}
-              <a href={src} target="_blank" rel="noreferrer">เปิดในแท็บใหม่</a>
-            </p>
-          </object>
-        )}
-      </div>
+      <DocPane
+        docs={([source, other].filter(Boolean) as PreviewDoc[]).map((d) => ({
+          id: d.id, label: LABEL[d.category] ?? d.category, fileName: d.fileName, mimeType: d.mimeType, href: `/files/${d.id}`,
+        }))}
+        title="เอกสารต้นทาง"
+        empty="ไม่มีไฟล์ AN หรือ BL ของงานนี้"
+      />
     </div>
   );
 }

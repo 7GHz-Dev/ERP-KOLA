@@ -1,13 +1,13 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { and, eq, sql } from 'drizzle-orm';
-import { db } from '@/db';
+import { eq } from 'drizzle-orm';
 import { masterRecords } from '@/db/schema';
 import { requireActiveSession } from '@/lib/auth';
 import { MASTER_TYPES } from '@/lib/queries/master';
-import { nextMasterCode } from '@/lib/master-code';
-import { readNameRequest } from '@/lib/name-request';
+import { masterNames, nextMasterCode, withMasterLock } from '@/lib/master-code';
+import { NAME_REQUEST_LABELS, readNameRequest } from '@/lib/name-request';
+import { nameKey, similarNames } from '@/lib/name-similar';
 import { isShipmePartner, parseEmails } from '@/lib/partner-message';
 import { setCustomsSimulation } from '@/lib/customs-simulation';
 import { clearGmailSender, describeResults, partnerById, saveGmailSender, testPartner } from '@/lib/partner-notify';
@@ -20,6 +20,7 @@ async function saveMasterRecordImpl(formData: FormData) {
   if (!MASTER_TYPES.some((t) => t.key === type)) throw new Error('หัวข้อไม่ถูกต้อง');
 
   const id = text(formData.get('id'), 80);
+  const created = newId('MD');
   const name = required(formData.get('name'), 'ชื่อ', 200);
   const description = text(formData.get('description'), 500);
   const value = text(formData.get('value'), 500);
@@ -56,44 +57,52 @@ async function saveMasterRecordImpl(formData: FormData) {
     extra.lineGroupId = group || null;
   }
 
-  // ชื่อซ้ำในหัวข้อเดียวกันไม่ได้ เพราะทุกหน้าจอเลือกจากชื่อ
-  const [dup] = await db
-    .select({ id: masterRecords.id })
-    .from(masterRecords)
-    .where(and(
-      eq(masterRecords.type, type),
-      sql`upper(${masterRecords.name}) = ${name.toUpperCase()}`,
-      id ? sql`${masterRecords.id} <> ${id}` : sql`true`,
-    ))
-    .limit(1);
-  if (dup) throw new Error(`มี "${name}" อยู่ในหัวข้อนี้แล้ว`);
+  const similar = await withMasterLock(type, async (tx) => {
+    // ชื่อซ้ำในหัวข้อเดียวกันไม่ได้ เพราะทุกหน้าจอเลือกจากชื่อ
+    const rows = await masterNames(eq(masterRecords.type, type), tx);
+    const others = rows.filter((r) => r.id !== id);
+    const dup = others.find((r) => r.name.toUpperCase() === name.toUpperCase());
+    if (dup) throw new Error(`มี "${name}" อยู่ในหัวข้อนี้แล้ว`);
 
-  if (id) {
-    const [existing] = await db.select().from(masterRecords)
-      .where(eq(masterRecords.id, id)).limit(1);
-    if (!existing) throw new Error('ไม่พบรายการที่จะแก้');
-    await db.update(masterRecords)
-      .set({
-        code: code || existing.code || (isActive ? await nextMasterCode(type) : null), name, description, isActive,
-        // คำขอเพิ่มชื่อที่ยังไม่เปิดใช้ ต้องคงสถานะคำขอไว้ · เปิดใช้จากตรงนี้ = อนุมัติ
-        value: !isActive && readNameRequest(existing) ? existing.value : value,
-        ...extra, updatedAt: new Date(),
-      })
-      .where(eq(masterRecords.id, id));
-    await logActivity(user.id, 'UPDATE_MASTER', type, id, { name });
-  } else {
-    if (!code) code = await nextMasterCode(type);
-    const created = newId('MD');
-    await db.insert(masterRecords).values({
-      id: created, type, code, name, description, value, isActive, ...extra,
-    });
-    await logActivity(user.id, 'CREATE_MASTER', type, created, { code, name });
-  }
+    const [existing] = id ? await tx.select().from(masterRecords).where(eq(masterRecords.id, id)).limit(1) : [];
+    if (id && !existing) throw new Error('ไม่พบรายการที่จะแก้');
+    /*
+     * ชื่อบริษัทและคน: ต่างแค่เว้นวรรค จุด หรือตัวพิมพ์ก็ถือว่าซ้ำ
+     * ตรวจเมื่อเพิ่ม เปลี่ยนชื่อ หรือเปิดใช้ — แก้ช่องอื่นของชื่อที่ซ้ำอยู่ก่อนแล้วต้องยังทำได้
+     */
+    const checkName = Boolean(NAME_REQUEST_LABELS[type]) && isActive
+      && (!existing || !existing.isActive || nameKey(existing.name) !== nameKey(name));
+    const near = checkName ? others.filter((r) => r.isActive || readNameRequest(r)?.nameRequest === 'PENDING') : [];
+    const same = near.find((r) => nameKey(r.name) === nameKey(name));
+    if (same) throw new Error(`ซ้ำกับ ${[same.code, same.name].filter(Boolean).join(' · ')}${same.isActive ? '' : ' (รออนุมัติ)'}`);
+
+    if (existing) {
+      await tx.update(masterRecords)
+        .set({
+          code: code || existing.code || (isActive ? await nextMasterCode(type, tx) : null), name, description, isActive,
+          // คำขอเพิ่มชื่อที่ยังไม่เปิดใช้ ต้องคงสถานะคำขอไว้ · เปิดใช้จากตรงนี้ = อนุมัติ
+          value: !isActive && readNameRequest(existing) ? existing.value : value,
+          ...extra, updatedAt: new Date(),
+        })
+        .where(eq(masterRecords.id, id));
+    } else {
+      if (!code) code = await nextMasterCode(type, tx);
+      await tx.insert(masterRecords).values({
+        id: created, type, code, name, description, value, isActive, ...extra,
+      });
+    }
+    return similarNames(name, near, 3);
+  });
+  await logActivity(user.id, id ? 'UPDATE_MASTER' : 'CREATE_MASTER', type, id || created, id ? { name } : { code, name });
 
   revalidatePath('/master');
   revalidatePath('/intake/an');
   revalidatePath('/intake/bl');
+  revalidatePath('/name-requests');
   revalidatePath('/fah/do');
+  if (similar.length) {
+    return backWithOk(`บันทึก ${name} แล้ว · ⚠ มีชื่อใกล้เคียง: ${similar.map((r) => [r.code, r.name].filter(Boolean).join(' · ')).join(', ')} — ตรวจว่าไม่ใช่รายเดียวกัน`);
+  }
 }
 
 export async function saveMasterRecord(formData: FormData) {

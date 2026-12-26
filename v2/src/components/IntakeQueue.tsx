@@ -24,7 +24,7 @@ export function IntakeQueue({
   action: (formData: FormData) => Promise<string | { error: string } | undefined>;
   /** จำนวนใบที่ยังไม่บันทึก — หน้าต่าง popup ใช้ถามก่อนปิด */
   onLeft?: (left: number) => void;
-  /** เพิ่ม Shipper / Consignee / Notify Party เป็นคำขออนุมัติ — หน้าของ Import Officer */
+  /** เพิ่มชื่อใหม่เป็นคำขออนุมัติ — หน้าของ Import Officer */
   requestNames?: boolean;
 }) {
   const [queue, send] = useReducer(
@@ -131,6 +131,11 @@ export function IntakeQueue({
               last: left === 1,
               readNow: item.read === 'reading',
               onRead: (found) => send({ type: 'read', id: item.id, found }),
+              onLater: () => {
+                setSaved('');
+                send({ type: 'later', id: item.id });
+                topRef.current?.scrollIntoView({ block: 'start' });
+              },
               onSaved: (jobNo) => {
                 send({ type: 'saved', id: item.id, jobNo });
                 setSaved(jobNo);
