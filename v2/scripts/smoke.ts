@@ -8,7 +8,7 @@ loadEnv();
 const PATHS = [
   '/overview', '/intake/an', '/intake/bl', '/pending', '/pending?tab=fn', '/pending?tab=draft', '/pending?tab=edoc',
   '/pending?tab=bl&sub=approve', '/pending?blNo=OOLU', '/pending?sortBy=eta&sortDir=asc',
-  '/fah/do', '/fah/fn', '/fah/draft', '/fah/draft?tab=waiting', '/fah/draft?tab=done',
+  '/fah/do', '/fah/do?tab=wait', '/fah/do?tab=sent', '/fah/fn', '/fah/draft', '/fah/draft?tab=waiting', '/fah/draft?tab=done',
   '/nam/approve', '/nam/customer', '/nam/release', '/nam/haul', '/nam/haul?tab=sent&blNo=A',
   '/paint/eoffice-signed',
   '/automation', '/automation?tab=customs', '/automation?tab=done',

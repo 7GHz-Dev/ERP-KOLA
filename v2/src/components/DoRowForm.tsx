@@ -22,7 +22,7 @@ export type Choice = { id: string; code: string | null; name: string };
 export function DoRowForm({
   jobId, eta, originPort, portId, terminalId, partnerName,
   ports, originPorts, terminals, partners, sentAt, defaultPartnerId, readOnly,
-  blNo, canEditBl, onSaved, savedAt = null, transportDate = null, demDays = null, detDays = null, storageFreeDays = STORAGE_DEFAULT_DAYS, combined = false, today,
+  blNo, canEditBl, onSaved, savedAt = null, transportDate = null, demDays = null, detDays = null, storageFreeDays = STORAGE_DEFAULT_DAYS, combined = false, today, surrenderCleared,
 }: {
   jobId: string;
   eta: string | null;
@@ -57,6 +57,8 @@ export function DoRowForm({
   combined?: boolean;
   /** วันนี้ (YYYY-MM-DD เวลาไทย) ใช้บอก Urgent ของ Storage */
   today?: string;
+  /** Surrender เคลียร์แล้ว (Head Officer อัปเดตที่ Upload cargo Invoice) — ยังไม่เคลียร์บันทึกได้ แต่ส่ง Partner ไม่ได้ */
+  surrenderCleared?: boolean;
 }) {
   /** กันส่งซ้ำแบบทันที — state ยังไม่ทันเปลี่ยนถ้ากดติดกันเร็ว ๆ */
   const inFlight = useRef(false);
@@ -74,7 +76,7 @@ export function DoRowForm({
   const blOk = !canEditBl || hasBlBrackets(blNo);
   // DEM / DET ตั้งต้น N/A ตั้งแต่ใส่ข้อมูล BL — ต้องกรอก (บันทึกแล้ว) ก่อนส่ง Partner
   const freeOk = demDays !== null && detDays !== null;
-  const ready = Boolean(eta && partnerName && originPort) && blOk && freeOk;
+  const ready = Boolean(eta && partnerName && originPort) && blOk && freeOk && surrenderCleared;
   const storageLast = storageLastDate(eta, storageFreeDays);
   const storageUrgency = today ? freeUrgency(storageLast, today) : null;
   const storageBadge = storageLast ? (
@@ -247,9 +249,10 @@ export function DoRowForm({
           />
         ) : (
           <span className="badge pending">
-            {!blOk ? 'บันทึกเลข BL ที่มี ( ) ก่อนส่ง'
-              : !freeOk ? 'กรอก DEM · DET แล้วบันทึกก่อนส่ง'
-                : 'บันทึก ETA · Port of Loading · Partner ก่อน'}
+            {!surrenderCleared ? 'รอ Surrender เคลียร์ก่อนจึงส่ง Partner ได้'
+              : !blOk ? 'บันทึกเลข BL ที่มี ( ) ก่อนส่ง'
+                : !freeOk ? 'กรอก DEM · DET แล้วบันทึกก่อนส่ง'
+                  : 'บันทึก ETA · Port of Loading · Partner ก่อน'}
           </span>
         )}
         {/* ผลการกดใต้ปุ่ม — บันทึกแล้ว / ติดอะไร · ไม่มีผลในรอบนี้แสดงเวลาบันทึกล่าสุดจากฐานข้อมูล */}

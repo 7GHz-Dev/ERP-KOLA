@@ -25,6 +25,9 @@ export type JobFilter = {
   pageSize?: number;
 };
 
+/** มุมมองของคิว Upload Invoice of D/O (ดู QUEUE.fahDo) */
+export type FahDoView = 'cleared' | 'uncleared' | 'wait' | 'sent';
+
 export type JoinContext = {
   an: ReturnType<typeof latestApproval>;
   fn: ReturnType<typeof latestApproval>;
@@ -521,8 +524,17 @@ const BASE_QUEUE = {
    * ใช้ EXISTS แทนการ join เพราะต้องการแค่ตรวจว่ามี sent_at หรือยัง
    * ไม่ได้เอาค่ามาแสดง และไม่ทำให้แถวงานซ้ำ
    */
-  fahDo: (sub: 'wait' | 'sent') => ({ an }: JoinContext) => [
+  /*
+   * ฝั่งที่ยังไม่ส่งแบ่งต่อด้วยสถานะ Surrender ที่ Head Officer อัปเดตในหน้า Upload cargo Invoice
+   *   cleared    เคลียร์แล้วเท่านั้น (แท็บ "Surrender แล้ว")
+   *   uncleared  รอตรวจ หรือมีปัญหา (แท็บ "รอ Surrender")
+   *   wait       ทั้งสองแท็บรวมกัน — ตัวเลขข้างเมนู / Pending Jobs / DASHBOARD
+   */
+  fahDo: (sub: FahDoView) => ({ an }: JoinContext) => [
     eq(an.status, 'APPROVED'),
+    sub === 'cleared' ? eq(jobs.surrenderStatus, 'CLEARED')
+      : sub === 'uncleared' ? ne(jobs.surrenderStatus, 'CLEARED')
+      : undefined,
     sub === 'sent'
       ? sql`exists (select 1 from do_handoffs dh where dh.job_id = ${jobs.id} and dh.sent_at is not null)`
       : sql`not exists (select 1 from do_handoffs dh where dh.job_id = ${jobs.id} and dh.sent_at is not null)`,
@@ -695,38 +707,36 @@ export function otherQueue(code: string) {
  * ให้เลือกจากรายการแทนพิมพ์เอง เพราะชื่อเรือสะกดยาวและมีเที่ยวต่อท้าย
  * พิมพ์ผิดตัวเดียวก็ได้ตารางว่างโดยไม่รู้ว่าพิมพ์ผิดหรือไม่มีงานจริง ๆ
  *
- * เอาเฉพาะงานที่ยังไม่ได้ส่ง Partner เสมอ แม้ตอนเปิดแท็บ "ส่ง Partner แล้ว"
+ * แท็บ "Surrender แล้ว" / "รอ Surrender" ได้เฉพาะเที่ยวที่มีงานในแท็บนั้น
+ * ส่วนแท็บ "ส่ง Partner แล้ว" ได้งานที่ยังไม่ส่งทั้งหมด ('wait')
  * เพราะสิ่งที่คนทำงานถามคือ "เที่ยวไหนยังเหลือให้ทำ" ไม่ใช่ "เที่ยวไหนเคยมีงาน"
- * เงื่อนไขยกมาจาก QUEUE.fahDo('wait') ให้ตรงกับที่ตารางใช้
+ * ใช้เงื่อนไขจาก QUEUE.fahDo ตัวเดียวกับตาราง จำนวนใบจึงตรงกัน
  *
  * คืนค่าเป็นข้อความสำหรับส่งเข้าช่องค้นหาเดิม ไม่ได้เปลี่ยนวิธีกรองที่ฝั่ง SQL
  * ตัวเลือกจึงใช้เส้นทางเดียวกับการพิมพ์เอง และลิงก์ที่แชร์กันยังเปิดได้เหมือนเดิม
  */
-export async function fahDoVessels(): Promise<Array<{ value: string; label: string; count: number }>> {
-  /*
-   * เขียน SQL ตรง ๆ แทนการประกอบจาก latestApproval()
-   *
-   * ตัวนั้นเป็น subquery ที่มี alias ในตัวอยู่แล้ว พอเอามาแทรกใน join จะได้
-   * alias ซ้อนกันสองชั้นซึ่ง Postgres ไม่ยอมรับ
-   * เงื่อนไขที่ต้องตรงกับ QUEUE.fahDo('wait') คือ AN อนุมัติแล้ว และยังไม่ส่ง Partner
-   */
-  const rows = await db.execute(sql`
-    select j.vessel, j.voyage, count(*)::int as count
-      from jobs j
-     where j.is_archived = false
-       and j.vessel is not null and j.vessel <> ''
-       and exists (
-             select 1 from approvals a
-              where a.job_id = j.id and a.approval_type = 'AN'
-                and a.status = 'APPROVED'
-                and a.requested_at = (select max(a2.requested_at) from approvals a2
-                                       where a2.job_id = j.id and a2.approval_type = 'AN'))
-       and not exists (select 1 from do_handoffs dh
-                        where dh.job_id = j.id and dh.sent_at is not null)
-     group by j.vessel, j.voyage
-     order by j.vessel, j.voyage
-  `) as unknown as Array<{ vessel: string; voyage: string | null; count: number }>;
+export async function fahDoVessels(
+  view: Exclude<FahDoView, 'sent'>,
+): Promise<Array<{ value: string; label: string; count: number }>> {
+  return vesselOptions(await fahDoVesselQuery(view));
+}
 
+/** คำสั่ง SQL ของ fahDoVessels — แยกไว้ให้ทดสอบเงื่อนไขได้โดยไม่ต้องต่อฐานข้อมูล */
+export function fahDoVesselQuery(view: Exclude<FahDoView, 'sent'>) {
+  const an = latestApproval('AN');
+  const fn = latestApproval('FN');
+  return db
+    .select({ vessel: jobs.vessel, voyage: jobs.voyage, count: sql<number>`count(*)::int` })
+    .from(jobs)
+    .leftJoin(an, eq(an.jobId, jobs.id))
+    .leftJoin(fn, eq(fn.jobId, jobs.id))
+    .where(and(eq(jobs.isArchived, false), ne(jobs.vessel, ''), ...QUEUE.fahDo(view)({ an, fn })))
+    .groupBy(jobs.vessel, jobs.voyage)
+    .orderBy(jobs.vessel, jobs.voyage);
+}
+
+/** เรือ/เที่ยวเป็นตัวเลือกในช่องกรอง */
+export function vesselOptions(rows: Array<{ vessel: string | null; voyage: string | null; count: number }>) {
   return rows.map((r) => {
     const label = [r.vessel, r.voyage].filter(Boolean).join(' / ');
     return {

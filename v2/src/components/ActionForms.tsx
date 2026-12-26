@@ -116,7 +116,11 @@ export function ShowReason({ reason }: { reason: string | null }) {
   );
 }
 
-export function SurrenderForm({ jobId, current }: { jobId: string; current: string | null }) {
+export function SurrenderForm({ jobId, current, confirmed }: {
+  jobId: string; current: string | null;
+  /** ยืนยันข้อมูลลูกค้าไปแล้ว — ถอยกลับเป็นรอดำเนินการไม่ได้ */
+  confirmed?: boolean;
+}) {
   return (
     <details className="disclosure">
       <summary className="button tiny">เปลี่ยนสถานะ</summary>
@@ -126,7 +130,7 @@ export function SurrenderForm({ jobId, current }: { jobId: string; current: stri
         <label className="mini">
           <span>สถานะ Surrender</span>
           <select name="surrenderStatus" defaultValue={current ?? 'PENDING'}>
-            <option value="PENDING">รอดำเนินการ</option>
+            {confirmed ? null : <option value="PENDING">รอดำเนินการ</option>}
             <option value="CLEARED">เคลียร์แล้ว</option>
             <option value="ISSUE">มีปัญหา</option>
           </select>

@@ -5,7 +5,7 @@ import { DoFillPane, type DoPaneJob } from '@/components/DoFillPane';
 import type { Choice } from '@/components/DoRowForm';
 
 /**
- * ฝั่ง "รอส่ง Partner" — เลือกแถวทางขวา แล้วกรอกในแผงซ้ายคู่กับไฟล์
+ * ฝั่งที่ยังไม่ส่ง Partner (แท็บ Surrender แล้ว / รอ Surrender) — เลือกแถวทางขวา แล้วกรอกในแผงซ้ายคู่กับไฟล์
  *
  * ตัวที่ต้องจำคือ "กำลังกรอกแถวไหน" ซึ่งเป็นสถานะบนจอล้วน ๆ ไม่ต้องขึ้น URL
  * เก็บไว้ตรงนี้ที่เดียว ตารางกับแผงจึงอ้างค่าเดียวกันเสมอ

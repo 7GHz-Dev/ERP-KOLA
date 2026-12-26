@@ -75,7 +75,11 @@ export default async function NamCustomerPage({
       render: (r) => (
         <div className="row-actions">
           {surrenderBadge(r.surrenderStatus)}
-          {done ? null : <SurrenderForm jobId={r.id} current={r.surrenderStatus} />}
+          {/*
+            ยืนยันข้อมูลไปแล้วแต่ Surrender ยังไม่เคลียร์ (มีปัญหา) ต้องอัปเดตต่อได้
+            ไม่งั้นงานค้างแท็บ "รอ Surrender" ของ Upload Invoice of D/O ตลอด · เคลียร์แล้วจึงล็อก
+          */}
+          {done && r.surrenderStatus === 'CLEARED' ? null : <SurrenderForm jobId={r.id} current={r.surrenderStatus} confirmed={done} />}
         </div>
       ),
     },
@@ -113,7 +117,7 @@ export default async function NamCustomerPage({
     <>
       <div className="page-head">
         <h1>Upload cargo Invoice</h1>
-        <p>เลือก Client in Charge · อัปโหลด Invoice สินค้า · ระบุสถานะ Surrender BL แล้วกดยืนยันข้อมูล</p>
+        <p>Client in Charge · Invoice สินค้า · สถานะ Surrender อัปเดตแยกทีละอย่างได้ · ครบทั้งสามอย่างแล้วกดยืนยันข้อมูล งานจึงย้ายไปแท็บ อัปเดต/อัปโหลดแล้ว</p>
       </div>
       <Tabs basePath="/nam/customer" items={TABS} active={tab} carry={carry} />
       {done ? table : (

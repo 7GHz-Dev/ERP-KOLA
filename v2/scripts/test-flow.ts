@@ -517,7 +517,7 @@ async function main() {
       const [partner] = await sql<{ id: string }[]>`
         select id from master_records where type = 'partners' and name = ${partnerName}`;
       await sql`update jobs set status = 'AN_APPROVED' where id = ${jobId}`;
-      const doPage = await get('/fah/do');
+      const doPage = await get('/fah/do?tab=wait');
       const doSpec = findForm(doPage, 'saveDoHandoff', jobId);
       check(Boolean(doSpec), 'หน้า Invoice DO มีฟอร์มของงานนี้');
       if (doSpec) {
@@ -543,6 +543,9 @@ async function main() {
           select eta_is_official, release_partner from jobs where id = ${jobId}`;
         check(j1.eta_is_official === true, 'บันทึกแล้ว ETA ขึ้นเป็น official (OFC)');
         check(j1.release_partner === partnerName, `เก็บชื่อ Partner ที่เลือก (${j1.release_partner})`);
+
+        // ส่งได้เฉพาะงานที่ Surrender เคลียร์แล้ว
+        await sql`update jobs set surrender_status = 'CLEARED' where id = ${jobId}`;
 
         await post('/fah/do', doSpec, {
           eta: '2026-09-01', partnerId: partner.id, sendToPartner: '1',

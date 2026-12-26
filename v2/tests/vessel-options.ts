@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { db } from '../src/db';
-import { fahDoVessels } from '../src/lib/queries/jobs';
+import { fahDoVesselQuery, vesselOptions } from '../src/lib/queries/jobs';
 
 /**
  * ตรวจรายการเรือ/เที่ยวที่ใช้เป็นตัวเลือกในช่องกรองหน้า Upload InvDO
  *
- * ดักที่ db.execute แล้วอ่าน SQL ที่ประกอบออกมา ไม่ต้องต่อฐานข้อมูลจริง
+ * อ่าน SQL ที่ประกอบออกมาตรง ๆ ไม่ต้องต่อฐานข้อมูลจริง
  *
  * จุดที่พลาดง่ายคือเงื่อนไขไม่ตรงกับที่ตารางใช้ แล้วรายการมีเที่ยวที่เลือกแล้ว
  * ตารางว่าง หรือขาดเที่ยวที่ยังมีงานค้างอยู่ ซึ่งดูจากหน้าจอไม่ออกว่าผิด
@@ -15,51 +14,32 @@ import { fahDoVessels } from '../src/lib/queries/jobs';
 
 const dialect = new PgDialect();
 
-async function capture(rows: unknown[]) {
-  const original = db.execute;
-  let text = '';
-  (db as unknown as { execute: unknown }).execute = (async (q: Parameters<typeof db.execute>[0]) => {
-    text = dialect.sqlToQuery(q as ReturnType<typeof import('drizzle-orm').sql>).sql;
-    return rows;
-  }) as typeof db.execute;
-  try {
-    const result = await fahDoVessels();
-    return { sql: text, result };
-  } finally {
-    db.execute = original;
+function sqlTest() {
+  const surrender = /"surrender_status" (=|<>) \$(\d+)/;
+  for (const view of ['cleared', 'uncleared', 'wait'] as const) {
+    const { sql, params } = fahDoVesselQuery(view).toSQL();
+
+    // เงื่อนไขต้องตรงกับ QUEUE.fahDo — AN ล่าสุดอนุมัติแล้ว ยังไม่ส่ง Partner และไม่ใช่งาน Other cargo
+    assert.match(sql, /distinct on \("approvals"\."job_id"\)[\s\S]*"requested_at" desc/, 'ต้องยึดการอนุมัติล่าสุด');
+    assert.match(sql, /"latest_an"\."status" = /, 'ต้องเป็นงานที่ AN อนุมัติแล้ว');
+    assert.ok(params.includes('APPROVED'));
+    assert.match(sql, /not exists[\s\S]*do_handoffs/i, 'ต้องเอาเฉพาะที่ยังไม่ส่ง Partner');
+    assert.match(sql, /upper\(ot\.code\) in/, 'งาน MO / TO ไม่อยู่ในคิวนี้');
+    assert.match(sql, /"is_archived" = /, 'งานที่เก็บเข้ากรุแล้วต้องไม่นับ');
+    // <> '' ตัดทั้งชื่อว่างและ null
+    assert.match(sql, /"vessel" <> /, 'ต้องตัดงานที่ไม่มีชื่อเรือ');
+    assert.match(sql, /group by "jobs"\."vessel", "jobs"\."voyage"/, 'นับแยกตามเรือและเที่ยว');
+
+    // แท็บ "Surrender แล้ว" = เคลียร์แล้วเท่านั้น · "รอ Surrender" = ที่เหลือทั้งหมด · wait = ไม่แยก
+    const m = surrender.exec(sql);
+    assert.equal(m?.[1], { cleared: '=', uncleared: '<>', wait: undefined }[view], `เงื่อนไข Surrender ของ ${view}`);
+    if (m) assert.equal(params[Number(m[2]) - 1], 'CLEARED');
   }
+  console.log('PASS: เงื่อนไขรายการเรือตรงกับคิวของตาราง แยกตามสถานะ Surrender');
 }
 
-async function sqlTest() {
-  const { sql } = await capture([]);
-
-  // เงื่อนไขต้องตรงกับ QUEUE.fahDo('wait') — AN อนุมัติแล้ว และยังไม่ส่ง Partner
-  assert.match(sql, /approval_type = 'AN'/, 'ต้องดูเฉพาะการอนุมัติ AN');
-  assert.match(sql, /status = 'APPROVED'/, 'ต้องเป็นงานที่อนุมัติแล้ว');
-  assert.match(sql, /not exists[\s\S]*do_handoffs/i, 'ต้องเอาเฉพาะที่ยังไม่ส่ง Partner');
-  assert.match(sql, /is_archived = false/, 'งานที่เก็บเข้ากรุแล้วต้องไม่นับ');
-
-  /*
-   * ต้องดูการอนุมัติ "ล่าสุด" ไม่ใช่มีแถว APPROVED อยู่ที่ไหนก็ได้
-   * งานที่เคยอนุมัติแล้วถูกตีกลับทีหลังต้องไม่โผล่ในรายการ
-   */
-  assert.match(sql, /max\(a2\.requested_at\)/, 'ต้องยึดการอนุมัติล่าสุด');
-
-  // ชื่อเรือว่างต้องไม่กลายเป็นตัวเลือกเปล่า ๆ
-  assert.match(sql, /vessel is not null/, 'ต้องตัดงานที่ไม่มีชื่อเรือ');
-  assert.match(sql, /group by j\.vessel, j\.voyage/, 'นับแยกตามเรือและเที่ยว');
-
-  /*
-   * ไม่มี alias ซ้อนกันสองชั้น ซึ่งเคยพังตอนเอา latestApproval() มาแทรกใน join
-   * Postgres ไม่ยอมรับรูปแบบนั้น แต่ typecheck จับไม่ได้
-   */
-  assert.doesNotMatch(sql, /\)\s*"latest_an"\s*\)/, 'ต้องไม่มี alias ซ้อนกัน');
-
-  console.log('PASS: เงื่อนไขรายการเรือตรงกับคิวของตาราง และ SQL ถูกรูปแบบ');
-}
-
-async function shapeTest() {
-  const { result } = await capture([
+function shapeTest() {
+  const result = vesselOptions([
     { vessel: 'BANGKOK BRIDGE', voyage: '0518W', count: 8 },
     { vessel: 'SHUN LONG', voyage: null, count: 2 },
   ]);
@@ -89,7 +69,7 @@ async function roundTripTest() {
    * สองฝั่งนี้เขียนคนละที่ (รายการตัวเลือกกับเงื่อนไขค้นหา) ถ้าใครแก้ฝั่งเดียว
    * จะได้ตัวเลือกที่กดแล้วตารางว่าง ซึ่งเป็นอาการที่หาต้นเหตุยาก
    */
-  const { result } = await capture([
+  const result = vesselOptions([
     { vessel: 'BANGKOK BRIDGE', voyage: '0518W', count: 8 },
   ]);
   const { searchCondition } = await import('../src/lib/queries/jobs');
@@ -105,8 +85,8 @@ async function roundTripTest() {
 }
 
 async function main() {
-  await sqlTest();
-  await shapeTest();
+  sqlTest();
+  shapeTest();
   await roundTripTest();
   console.log('\nทั้งหมดผ่าน');
 }

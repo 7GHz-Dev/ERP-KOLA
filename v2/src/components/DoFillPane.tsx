@@ -33,6 +33,8 @@ export type DoPaneJob = {
   noInvoiceDo?: boolean;
   /** Partner เริ่มต้นของงานนี้ (MUO = ชื่อเดียวกับ Notify Party) · undefined = ใช้ค่าเริ่มต้นของหน้า */
   defaultPartnerId?: string | null;
+  /** Surrender เคลียร์แล้ว — ยังไม่เคลียร์ส่ง Partner ไม่ได้ */
+  surrenderCleared: boolean;
   /** วันฟรี — null = N/A · Storage ตั้งต้น 3 วัน */
   demDays: number | null;
   detDays: number | null;
@@ -134,6 +136,7 @@ export function DoFillPane({
               transportDate={job.transportDate}
               onSaved={onSaved ?? onClose}
               today={todayBangkok()}
+              surrenderCleared={job.surrenderCleared}
             />
           </div>
           <div className="bl-edit-view">

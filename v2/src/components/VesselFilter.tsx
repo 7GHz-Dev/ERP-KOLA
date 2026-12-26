@@ -106,7 +106,7 @@ export function VesselFilter(props: {
       label="เรือ / เที่ยว"
       unitLabel="ใบ"
       groupLabel="เที่ยว"
-      emptyNote="ไม่มีงานค้างรอส่ง Partner"
+      emptyNote="ไม่มีเที่ยวเรือที่มีงานค้าง"
     />
   );
 }

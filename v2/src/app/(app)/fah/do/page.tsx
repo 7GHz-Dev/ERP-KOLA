@@ -12,16 +12,18 @@ import { isPartnerRelease } from '@/lib/job-types';
 import { isShipmePartner } from '@/lib/partner-message';
 import { fahDoVessels, listJobs, QUEUE, type JobRow } from '@/lib/queries/jobs';
 import { listMaster } from '@/lib/queries/master';
-import { doHandoffSavedAt, doHandoffSentAt } from '@/lib/queries/dashboard';
+import { doHandoffSavedAt, doHandoffSentAt, queueCounts } from '@/lib/queries/dashboard';
 import { formatDate } from '@/lib/format';
 import { freeUrgency, storageLastDate } from '@/lib/free-time';
 import { todayBangkok } from '@/lib/haul-risk';
 
 export const dynamic = 'force-dynamic';
 const TABS = [
-  { key: 'wait', label: 'รอส่ง Partner' },
+  // แท็บแรก = หน้าที่เปิดมาเจอ — เฉพาะงานที่ Head Officer อัปเดต Surrender เป็น "เคลียร์แล้ว" (หน้า Upload cargo Invoice)
+  { key: 'cleared', label: 'Surrender แล้ว' },
+  { key: 'wait', label: 'รอ Surrender' },
   { key: 'sent', label: 'ส่ง Partner แล้ว' },
-];
+] as const;
 const SEARCH_KEYS = ['shipper', 'blNo', 'consignee', 'vessel'];
 
 export default async function FahDoPage({
@@ -30,20 +32,22 @@ export default async function FahDoPage({
   await requireUserReady(['FAH']);
   const params = readParams(await searchParams, SEARCH_KEYS);
   const { search, carry, one } = params;
-  const tab = TABS.some((t) => t.key === one('tab')) ? one('tab') : 'wait';
+  const tab = TABS.find((t) => t.key === one('tab'))?.key ?? 'cleared';
+  const view = tab === 'wait' ? 'uncleared' : tab;
   // หน้านี้ทำงานไล่จากงานที่ ETA ใกล้ที่สุดก่อน จึงเรียงน้อยไปมากเป็นค่าตั้งต้น
   const sortBy = params.sortBy ?? 'eta';
   const sortDir = params.sortBy ? params.sortDir : 'asc';
 
-  const [{ rows, total }, portRows, originPortRows, terminalRows, partnerRows, vessels] = await Promise.all([
-    listJobs({ where: QUEUE.fahDo(tab as 'wait' | 'sent'), search, sortBy, sortDir }),
+  const [{ rows, total }, portRows, originPortRows, terminalRows, partnerRows, vessels, counts] = await Promise.all([
+    listJobs({ where: QUEUE.fahDo(view), search, sortBy, sortDir }),
     listMaster('ports'),
     // ท่าต้นทางเป็นรายการให้เลือก แต่พิมพ์ค่าที่ไม่มีในรายการได้ด้วย
     listMaster('originPorts'),
     listMaster('terminals'),
     listMaster('partners'),
-    // รายการเรือใช้ชุดเดียวกันทั้งสองแท็บ — เที่ยวที่ยังมีงานค้างรอส่ง Partner
-    fahDoVessels(),
+    // เที่ยวที่ยังมีงานค้างในแท็บนั้น · แท็บที่ส่งแล้วใช้เที่ยวที่ยังมีงานรอส่งทั้งหมด
+    fahDoVessels(view === 'sent' ? 'wait' : view),
+    queueCounts({ cleared: QUEUE.fahDo('cleared'), wait: QUEUE.fahDo('uncleared') }),
   ]);
   const active = (list: typeof portRows) =>
     list.filter((p) => p.isActive).map((p) => ({ id: p.id, code: p.code, name: p.name }));
@@ -78,7 +82,7 @@ export default async function FahDoPage({
   const sent = tab === 'sent';
 
   const columns: Column[] = [
-    ...(tab === 'sent' ? [] : [{
+    ...(sent ? [] : [{
       label: '', kind: 'actions' as const, className: 'col-pick',
       header: <PickAllBox />,
       render: (r: JobRow) => <PickBox id={r.id} />,
@@ -90,6 +94,8 @@ export default async function FahDoPage({
      * เพราะชื่อเรือพิมพ์ผิดง่ายและเลือกจากรายการที่มีอยู่จริงแม่นกว่า
      */
     { ...col.vessel(), searchKey: undefined, searchHint: undefined },
+    // แท็บนี้มีทั้ง "รอตรวจ" และ "มีปัญหา" จึงบอกไว้ว่าใบไหนเป็นแบบไหน
+    ...(tab === 'wait' ? [col.surrender()] : []),
     col.lastDem(),
     {
       /*
@@ -196,10 +202,11 @@ export default async function FahDoPage({
       basePath="/fah/do"
       columns={columns}
       rows={rows} total={total} carry={{ ...carry, tab }} sortBy={sortBy} sortDir={sortDir}
-      empty={tab === 'sent' ? 'ยังไม่มีงานที่ส่ง Partner แล้ว' : 'ไม่มีงานรอส่ง Partner'}
+      empty={sent ? 'ยังไม่มีงานที่ส่ง Partner แล้ว'
+        : tab === 'cleared' ? 'ไม่มีงานที่ Surrender เคลียร์แล้วรอส่ง Partner' : 'ไม่มีงานรอ Surrender'}
       hint={sent
         ? 'ขอแก้ไขได้ที่ปุ่มท้ายแถว'
-        : 'กดปุ่ม "กรอกข้อมูล" เพื่อเปิดแผงกรอกคู่กับ Invoice DO · ดับเบิลคลิกที่แถวเพื่อดูสรุปงาน · อัปไฟล์แล้วแผงเปิดให้เอง'}
+        : `${tab === 'wait' ? 'กรอกและบันทึกไว้ก่อนได้ · ส่ง Partner ได้เมื่อ Surrender เคลียร์แล้ว · ' : ''}กดปุ่ม "กรอกข้อมูล" เพื่อเปิดแผงกรอกคู่กับ Invoice DO · ดับเบิลคลิกที่แถวเพื่อดูสรุปงาน · อัปไฟล์แล้วแผงเปิดให้เอง`}
     />
   );
 
@@ -209,7 +216,9 @@ export default async function FahDoPage({
         <h1>Upload Invoice of D/O</h1>
         <p>อัป Invoice DO แล้วกรอกคู่กับไฟล์: ETA official (ขึ้น OFC) · Port of Loading · Port · Terminal · Partner · DEM / DET (บังคับก่อนส่ง) · Storage free time (ตั้งต้น 3 วัน นับ ETA เป็นวันที่ 1)</p>
       </div>
-      <Tabs basePath="/fah/do" items={TABS} active={tab} carry={carry} />
+      {/* Head Officer เป็นคนอัปเดต Surrender จากอีกเครื่อง — กดแท็บแล้วต้องได้รายการล่าสุด */}
+      <Tabs basePath="/fah/do" prefetch={false}
+        items={TABS.map((t) => (t.key === 'sent' ? t : { ...t, count: counts[t.key] }))} active={tab} carry={carry} />
 
       {/*
         กรองทั้งตารางด้วยเรือ/เที่ยว — เลือกจากรายการที่ยังมีงานค้างจริง
@@ -238,6 +247,7 @@ export default async function FahDoPage({
             canEditBl: canEditBlAtDo(r.shipline),
             noInvoiceDo: isPartnerRelease(r.jobTypeCode),
             defaultPartnerId: partnerDefaultFor(r),
+            surrenderCleared: r.surrenderStatus === 'CLEARED',
             demDays: r.demDays,
             detDays: r.detDays,
             storageFreeDays: r.storageFreeDays,
@@ -259,9 +269,10 @@ export default async function FahDoPage({
           {/*
             ติ๊กหลายงานแล้วกรอกต่อกันในแผงเดียว (ก่อนหน้า/ถัดไป)
             หรือส่ง Partner ทีเดียว — ส่งเฉพาะงานที่บันทึกข้อมูลบังคับครบแล้ว งานที่ขาดข้ามไปพร้อมบอกว่าขาดอะไร
+            แท็บ "รอ Surrender" กรอกไว้ก่อนได้อย่างเดียว ไม่มีปุ่มส่ง · key = เปลี่ยนแท็บแล้วไม่พารายการที่ติ๊กจากแท็บก่อนไปด้วย
           */}
-          <BulkBar idName="jobIds"
-            action={sendDoHandoffMany}
+          <BulkBar key={tab} idName="jobIds"
+            action={tab === 'cleared' ? sendDoHandoffMany : undefined}
             label="ส่ง Partner {n} รายการ"
             confirmText={'ส่งข้อมูลให้ Partner {n} รายการใช่ไหม\n\nส่งเฉพาะงานที่บันทึก ETA · Port of Loading · Partner · DEM / DET ครบแล้ว\nงานที่ยังขาดข้อมูลจะข้ามไปและแจ้งให้ทราบ'}
             open={{ label: '✎ กรอกข้อมูล {n} รายการ', href: `/fah/do?${new URLSearchParams({ ...carry, tab })}&fill={first}&fq={ids}&n={t}` }}>

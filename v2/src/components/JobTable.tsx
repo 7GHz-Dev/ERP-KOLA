@@ -231,12 +231,17 @@ export function JobTable({
 /* ---------- ชิ้นส่วนที่ใช้ซ้ำในหลายหน้า ---------- */
 
 export function Tabs({
-  basePath, items, active, carry,
+  basePath, items, active, carry, prefetch = true,
 }: {
   basePath: string;
   items: Array<{ key: string; label: string; count?: number }>;
   active: string;
   carry?: Record<string, string>;
+  /**
+   * false = ไม่โหลดแท็บอื่นไว้ล่วงหน้า ใช้กับคิวที่คนอื่นเป็นคนย้ายงานเข้าแท็บ
+   * (โหลดไว้ล่วงหน้าแล้วเบราว์เซอร์จำไว้หลายนาที กดแท็บแล้วจะเห็นรายการก่อนที่คนอื่นอัปเดต)
+   */
+  prefetch?: boolean;
 }) {
   return (
     <div className="tabs">
@@ -244,7 +249,7 @@ export function Tabs({
         <Link
           key={item.key}
           href={href(basePath, carry ?? {}, { tab: item.key })}
-          prefetch
+          prefetch={prefetch}
           aria-current={item.key === active ? 'page' : undefined}
         >
           {item.label}

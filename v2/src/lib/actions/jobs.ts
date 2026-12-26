@@ -323,6 +323,10 @@ async function saveDoHandoffImpl(formData: FormData) {
    *
    * ตรวจฝั่งเซิร์ฟเวอร์ด้วย ไม่พึ่งแค่การซ่อนปุ่มบนหน้าจอ เพราะฟอร์มถูกยิงตรงได้
    */
+  // งานในแท็บ "รอ Surrender" กรอกและบันทึกไว้ก่อนได้ แต่ส่งได้เมื่อ Head Officer อัปเดต Surrender เป็นเคลียร์แล้ว
+  if (sendToPartner && job.surrenderStatus !== 'CLEARED') {
+    throw new Error('Surrender ยังไม่เคลียร์ — ยังส่ง Partner ไม่ได้');
+  }
   if (sendToPartner && !originPort) {
     throw new Error('กรุณาระบุ Port of Loading ก่อนส่งให้ Partner');
   }
@@ -407,6 +411,11 @@ async function updateSurrenderImpl(formData: FormData) {
   const jobId = required(formData.get('jobId'), 'งาน', 80);
   const status = text(formData.get('surrenderStatus'), 20);
   if (!['PENDING', 'CLEARED', 'ISSUE'].includes(status)) throw new Error('สถานะไม่ถูกต้อง');
+  // ยืนยันข้อมูลลูกค้าแล้ว = ระบุ Surrender ครบแล้ว จึงถอยกลับเป็นรอดำเนินการไม่ได้
+  if (status === 'PENDING') {
+    const [job] = await db.select({ confirmedAt: jobs.customerConfirmedAt }).from(jobs).where(eq(jobs.id, jobId)).limit(1);
+    if (job?.confirmedAt) throw new Error('งานนี้ยืนยันข้อมูลไปแล้ว เปลี่ยน Surrender กลับเป็นรอดำเนินการไม่ได้');
+  }
 
   await db.update(jobs)
     .set({ surrenderStatus: status, updatedBy: user.id, updatedAt: new Date() })
@@ -415,6 +424,8 @@ async function updateSurrenderImpl(formData: FormData) {
   await logActivity(user.id, 'UPDATE_SURRENDER', 'JOB', jobId, { status });
 
   revalidatePath('/nam/customer');
+  // แท็บ "Surrender แล้ว" / "รอ Surrender" ของ Senior Officer แบ่งด้วยสถานะนี้
+  revalidatePath('/fah/do');
   revalidatePath('/nam/release');
 }
 
@@ -993,6 +1004,7 @@ export async function sendDoHandoffMany(formData: FormData) {
       const name = job.blNo ?? job.jobNo;
       const handoff = handoffs.find((h) => h.jobId === job.id);
       if (handoff?.sentAt) continue;
+      if (job.surrenderStatus !== 'CLEARED') { failed.push(`${name}: Surrender ยังไม่เคลียร์`); continue; }
       const missing = [
         !job.eta && 'ETA',
         !job.originPort && 'Port of Loading',
